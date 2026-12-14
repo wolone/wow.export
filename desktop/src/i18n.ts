@@ -1,5 +1,5 @@
 type MessageKey = "title" | "intro" | "select" | "busy" | "valid" | "next" | "language" | "probeTitle" | "probeHint" | "fileId" | "gameLocale" | "probe" | "probing" | "model" | "texture" | "noTexture" | "textureUnavailable" | "bytes"
-  | "showPreview" | "previewLoading" | "previewLabel" | "previewHelp" | "previewReset" | "previewWebgl"
+  | "showPreview" | "previewLoading" | "previewLabel" | "previewHelp" | "previewReset" | "previewWebgl" | "texturedSections" | "fallbackSections"
 export type ErrorCode = "missing_manifest" | "missing_data" | "unreadable" | "invalid_manifest" | "unsupported_product" | "unexpected"
   | "casc_missing" | "casc_corrupt" | "casc_unsupported" | "casc_encrypted" | "casc_limit"
   | "casc_not_model" | "casc_not_texture" | "casc_unsafe_path" | "casc_invalid_id"
@@ -13,9 +13,10 @@ export const strings = {
     intro: "Select the World of Warcraft installation root containing .build.info and Data/data.",
     select: "Choose installation folder", busy: "Checking installation…",
     valid: "Retail build information found",
-    next: "Local only. Preview shows static geometry without textures or animation; export is not available yet.",
-    showPreview: "Preview geometry", previewLoading: "Loading geometry…",
+    next: "Local only. Preview supports basic static materials. Animation and export are not available yet.",
+    showPreview: "Preview model", previewLoading: "Loading model preview…",
     previewLabel: "Static 3D model preview", previewHelp: "Drag to orbit, scroll to zoom.",
+    texturedSections: "Textured sections", fallbackSections: "Sections using the fallback material",
     previewReset: "Reset view", previewWebgl: "WebGL 2 is unavailable. Model and texture details are still available.",
     probeTitle: "Inspect a local model",
     probeHint: "Enter a known Retail M2 FileDataID. This reads the model and the first texture reference without downloading files.",
@@ -51,9 +52,10 @@ export const strings = {
     intro: "请选择包含 .build.info 和 Data/data 的《魔兽世界》安装根目录。",
     select: "选择安装目录", busy: "正在检查安装…",
     valid: "已找到正式服构建信息",
-    next: "仅读取本地文件。预览仅展示静态几何，不含贴图和动画，暂不支持导出。",
-    showPreview: "预览几何", previewLoading: "正在加载几何…",
+    next: "仅读取本地文件。预览支持基础静态材质，暂不支持动画和导出。",
+    showPreview: "预览模型", previewLoading: "正在加载模型预览…",
     previewLabel: "静态 3D 模型预览", previewHelp: "拖动旋转，滚轮缩放。",
+    texturedSections: "已贴图的网格", fallbackSections: "使用默认材质的网格",
     previewReset: "重置视角", previewWebgl: "WebGL 2 不可用，仍可查看模型及贴图信息。",
     probeTitle: "检查本地模型",
     probeHint: "输入已知的正式服 M2 FileDataID。应用仅读取本地模型及其引用的第一张贴图，不下载文件。",

@@ -254,24 +254,30 @@ fn sample_geometry() -> (Vec<u8>, Vec<u8>) {
 fn packs_preview_from_archived_m2_and_primary_skin() {
     let fixture = fixture();
     let packet = preview_model(&fixture.0, 101, "zhCN").unwrap();
-    assert_eq!(&packet[..4], b"WMP1");
+    assert_eq!(&packet[..4], b"WMP2");
     assert_eq!(le32(&packet, 4), Ok(3));
     assert_eq!(le32(&packet, 8), Ok(3));
-    assert_eq!(packet.len(), 12 + 3 * 24 + 3 * 2);
-    assert_eq!(f32::from_bits(le32(&packet, 16).unwrap()), -1.0);
-    assert_eq!(f32::from_bits(le32(&packet, 20).unwrap()), -0.0);
-    assert_eq!(f32::from_bits(le32(&packet, 56).unwrap()), -1.0);
-    assert_eq!(&packet[84..], &[0, 0, 1, 0, 2, 0]);
+    assert_eq!(packet.len(), 20 + 3 * 40 + 3 * 2 + 16);
+    assert_eq!(f32::from_bits(le32(&packet, 24).unwrap()), -1.0);
+    assert_eq!(f32::from_bits(le32(&packet, 28).unwrap()), -0.0);
+    assert_eq!(f32::from_bits(le32(&packet, 64).unwrap()), -1.0);
+    assert_eq!(&packet[140..146], &[0, 0, 1, 0, 2, 0]);
 }
 
 #[test]
 fn preview_rejects_nonfinite_vertices_and_out_of_range_skin_indices() {
     let (model, mut skin) = sample_geometry();
     skin[54..56].copy_from_slice(&3u16.to_le_bytes());
-    assert_eq!(mesh::encode(&model, &skin), Err("casc_corrupt"));
+    assert_eq!(
+        mesh::encode(&model, &skin, |_| Err("casc_missing")),
+        Err("casc_corrupt")
+    );
     let (mut model, skin) = sample_geometry();
     model[80..84].copy_from_slice(&f32::NAN.to_le_bytes());
-    assert_eq!(mesh::encode(&model, &skin), Err("casc_corrupt"));
+    assert_eq!(
+        mesh::encode(&model, &skin, |_| Err("casc_missing")),
+        Err("casc_corrupt")
+    );
     assert_eq!(
         mesh::skin_file_id(&model[..model.len() - 12]),
         Err("preview_no_skin")
@@ -291,4 +297,175 @@ fn preview_reports_missing_skin_without_breaking_asset_inspection() {
         preview_model(&fixture.0, 101, "enUS"),
         Err("preview_skin_missing")
     );
+}
+
+fn write_word(data: &mut [u8], offset: usize, value: u32) {
+    data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+fn test_blp(width: u32, height: u32, encoding: u8, depth: u8, alpha: u8, mip: &[u8]) -> Vec<u8> {
+    let offset = if encoding == 1 { 1172 } else { 148 };
+    let mut out = vec![0; offset];
+    out[..4].copy_from_slice(b"BLP2");
+    for (pos, value) in [
+        (4, 1),
+        (12, width),
+        (16, height),
+        (20, offset as u32),
+        (84, mip.len() as u32),
+    ] {
+        write_word(&mut out, pos, value);
+    }
+    out[8..11].copy_from_slice(&[encoding, depth, alpha]);
+    out.extend_from_slice(mip);
+    out
+}
+
+#[test]
+fn decodes_palette_bgra_and_dxt_with_partial_blocks() {
+    let mut palette = test_blp(2, 1, 1, 4, 0, &[0, 1, 0xf1]);
+    palette[148..156].copy_from_slice(&[0, 0, 255, 0, 255, 0, 0, 0]);
+    assert_eq!(
+        blp::decode(&palette).unwrap().rgba,
+        [255, 0, 0, 17, 0, 0, 255, 255]
+    );
+    let bgra = test_blp(1, 1, 3, 8, 0, &[6, 7, 8, 9]);
+    assert_eq!(blp::decode(&bgra).unwrap().rgba, [8, 7, 6, 9]);
+    let green = [0xe0, 0x07, 0, 0, 0, 0, 0, 0];
+    let bc1 = test_blp(3, 2, 2, 0, 0, &green);
+    assert_eq!(blp::decode(&bc1).unwrap().rgba, [0, 255, 0, 255].repeat(6));
+    let bc2 = test_blp(1, 1, 2, 4, 1, &[&[0x88; 8][..], &green].concat());
+    assert_eq!(blp::decode(&bc2).unwrap().rgba, [0, 255, 0, 136]);
+    let bc3 = test_blp(
+        1,
+        1,
+        2,
+        8,
+        7,
+        &[&[0, 255, 0, 0, 0, 0, 0, 0][..], &green].concat(),
+    );
+    assert_eq!(blp::decode(&bc3).unwrap().rgba, [0, 255, 0, 0]);
+    assert!(matches!(
+        blp::decode(&bc1[..bc1.len() - 1]),
+        Err("casc_corrupt")
+    ));
+
+    let mut mips = test_blp(2048, 2048, 2, 0, 0, &[]);
+    write_word(&mut mips, 24, 148);
+    write_word(&mut mips, 88, 8);
+    mips.extend_from_slice(&green);
+    // The first eligible level has an undersized payload, not a valid 1024-square mip.
+    assert!(matches!(blp::decode(&mips), Err("casc_corrupt")));
+}
+
+fn sample_textured_geometry() -> (Vec<u8>, Vec<u8>) {
+    let mut header = vec![0; 144 + 6 * 48 + 32 + 8 + 4 + 4];
+    header[..4].copy_from_slice(b"MD20");
+    let texture = 144 + 6 * 48;
+    let material = texture + 32;
+    let combo = material + 8;
+    let uv = combo + 4;
+    for (pos, value) in [
+        (60, 6),
+        (64, 144),
+        (68, 1),
+        (80, 2),
+        (84, texture),
+        (112, 2),
+        (116, material),
+        (128, 2),
+        (132, combo),
+        (136, 2),
+        (140, uv),
+    ] {
+        write_word(&mut header, pos, value as u32);
+    }
+    write_word(&mut header, texture + 4, 1); // repeat U
+    write_word(&mut header, material, 1); // unlit, opaque
+    write_word(&mut header, material + 4, 0x10001); // unlit, alpha-key
+    header[combo..combo + 4].copy_from_slice(&[1, 0, 0, 0]);
+    header[uv..uv + 4].copy_from_slice(&[0, 0, 1, 0]);
+    for (i, (x, z)) in [
+        (-2.0_f32, -1.0_f32),
+        (0.0, -1.0),
+        (-1.0, 1.0),
+        (0.0, -1.0),
+        (2.0, -1.0),
+        (1.0, 1.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let p = 144 + i * 48;
+        write_word(&mut header, p, x.to_bits());
+        write_word(&mut header, p + 8, z.to_bits());
+        write_word(&mut header, p + 24, 1.0_f32.to_bits());
+        write_word(&mut header, p + 32, 0.25_f32.to_bits());
+        write_word(&mut header, p + 40, 0.75_f32.to_bits());
+    }
+    let mut model = b"MD21".to_vec();
+    model.extend_from_slice(&(header.len() as u32).to_le_bytes());
+    model.extend(header);
+    model.extend_from_slice(b"TXID");
+    model.extend_from_slice(&8u32.to_le_bytes());
+    model.extend_from_slice(&301u32.to_le_bytes());
+    model.extend_from_slice(&302u32.to_le_bytes());
+
+    let mut skin = vec![0; 48 + 12 + 12 + 96 + 48];
+    skin[..4].copy_from_slice(b"SKIN");
+    for (pos, value) in [
+        (4, 6),
+        (8, 48),
+        (12, 6),
+        (16, 60),
+        (28, 2),
+        (32, 72),
+        (36, 2),
+        (40, 168),
+    ] {
+        write_word(&mut skin, pos, value);
+    }
+    for i in 0..6 {
+        skin[48 + i * 2..50 + i * 2].copy_from_slice(&(i as u16).to_le_bytes());
+        skin[60 + i * 2..62 + i * 2].copy_from_slice(&(i as u16).to_le_bytes());
+    }
+    skin[82] = 3;
+    skin[128] = 3;
+    skin[130] = 3;
+    for i in 0..2 {
+        let start = 168 + i * 24;
+        skin[start + 4] = i as u8;
+        skin[start + 10] = i as u8;
+        skin[start + 14] = 1;
+        skin[start + 16] = i as u8;
+        skin[start + 18] = i as u8;
+    }
+    (model, skin)
+}
+
+fn textured_packet(missing: bool) -> Vec<u8> {
+    let (model, skin) = sample_textured_geometry();
+    mesh::encode(&model, &skin, |id| match id {
+        301 if !missing => Ok(test_blp(1, 1, 3, 0, 0, &[0, 0, 255, 255])),
+        302 => Ok(test_blp(1, 1, 3, 0, 0, &[255, 0, 0, 255])),
+        _ => Err("casc_missing"),
+    })
+    .unwrap()
+}
+
+#[test]
+fn binds_distinct_submesh_textures_and_falls_back_for_missing_material() {
+    let packet = textured_packet(false);
+    let group = 20 + 6 * 40 + 6 * 2;
+    assert_eq!(le32(&packet, 12), Ok(2));
+    assert_eq!(le32(&packet, 16), Ok(2));
+    assert_eq!(le32(&packet, group + 8), Ok(0)); // slot 302 goes to section 0.
+    assert_eq!(le32(&packet, group + 12), Ok(8)); // opaque and unlit.
+    assert_eq!(le32(&packet, group + 24), Ok(1)); // slot 301 goes to section 1.
+    assert_eq!(le32(&packet, group + 28), Ok(29)); // repeat U, cutout, unlit, UV1.
+    assert_eq!(&packet[group + 40..group + 44], [0, 0, 255, 255]);
+    assert_eq!(&packet[group + 52..group + 56], [255, 0, 0, 255]);
+    let fallback = textured_packet(true);
+    assert_eq!(le32(&fallback, 16), Ok(1));
+    assert_eq!(le32(&fallback, group + 24), Ok(u32::MAX));
 }

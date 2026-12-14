@@ -33,6 +33,7 @@ function App() {
   const [previewBusy, setPreviewBusy] = useState(false)
   const t = strings[locale]
   const desktop = isTauri()
+  const textured = preview?.groups.filter((group) => group.texture !== null).length ?? 0
 
   useEffect(() => {
     document.documentElement.lang = locale
@@ -176,6 +177,9 @@ function App() {
               </div>}
             </div>
           </form>}
+          {preview && <p className="mt-3 text-xs text-muted-foreground">
+            {t.texturedSections}: {textured} · {t.fallbackSections}: {preview.groups.length - textured}
+          </p>}
           {preview && <Suspense fallback={<p className="mt-3 text-sm">{t.previewLoading}</p>}>
             <ModelPreview mesh={preview} label={t.previewLabel} instructions={t.previewHelp}
               webglError={t.previewWebgl} resetLabel={t.previewReset} />

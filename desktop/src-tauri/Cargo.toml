@@ -12,3 +12,4 @@ tauri-plugin-dialog = "2"
 flate2 = "1"
 md5 = "0.8"
 serde = { version = "1", features = ["derive"] }
+bcdec_rs = "0.2.1"

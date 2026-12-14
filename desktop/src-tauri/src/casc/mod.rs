@@ -1,5 +1,7 @@
 // Format behavior ported from wow.export (MIT); see the repository LICENSE.
+mod blp;
 mod blte;
+mod material;
 mod mesh;
 mod tables;
 #[cfg(test)]
@@ -300,7 +302,9 @@ pub fn preview_model(directory: &Path, file_id: u32, locale: &str) -> CascResult
             error
         }
     })?;
-    mesh::encode(&model, &skin)
+    mesh::encode(&model, &skin, |id| {
+        source.read_file(id).map(|(_, data)| data)
+    })
 }
 
 pub fn inspect_model(directory: &Path, file_id: u32, locale: &str) -> CascResult<ModelSummary> {
