@@ -51,7 +51,7 @@ jobs:
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
 
       - name: Build the standalone executable
-        run: pnpm tauri build --target x86_64-pc-windows-msvc --ci --no-bundle -- --locked
+        run: pnpm exec tauri build --target x86_64-pc-windows-msvc --ci --no-bundle -- --locked
 
       - name: Stage the executable and checksum
         run: |

@@ -17,7 +17,7 @@
 ```powershell
 cd desktop
 pnpm install --frozen-lockfile
-pnpm tauri build --target x86_64-pc-windows-msvc --ci --no-bundle -- --locked
+pnpm exec tauri build --target x86_64-pc-windows-msvc --ci --no-bundle -- --locked
 ```
 
 可执行文件位于 `desktop/src-tauri/target/x86_64-pc-windows-msvc/release/wow-export-desktop.exe`（相对仓库根目录）。CI 负责原生构建和 Rust 测试，不会启动真实游戏客户端、验证 WebView2 窗口或填写下面的实机结果。
