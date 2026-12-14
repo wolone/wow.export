@@ -43,6 +43,20 @@ async fn preview_local_model(
 }
 
 #[tauri::command]
+async fn preview_local_texture(
+    directory: std::path::PathBuf,
+    file_data_id: u32,
+    game_locale: String,
+) -> Result<tauri::ipc::Response, &'static str> {
+    tauri::async_runtime::spawn_blocking(move || {
+        casc::preview_texture(&directory, file_data_id, &game_locale)
+    })
+    .await
+    .map_err(|_| "unexpected")?
+    .map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
 async fn save_model_glb(
     window: tauri::WebviewWindow,
     request: tauri::ipc::Request<'_>,
@@ -144,6 +158,7 @@ fn main() {
             inspect_installation,
             inspect_local_model,
             preview_local_model,
+            preview_local_texture,
             save_model_glb,
             choose_model_listfile,
             search_model_listfile,

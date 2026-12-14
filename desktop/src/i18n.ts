@@ -1,5 +1,6 @@
 type MessageKey = "title" | "intro" | "select" | "busy" | "valid" | "next" | "language" | "probeTitle" | "probeHint" | "fileId" | "gameLocale" | "probe" | "probing" | "model" | "texture" | "noTexture" | "textureUnavailable" | "bytes"
   | "showPreview" | "previewLoading" | "previewLabel" | "previewHelp" | "previewReset" | "previewWebgl" | "texturedSections" | "fallbackSections"
+  | "textureTitle" | "textureHint" | "textureId" | "readTexture" | "textureLoading" | "texturePreviewLabel"
   | "geosets" | "geoset" | "geosetsHelp" | "showAllGeosets"
   | "exportGlb" | "exporting" | "exportSaved"
   | "listTitle" | "listHint" | "listImport" | "listLoading" | "listLoaded" | "listModels"
@@ -8,6 +9,7 @@ type MessageKey = "title" | "intro" | "select" | "busy" | "valid" | "next" | "la
 export type ErrorCode = "missing_manifest" | "missing_data" | "unreadable" | "invalid_manifest" | "unsupported_product" | "unexpected"
   | "casc_missing" | "casc_corrupt" | "casc_unsupported" | "casc_encrypted" | "casc_limit"
   | "casc_not_model" | "casc_not_texture" | "casc_unsafe_path" | "casc_invalid_id"
+  | "texture_bad_response" | "texture_canvas"
   | "preview_no_skin" | "preview_skin_missing" | "preview_empty_mesh" | "preview_bad_response"
   | "export_failed" | "export_invalid" | "export_too_large" | "export_path"
   | "export_game_directory" | "export_exists" | "export_write"
@@ -32,6 +34,9 @@ export const strings = {
     select: "Choose installation folder", busy: "Checking installation…",
     valid: "Retail build information found",
     next: "Local only. Preview and GLB export include basic static materials, but no animation.",
+    textureTitle: "Local BLP2 texture", textureId: "Texture FileDataID",
+    textureHint: "Read a texture directly from the local game files. The preview uses an available mip level up to 1024 × 1024.",
+    readTexture: "Preview texture", textureLoading: "Reading local texture…", texturePreviewLabel: "Texture preview",
     geosets: "Model parts", geoset: "Geoset", showAllGeosets: "Show all parts",
     geosetsHelp: "Preview and GLB include only checked geosets. Keep at least one checked.",
     exportGlb: "Export GLB", exporting: "Preparing GLB…", exportSaved: "Saved GLB",
@@ -58,12 +63,14 @@ export const strings = {
       casc_encrypted: "The local resource contains encrypted blocks, which are not supported yet.",
       casc_limit: "The local resource exceeds the preview's processing limit.",
       casc_not_model: "This FileDataID does not refer to a supported MD21 model.",
-      casc_not_texture: "The referenced file is not a BLP2 texture.",
+      casc_not_texture: "This file is not a BLP2 texture.",
       casc_unsafe_path: "A required file resolves outside the selected installation.",
       casc_invalid_id: "Enter a FileDataID between 1 and 4294967295.",
       preview_no_skin: "This model does not declare a primary SKIN file.",
       preview_skin_missing: "The primary SKIN file is missing from the local installation.",
       preview_empty_mesh: "The model does not contain any previewable geometry.",
+      texture_bad_response: "The desktop app returned invalid texture pixels.",
+      texture_canvas: "The window could not display the texture.",
       preview_bad_response: "The desktop app returned invalid geometry.",
       export_failed: "The model could not be converted to GLB.",
       export_invalid: "The GLB data is invalid.",
@@ -97,6 +104,9 @@ export const strings = {
     select: "选择安装目录", busy: "正在检查安装…",
     valid: "已找到正式服构建信息",
     next: "仅读取本地文件。预览和 GLB 导出支持基础静态材质，不含动画。",
+    textureTitle: "本地 BLP2 贴图", textureId: "贴图 FileDataID",
+    textureHint: "直接从本地游戏文件读取贴图。预览使用不超过 1024 × 1024 的可用 mip 层。",
+    readTexture: "预览贴图", textureLoading: "正在读取本地贴图…", texturePreviewLabel: "贴图预览",
     geosets: "模型部件", geoset: "网格组", showAllGeosets: "显示所有部件",
     geosetsHelp: "预览与 GLB 只包含勾选的网格组，至少保留一个。",
     exportGlb: "导出 GLB", exporting: "正在准备 GLB…", exportSaved: "GLB 已保存",
@@ -123,12 +133,14 @@ export const strings = {
       casc_encrypted: "本地资源含有暂不支持的加密数据块。",
       casc_limit: "本地资源超过预览版的处理上限。",
       casc_not_model: "此 FileDataID 并非受支持的 MD21 模型。",
-      casc_not_texture: "引用的文件不是 BLP2 贴图。",
+      casc_not_texture: "这个文件不是 BLP2 贴图。",
       casc_unsafe_path: "所需文件指向所选安装目录之外。",
       casc_invalid_id: "请输入 1 到 4294967295 之间的 FileDataID。",
       preview_no_skin: "模型未声明主 SKIN 文件。",
       preview_skin_missing: "本地安装中缺少主 SKIN 文件。",
       preview_empty_mesh: "模型没有可预览的几何。",
+      texture_bad_response: "桌面应用返回的贴图像素数据无效。",
+      texture_canvas: "窗口无法显示贴图。",
       preview_bad_response: "桌面应用返回的几何数据无效。",
       export_failed: "无法将此模型转换为 GLB。",
       export_invalid: "GLB 数据无效。",

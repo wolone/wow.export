@@ -5,6 +5,7 @@ import { open } from "@tauri-apps/plugin-dialog"
 import { Button } from "@/components/ui/button"
 import { getLocale, languageLabels, strings, type ErrorCode, type Locale } from "./i18n"
 import ModelFinder from "./model-finder"
+import LocalTexture from "./local-texture"
 import { selectGeosets, unpackPreview, type PreviewMesh } from "./preview-mesh"
 import "./style.css"
 
@@ -26,6 +27,7 @@ function App() {
   const [error, setError] = useState<ErrorCode>()
   const [fileId, setFileId] = useState("")
   const [gameLocale, setGameLocale] = useState("enUS")
+  const [textureBusy, setTextureBusy] = useState(false)
   const [probing, setProbing] = useState(false)
   const [model, setModel] = useState<ModelProbe>()
   const [probeError, setProbeError] = useState<ErrorCode>()
@@ -38,6 +40,7 @@ function App() {
   const [exportPath, setExportPath] = useState<string>()
   const t = strings[locale]
   const desktop = isTauri()
+  const working = busy || probing || previewBusy || exportBusy || textureBusy
   const geosets = useMemo(() => [...new Set(preview?.groups.map((group) => group.geosetId))]
     .sort((a, b) => a - b), [preview])
   const visibleMesh = useMemo(() => preview && selectGeosets(preview, hiddenGeosets), [preview, hiddenGeosets])
@@ -84,7 +87,7 @@ function App() {
 
   function readModel(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!result || probing || busy || previewBusy || exportBusy) return
+    if (!result || working) return
     const id = Number(fileId)
     if (!/^[0-9]+$/.test(fileId) || id < 1 || id > 0xffffffff) {
       clearProbe()
@@ -95,7 +98,7 @@ function App() {
   }
 
   async function inspectModel(fileDataId: number) {
-    if (!result || probing || busy || previewBusy || exportBusy) return
+    if (!result || working) return
     setFileId(String(fileDataId))
     clearProbe()
     setProbing(true)
@@ -111,7 +114,7 @@ function App() {
   }
 
   async function loadPreview() {
-    if (!result || !model || previewBusy || probing || busy || exportBusy) return
+    if (!result || !model || working) return
     setPreview(undefined)
     setPreviewError(undefined)
     setPreviewBusy(true)
@@ -133,7 +136,7 @@ function App() {
   }
 
   async function exportModel() {
-    if (!visibleMesh || !model || exportBusy || busy || probing || previewBusy) return
+    if (!visibleMesh || !model || working) return
     setExportPath(undefined)
     setExportError(undefined)
     setExportBusy(true)
@@ -176,7 +179,7 @@ function App() {
         <section className="rounded-xl border border-border bg-card p-6 sm:p-8">
           <h1 className="text-2xl font-semibold">{t.title}</h1>
           <p className="my-4 text-sm text-muted-foreground">{t.intro}</p>
-          <Button onClick={chooseFolder} disabled={!desktop || busy || probing || previewBusy || exportBusy}>{busy ? t.busy : t.select}</Button>
+          <Button onClick={chooseFolder} disabled={!desktop || working}>{busy ? t.busy : t.select}</Button>
           <div aria-live="polite">
             {error && <p className="mt-4 text-sm text-destructive">{t.errors[error]}</p>}
             {result && <div className="mt-5 rounded-md border border-border p-4 text-sm">
@@ -184,25 +187,26 @@ function App() {
               <p className="mt-1 break-all text-muted-foreground">{result.directory}</p>
             </div>}
           </div>
-          <ModelFinder locale={locale} disabled={!desktop || busy || probing || previewBusy || exportBusy}
+          {result && <label className="mt-4 grid w-fit gap-1 text-sm">
+            {t.gameLocale}
+            <select className="h-10 rounded-md border border-border bg-background px-2"
+              disabled={working} value={gameLocale}
+              onChange={(event) => { setGameLocale(event.target.value); clearProbe() }}>
+              <option value="enUS" lang="en">English (enUS)</option>
+              <option value="zhCN" lang="zh-CN">简体中文 (zhCN)</option>
+            </select>
+          </label>}
+          <ModelFinder locale={locale} disabled={!desktop || working}
             directory={result?.directory} gameLocale={gameLocale} onSelect={(fileDataId) => void inspectModel(fileDataId)} />
           {result && <form className="mt-7 border-t border-border pt-5" onSubmit={readModel}>
             <h2 className="text-lg font-semibold">{t.probeTitle}</h2>
             <p className="my-3 text-sm text-muted-foreground">{t.probeHint}</p>
-            <fieldset className="flex flex-wrap items-end gap-3" disabled={busy || probing || previewBusy || exportBusy}>
+            <fieldset className="flex flex-wrap items-end gap-3" disabled={working}>
               <label className="grid gap-1 text-sm">
                 {t.fileId}
                 <input className="h-10 w-36 rounded-md border border-border bg-background px-2"
                   value={fileId} inputMode="numeric" maxLength={10}
                   onChange={(event) => { setFileId(event.target.value); clearProbe() }} />
-              </label>
-              <label className="grid gap-1 text-sm">
-                {t.gameLocale}
-                <select className="h-10 rounded-md border border-border bg-background px-2"
-                  value={gameLocale} onChange={(event) => { setGameLocale(event.target.value); clearProbe() }}>
-                  <option value="enUS" lang="en">English (enUS)</option>
-                  <option value="zhCN" lang="zh-CN">简体中文 (zhCN)</option>
-                </select>
               </label>
               <Button type="submit">{probing ? t.probing : t.probe}</Button>
             </fieldset>
@@ -215,10 +219,10 @@ function App() {
                     ? <p className="mt-2 text-destructive">{t.textureUnavailable} #{model.textureFileDataId}: {t.errors[model.textureError]}</p>
                     : <p className="mt-2 text-muted-foreground">{t.noTexture}</p>}
                 <div className="mt-3">
-                  <Button variant="outline" onClick={loadPreview} disabled={busy || previewBusy || !!preview}>
+                  <Button variant="outline" onClick={loadPreview} disabled={working || !!preview}>
                     {previewBusy ? t.previewLoading : t.showPreview}
                   </Button>
-                  {preview && <Button className="ml-2" onClick={exportModel} disabled={exportBusy || busy || probing}>
+                  {preview && <Button className="ml-2" onClick={exportModel} disabled={working}>
                     {exportBusy ? t.exporting : t.exportGlb}
                   </Button>}
                   {exportError && <p className="mt-2 text-destructive">{t.errors[exportError]}</p>}
@@ -257,6 +261,9 @@ function App() {
             <ModelPreview mesh={visibleMesh} label={t.previewLabel} instructions={t.previewHelp}
               webglError={t.previewWebgl} resetLabel={t.previewReset} />
           </Suspense>}
+          {result && <LocalTexture key={JSON.stringify([result.directory, gameLocale])}
+            directory={result.directory} gameLocale={gameLocale} locale={locale}
+            disabled={working} loading={textureBusy} onLoadingChange={setTextureBusy} />}
           <p className="mt-5 text-xs text-muted-foreground">{t.next}</p>
         </section>
       </div>

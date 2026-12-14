@@ -375,6 +375,23 @@ pub fn preview_model(directory: &Path, file_id: u32, locale: &str) -> CascResult
     })
 }
 
+pub fn preview_texture(directory: &Path, file_id: u32, locale: &str) -> CascResult<Vec<u8>> {
+    if file_id == 0 {
+        return Err("casc_invalid_id");
+    }
+    let (_, data) = ModelSource::open(directory, locale)?.read_file(file_id)?;
+    if !data.starts_with(b"BLP2") {
+        return Err("casc_not_texture");
+    }
+    let texture = blp::decode(&data)?;
+    // Little-endian dimensions followed by tightly packed, straight-alpha RGBA.
+    let mut packet = Vec::with_capacity(8 + texture.rgba.len());
+    packet.extend_from_slice(&texture.width.to_le_bytes());
+    packet.extend_from_slice(&texture.height.to_le_bytes());
+    packet.extend_from_slice(&texture.rgba);
+    Ok(packet)
+}
+
 pub fn check_model_availability(
     directory: &Path,
     file_ids: &[u32],

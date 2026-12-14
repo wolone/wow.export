@@ -24,13 +24,17 @@ fn wrap(content: &[u8], compressed: bool) -> (Key, Key, Vec<u8>) {
 }
 
 fn fixture() -> tempfile::TempDir {
+    fixture_with_texture(b"BLP2synthetic-texture")
+}
+
+fn fixture_with_texture(texture: &[u8]) -> tempfile::TempDir {
     let base = tempfile::tempdir().unwrap();
     let data = base.path().join("Data/data");
     fs::create_dir_all(&data).unwrap();
 
     let (model, skin) = sample_geometry();
     let model = wrap(&model, true);
-    let texture = wrap(b"BLP2synthetic-texture", false);
+    let texture = wrap(texture, false);
     let skin = wrap(&skin, true);
 
     let mut root = b"TSFM".to_vec();
@@ -110,6 +114,28 @@ fn resolves_a_model_and_its_first_texture_from_local_archives() {
     assert_eq!(result.texture_file_data_id, Some(201));
     assert_eq!(result.texture.unwrap().byte_length, 21);
     assert!(result.texture_error.is_none());
+}
+
+#[test]
+fn previews_a_local_blp_without_a_model_and_distinguishes_invalid_ids() {
+    let blp = test_blp(2, 1, 3, 8, 0, &[0, 0, 255, 255, 255, 0, 0, 64]);
+    let fixture = fixture_with_texture(&blp);
+    assert_eq!(
+        preview_texture(fixture.path(), 201, "zhCN").unwrap(),
+        [2, 0, 0, 0, 1, 0, 0, 0, 255, 0, 0, 255, 0, 0, 255, 64]
+    );
+    assert_eq!(
+        preview_texture(fixture.path(), 101, "enUS"),
+        Err("casc_not_texture")
+    );
+    assert_eq!(
+        preview_texture(fixture.path(), 999, "enUS"),
+        Err("casc_missing")
+    );
+    assert_eq!(
+        preview_texture(fixture.path(), 0, "enUS"),
+        Err("casc_invalid_id")
+    );
 }
 
 #[test]

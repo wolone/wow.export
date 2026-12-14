@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+.texture-checkerboard {
+  background: conic-gradient(#a3a3a3 25%, #d4d4d4 0 50%, #a3a3a3 0 75%, #d4d4d4 0) 0 0 / 20px 20px;
+}
+
 @theme {
   --color-background: #12151c;
   --color-foreground: #f4f4f5;
