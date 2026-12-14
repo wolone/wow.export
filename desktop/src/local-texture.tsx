@@ -7,6 +7,7 @@ type Props = {
   directory: string
   gameLocale: string
   locale: Locale
+  initialFileId?: number
   disabled: boolean
   loading: boolean
   onLoadingChange: (loading: boolean) => void
@@ -23,8 +24,8 @@ function unpackTexture(packet: ArrayBuffer): ImageData {
   return new ImageData(new Uint8ClampedArray(packet, 8), width, height)
 }
 
-export default function LocalTexture({ directory, gameLocale, locale, disabled, loading, onLoadingChange }: Props) {
-  const [fileId, setFileId] = useState("")
+export default function LocalTexture({ directory, gameLocale, locale, initialFileId, disabled, loading, onLoadingChange }: Props) {
+  const [fileId, setFileId] = useState(initialFileId?.toString() ?? "")
   const [preview, setPreview] = useState<{ packet: ArrayBuffer; image: ImageData }>()
   const [saving, setSaving] = useState(false)
   const [savedPath, setSavedPath] = useState<string>()
@@ -91,7 +92,7 @@ export default function LocalTexture({ directory, gameLocale, locale, disabled, 
       <label className="grid gap-1 text-sm">
         {t.textureId}
         <input className="h-10 w-36 rounded-md border border-border bg-background px-2"
-          value={fileId} inputMode="numeric" maxLength={10}
+          value={fileId} inputMode="numeric" maxLength={10} autoFocus={initialFileId !== undefined}
           onChange={(event) => { setFileId(event.target.value); setPreview(undefined); setError(undefined); setSavedPath(undefined) }} />
       </label>
       <Button type="submit">{loading && !saving ? t.textureLoading : t.readTexture}</Button>

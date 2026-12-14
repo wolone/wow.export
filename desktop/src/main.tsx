@@ -4,7 +4,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core"
 import { open } from "@tauri-apps/plugin-dialog"
 import { Button } from "@/components/ui/button"
 import { getLocale, languageLabels, strings, type ErrorCode, type Locale } from "./i18n"
-import ModelFinder from "./model-finder"
+import AssetFinder from "./asset-finder"
 import LocalTexture from "./local-texture"
 import { selectGeosets, unpackPreview, type PreviewMesh } from "./preview-mesh"
 import "./style.css"
@@ -27,6 +27,7 @@ function App() {
   const [error, setError] = useState<ErrorCode>()
   const [fileId, setFileId] = useState("")
   const [gameLocale, setGameLocale] = useState("enUS")
+  const [textureChoice, setTextureChoice] = useState<{ fileDataId: number; revision: number }>()
   const [textureBusy, setTextureBusy] = useState(false)
   const [probing, setProbing] = useState(false)
   const [model, setModel] = useState<ModelProbe>()
@@ -57,6 +58,7 @@ function App() {
       const directory = await open({ directory: true, multiple: false, title: t.select })
       if (!directory) return
       setResult(undefined)
+      setTextureChoice(undefined)
       setError(undefined)
       clearProbe()
       const versions = await invoke<string[]>("inspect_installation", { directory })
@@ -191,13 +193,17 @@ function App() {
             {t.gameLocale}
             <select className="h-10 rounded-md border border-border bg-background px-2"
               disabled={working} value={gameLocale}
-              onChange={(event) => { setGameLocale(event.target.value); clearProbe() }}>
+              onChange={(event) => { setGameLocale(event.target.value); setTextureChoice(undefined); clearProbe() }}>
               <option value="enUS" lang="en">English (enUS)</option>
               <option value="zhCN" lang="zh-CN">简体中文 (zhCN)</option>
             </select>
           </label>}
-          <ModelFinder locale={locale} disabled={!desktop || working}
-            directory={result?.directory} gameLocale={gameLocale} onSelect={(fileDataId) => void inspectModel(fileDataId)} />
+          <AssetFinder locale={locale} disabled={!desktop || working}
+            directory={result?.directory} gameLocale={gameLocale}
+            onSelect={(kind, fileDataId) => {
+              if (kind === "model") void inspectModel(fileDataId)
+              else setTextureChoice((previous) => ({ fileDataId, revision: (previous?.revision ?? 0) + 1 }))
+            }} />
           {result && <form className="mt-7 border-t border-border pt-5" onSubmit={readModel}>
             <h2 className="text-lg font-semibold">{t.probeTitle}</h2>
             <p className="my-3 text-sm text-muted-foreground">{t.probeHint}</p>
@@ -261,7 +267,8 @@ function App() {
             <ModelPreview mesh={visibleMesh} label={t.previewLabel} instructions={t.previewHelp}
               webglError={t.previewWebgl} resetLabel={t.previewReset} />
           </Suspense>}
-          {result && <LocalTexture key={JSON.stringify([result.directory, gameLocale])}
+          {result && <LocalTexture key={JSON.stringify([result.directory, gameLocale, textureChoice?.revision])}
+            initialFileId={textureChoice?.fileDataId}
             directory={result.directory} gameLocale={gameLocale} locale={locale}
             disabled={working} loading={textureBusy} onLoadingChange={setTextureBusy} />}
           <p className="mt-5 text-xs text-muted-foreground">{t.next}</p>

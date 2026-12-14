@@ -145,7 +145,7 @@ async fn save_texture_png(
 }
 
 #[tauri::command]
-async fn choose_model_listfile(
+async fn choose_asset_listfile(
     window: tauri::WebviewWindow,
     dialog_title: String,
 ) -> Result<Option<listfile::ListSummary>, &'static str> {
@@ -161,7 +161,7 @@ async fn choose_model_listfile(
         let Some(path) = selection else {
             return Ok(None);
         };
-        let list = listfile::ModelList::open(&path.into_path().map_err(|_| "listfile_read")?)?;
+        let list = listfile::AssetList::open(&path.into_path().map_err(|_| "listfile_read")?)?;
         let summary = list.summary();
         *window
             .state::<listfile::Store>()
@@ -174,16 +174,17 @@ async fn choose_model_listfile(
 }
 
 #[tauri::command]
-async fn search_model_listfile(
+async fn search_asset_listfile(
     state: tauri::State<'_, listfile::Store>,
     query: String,
+    kind: listfile::AssetKind,
 ) -> Result<listfile::SearchPage, &'static str> {
     let list = state
         .lock()
         .map_err(|_| "unexpected")?
         .clone()
         .ok_or("listfile_missing")?;
-    tauri::async_runtime::spawn_blocking(move || list.search(&query))
+    tauri::async_runtime::spawn_blocking(move || list.search(&query, kind))
         .await
         .map_err(|_| "unexpected")?
 }
@@ -212,8 +213,8 @@ fn main() {
             preview_local_texture,
             save_model_glb,
             save_texture_png,
-            choose_model_listfile,
-            search_model_listfile,
+            choose_asset_listfile,
+            search_asset_listfile,
             check_model_availability
         ])
         .run(tauri::generate_context!())

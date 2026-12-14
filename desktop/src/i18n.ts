@@ -3,7 +3,7 @@ type MessageKey = "title" | "intro" | "select" | "busy" | "valid" | "next" | "la
   | "textureTitle" | "textureHint" | "textureId" | "readTexture" | "textureLoading" | "texturePreviewLabel" | "saveTexturePng" | "textureSaving" | "textureSaved"
   | "geosets" | "geoset" | "geosetsHelp" | "showAllGeosets"
   | "exportGlb" | "exporting" | "exportSaved"
-  | "listTitle" | "listHint" | "listImport" | "listLoading" | "listLoaded" | "listModels"
+  | "listTitle" | "listHint" | "listImport" | "listLoading" | "listLoaded" | "listModels" | "listTextures" | "listKind" | "listKindModel" | "listKindTexture"
   | "listQuery" | "listSearch" | "listSearching" | "listNone" | "listMore" | "listNeedsClient"
   | "listCheckLocal" | "listCheckingLocal" | "listLocalHint" | "listIndexed" | "listNotLocal" | "listNotInRoot"
 export type ErrorCode = "missing_manifest" | "missing_data" | "unreadable" | "invalid_manifest" | "unsupported_product" | "unexpected"
@@ -20,11 +20,13 @@ export const strings = {
   en: {
     language: "Interface language",
     title: "Local game installation",
-    listTitle: "Find a model by name",
-    listHint: "Import a local WoW listfile CSV. Names are only a lookup; an indexed model may not be installed.",
+    listTitle: "Find a model or texture by name",
+    listHint: "Import a local WoW listfile CSV. A name match does not mean the asset is installed locally.",
     listImport: "Import listfile", listLoading: "Reading listfile…", listLoaded: "Loaded listfile",
-    listModels: "M2 models", listQuery: "Model name, path, or FileDataID", listSearch: "Search",
-    listSearching: "Searching…", listNone: "No matching M2 models.",
+    listModels: "M2 models", listTextures: "BLP textures",
+    listKind: "Asset type", listKindModel: "M2 model", listKindTexture: "BLP texture",
+    listQuery: "Name, path, or FileDataID", listSearch: "Search",
+    listSearching: "Searching…", listNone: "No matching assets.",
     listMore: "Only the first 50 results are shown. Narrow the search to see other matches.",
     listNeedsClient: "Select a game installation to read a result.",
     listCheckLocal: "Check local index", listCheckingLocal: "Checking local index…",
@@ -86,7 +88,7 @@ export const strings = {
       listfile_read: "The local listfile could not be read.",
       listfile_limit: "This listfile exceeds the size or entry limit.",
       listfile_format: "The listfile is not valid UTF-8.",
-      listfile_empty: "No M2 rows were found. Choose a UTF-8 FileDataID;path listfile.",
+      listfile_empty: "No M2 or BLP rows were found. Choose a UTF-8 FileDataID;path listfile.",
       listfile_query: "Enter at least two characters or an exact FileDataID.",
       listfile_missing: "Import a listfile first.",
     },
@@ -94,11 +96,13 @@ export const strings = {
   "zh-CN": {
     language: "界面语言",
     title: "本地游戏安装",
-    listTitle: "按名称查找模型",
-    listHint: "导入本地 WoW 名称索引 CSV。索引中有记录，不代表模型已在本地安装。",
+    listTitle: "按名称查找模型或贴图",
+    listHint: "导入本地 WoW 名称索引 CSV。名称索引有记录，不代表资源已下载到本机。",
     listImport: "导入名称索引", listLoading: "正在读取索引…", listLoaded: "已载入索引",
-    listModels: "个 M2 模型", listQuery: "模型名称、路径或 FileDataID", listSearch: "搜索",
-    listSearching: "正在搜索…", listNone: "没有匹配的 M2 模型。",
+    listModels: "个 M2 模型", listTextures: "张 BLP 贴图",
+    listKind: "资源类型", listKindModel: "M2 模型", listKindTexture: "BLP 贴图",
+    listQuery: "名称、路径或 FileDataID", listSearch: "搜索",
+    listSearching: "正在搜索…", listNone: "没有匹配的资源。",
     listMore: "仅显示前 50 条。可缩小搜索范围以查找其他结果。",
     listNeedsClient: "请先选择游戏安装目录，再读取搜索结果。",
     listCheckLocal: "检查本地索引", listCheckingLocal: "正在检查本地索引…",
@@ -160,7 +164,7 @@ export const strings = {
       listfile_read: "无法读取所选本地索引。",
       listfile_limit: "索引超过文件大小或条目数量上限。",
       listfile_format: "索引不是有效的 UTF-8 文件。",
-      listfile_empty: "未找到 M2 条目。请选用 UTF-8 的 FileDataID;路径 索引。",
+      listfile_empty: "未找到 M2 或 BLP 条目。请选用 UTF-8 的 FileDataID;路径 索引。",
       listfile_query: "请输入至少两个字符，或完整的 FileDataID。",
       listfile_missing: "请先导入名称索引。",
     },
