@@ -1,5 +1,7 @@
-type MessageKey = "title" | "intro" | "select" | "busy" | "valid" | "next" | "language"
+type MessageKey = "title" | "intro" | "select" | "busy" | "valid" | "next" | "language" | "probeTitle" | "probeHint" | "fileId" | "gameLocale" | "probe" | "probing" | "model" | "texture" | "noTexture" | "textureUnavailable" | "bytes"
 export type ErrorCode = "missing_manifest" | "missing_data" | "unreadable" | "invalid_manifest" | "unsupported_product" | "unexpected"
+  | "casc_missing" | "casc_corrupt" | "casc_unsupported" | "casc_encrypted" | "casc_limit"
+  | "casc_not_model" | "casc_not_texture" | "casc_unsafe_path" | "casc_invalid_id"
 type Dictionary = Record<MessageKey, string> & { errors: Record<ErrorCode, string> }
 
 export const strings = {
@@ -9,14 +11,29 @@ export const strings = {
     intro: "Select the World of Warcraft installation root containing .build.info and Data/data.",
     select: "Choose installation folder", busy: "Checking installation…",
     valid: "Retail build information found",
-    next: "This only checks the installation. Model reading and export are not available yet.",
+    next: "Local inspection only. Rendering and export are not available yet.",
+    probeTitle: "Inspect a local model",
+    probeHint: "Enter a known Retail M2 FileDataID. This reads the model and the first texture reference without downloading files.",
+    fileId: "M2 FileDataID", gameLocale: "Game data locale",
+    probe: "Read model", probing: "Reading local archives…",
+    model: "Model", texture: "First texture", noTexture: "No nonzero texture FileDataID in this model.",
+    textureUnavailable: "Could not read texture", bytes: "bytes",
     errors: {
       missing_manifest: "No .build.info file was found. Choose the game root, not the _retail_ subfolder.",
       missing_data: "The Data/data folder is missing.",
       unreadable: "The installation metadata could not be read.",
       invalid_manifest: "The installation manifest is invalid or too large.",
       unsupported_product: "No Retail (wow) build was found in this installation.",
-      unexpected: "The folder could not be checked.",
+      unexpected: "The operation could not be completed.",
+      casc_missing: "A required file is not present locally, or the FileDataID does not exist for this game locale.",
+      casc_corrupt: "A CASC file is malformed or failed its integrity check.",
+      casc_unsupported: "This CASC format or installation layout is not supported yet.",
+      casc_encrypted: "The local resource contains encrypted blocks, which are not supported yet.",
+      casc_limit: "The local resource exceeds the preview's processing limit.",
+      casc_not_model: "This FileDataID does not refer to a supported MD21 model.",
+      casc_not_texture: "The referenced file is not a BLP2 texture.",
+      casc_unsafe_path: "A required file resolves outside the selected installation.",
+      casc_invalid_id: "Enter a FileDataID between 1 and 4294967295.",
     },
   },
   "zh-CN": {
@@ -25,14 +42,29 @@ export const strings = {
     intro: "请选择包含 .build.info 和 Data/data 的《魔兽世界》安装根目录。",
     select: "选择安装目录", busy: "正在检查安装…",
     valid: "已找到正式服构建信息",
-    next: "目前仅检查安装目录，尚不支持读取模型或导出。",
+    next: "当前仅检查本地资源，尚不支持渲染和导出。",
+    probeTitle: "检查本地模型",
+    probeHint: "输入已知的正式服 M2 FileDataID。应用仅读取本地模型及其引用的第一张贴图，不下载文件。",
+    fileId: "M2 FileDataID", gameLocale: "游戏资源语言",
+    probe: "读取模型", probing: "正在读取本地归档…",
+    model: "模型", texture: "第一张贴图", noTexture: "此模型没有非零的贴图 FileDataID。",
+    textureUnavailable: "未能读取贴图", bytes: "字节",
     errors: {
       missing_manifest: "没有找到 .build.info。请选择游戏安装根目录，而不是 _retail_ 子目录。",
       missing_data: "没有找到 Data/data 目录。",
       unreadable: "无法读取安装信息。",
       invalid_manifest: "安装信息格式无效或文件过大。",
       unsupported_product: "此安装中没有找到正式服（wow）构建。",
-      unexpected: "无法检查这个目录。",
+      unexpected: "无法完成此操作。",
+      casc_missing: "本地缺少所需文件，或当前游戏资源语言下没有此 FileDataID。",
+      casc_corrupt: "CASC 文件格式异常或未通过完整性校验。",
+      casc_unsupported: "暂不支持此 CASC 格式或安装布局。",
+      casc_encrypted: "本地资源含有暂不支持的加密数据块。",
+      casc_limit: "本地资源超过预览版的处理上限。",
+      casc_not_model: "此 FileDataID 并非受支持的 MD21 模型。",
+      casc_not_texture: "引用的文件不是 BLP2 贴图。",
+      casc_unsafe_path: "所需文件指向所选安装目录之外。",
+      casc_invalid_id: "请输入 1 到 4294967295 之间的 FileDataID。",
     },
   },
 } as const satisfies Record<string, Dictionary>

@@ -7,12 +7,24 @@ import { getLocale, languageLabels, strings, type ErrorCode, type Locale } from 
 import "./style.css"
 
 type Result = { directory: string; versions: string[] }
+type Asset = { fileDataId: number; byteLength: number; md5: string }
+type ModelProbe = {
+  model: Asset
+  texture: Asset | null
+  textureFileDataId: number | null
+  textureError: ErrorCode | null
+}
 
 function App() {
   const [locale, setLocale] = useState<Locale>(() => getLocale(localStorage.getItem("locale")))
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<Result>()
   const [error, setError] = useState<ErrorCode>()
+  const [fileId, setFileId] = useState("")
+  const [gameLocale, setGameLocale] = useState("enUS")
+  const [probing, setProbing] = useState(false)
+  const [model, setModel] = useState<ModelProbe>()
+  const [probeError, setProbeError] = useState<ErrorCode>()
   const t = strings[locale]
   const desktop = isTauri()
 
@@ -28,15 +40,54 @@ function App() {
       if (!directory) return
       setResult(undefined)
       setError(undefined)
+      clearProbe()
       const versions = await invoke<string[]>("inspect_installation", { directory })
       setResult({ directory, versions })
     } catch (failure) {
       setResult(undefined)
-      setError(typeof failure === "string" && Object.hasOwn(t.errors, failure)
-        ? failure as ErrorCode : "unexpected")
+      setError(asErrorCode(failure))
     } finally {
       setBusy(false)
     }
+  }
+
+
+  function asErrorCode(failure: unknown): ErrorCode {
+    return typeof failure === "string" && Object.hasOwn(t.errors, failure)
+      ? failure as ErrorCode : "unexpected"
+  }
+
+  function clearProbe() {
+    setModel(undefined)
+    setProbeError(undefined)
+  }
+
+  async function readModel(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!result || probing || busy) return
+    clearProbe()
+    const fileDataId = Number(fileId)
+    if (!/^[0-9]+$/.test(fileId) || fileDataId < 1 || fileDataId > 0xffffffff) {
+      setProbeError("casc_invalid_id")
+      return
+    }
+
+    setProbing(true)
+    try {
+      setModel(await invoke<ModelProbe>("inspect_local_model", {
+        directory: result.directory, fileDataId, gameLocale,
+      }))
+    } catch (failure) {
+      setProbeError(asErrorCode(failure))
+    } finally {
+      setProbing(false)
+    }
+  }
+
+  function asset(label: string, value: Asset) {
+    return <p className="mt-2 break-all">
+      <strong>{label} #{value.fileDataId}</strong>: {value.byteLength.toLocaleString(locale)} {t.bytes}, MD5 <code>{value.md5}</code>
+    </p>
   }
 
   return (
@@ -56,7 +107,7 @@ function App() {
         <section className="rounded-xl border border-border bg-card p-6 sm:p-8">
           <h1 className="text-2xl font-semibold">{t.title}</h1>
           <p className="my-4 text-sm text-muted-foreground">{t.intro}</p>
-          <Button onClick={chooseFolder} disabled={!desktop || busy}>{busy ? t.busy : t.select}</Button>
+          <Button onClick={chooseFolder} disabled={!desktop || busy || probing}>{busy ? t.busy : t.select}</Button>
           <div aria-live="polite">
             {error && <p className="mt-4 text-sm text-destructive">{t.errors[error]}</p>}
             {result && <div className="mt-5 rounded-md border border-border p-4 text-sm">
@@ -64,6 +115,37 @@ function App() {
               <p className="mt-1 break-all text-muted-foreground">{result.directory}</p>
             </div>}
           </div>
+          {result && <form className="mt-7 border-t border-border pt-5" onSubmit={readModel}>
+            <h2 className="text-lg font-semibold">{t.probeTitle}</h2>
+            <p className="my-3 text-sm text-muted-foreground">{t.probeHint}</p>
+            <fieldset className="flex flex-wrap items-end gap-3" disabled={busy || probing}>
+              <label className="grid gap-1 text-sm">
+                {t.fileId}
+                <input className="h-10 w-36 rounded-md border border-border bg-background px-2"
+                  value={fileId} inputMode="numeric" maxLength={10}
+                  onChange={(event) => { setFileId(event.target.value); clearProbe() }} />
+              </label>
+              <label className="grid gap-1 text-sm">
+                {t.gameLocale}
+                <select className="h-10 rounded-md border border-border bg-background px-2"
+                  value={gameLocale} onChange={(event) => { setGameLocale(event.target.value); clearProbe() }}>
+                  <option value="enUS" lang="en">English (enUS)</option>
+                  <option value="zhCN" lang="zh-CN">简体中文 (zhCN)</option>
+                </select>
+              </label>
+              <Button type="submit">{probing ? t.probing : t.probe}</Button>
+            </fieldset>
+            <div aria-live="polite" className="text-sm">
+              {probeError && <p className="mt-3 text-destructive">{t.errors[probeError]}</p>}
+              {model && <div className="mt-3 rounded-md border border-border p-3">
+                {asset(t.model, model.model)}
+                {model.texture ? asset(t.texture, model.texture)
+                  : model.textureError
+                    ? <p className="mt-2 text-destructive">{t.textureUnavailable} #{model.textureFileDataId}: {t.errors[model.textureError]}</p>
+                    : <p className="mt-2 text-muted-foreground">{t.noTexture}</p>}
+              </div>}
+            </div>
+          </form>}
           <p className="mt-5 text-xs text-muted-foreground">{t.next}</p>
         </section>
       </div>
