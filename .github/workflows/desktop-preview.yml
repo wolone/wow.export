@@ -1,0 +1,71 @@
+name: Windows desktop preview
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop-preview.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-preview:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Install the pinned pnpm version
+        run: |
+          $manager = (Get-Content package.json -Raw | ConvertFrom-Json).packageManager
+          npm install --global $manager
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Set up Rust MSVC
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable-x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup target add x86_64-pc-windows-msvc
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the frontend
+        run: pnpm build
+
+      - name: Run native Rust tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
+
+      - name: Build the standalone executable
+        run: pnpm tauri build --target x86_64-pc-windows-msvc --ci --no-bundle -- --locked
+
+      - name: Stage the executable and checksum
+        run: |
+          $source = 'src-tauri/target/x86_64-pc-windows-msvc/release/wow-export-desktop.exe'
+          $folder = 'preview-artifact'
+          New-Item -ItemType Directory -Path $folder -Force | Out-Null
+          Copy-Item -LiteralPath $source -Destination $folder -ErrorAction Stop
+          $file = Join-Path $folder 'wow-export-desktop.exe'
+          $sha = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  wow-export-desktop.exe" | Set-Content (Join-Path $folder 'SHA256SUMS.txt') -Encoding ascii
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wow-export-windows-x64-preview
+          path: desktop/preview-artifact/
+          if-no-files-found: error
+          retention-days: 14
