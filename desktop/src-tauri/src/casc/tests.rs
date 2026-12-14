@@ -254,10 +254,10 @@ fn sample_geometry() -> (Vec<u8>, Vec<u8>) {
 fn packs_preview_from_archived_m2_and_primary_skin() {
     let fixture = fixture();
     let packet = preview_model(&fixture.0, 101, "zhCN").unwrap();
-    assert_eq!(&packet[..4], b"WMP2");
+    assert_eq!(&packet[..4], b"WMP3");
     assert_eq!(le32(&packet, 4), Ok(3));
     assert_eq!(le32(&packet, 8), Ok(3));
-    assert_eq!(packet.len(), 20 + 3 * 40 + 3 * 2 + 16);
+    assert_eq!(packet.len(), 20 + 3 * 40 + 3 * 2 + 20);
     assert_eq!(f32::from_bits(le32(&packet, 24).unwrap()), -1.0);
     assert_eq!(f32::from_bits(le32(&packet, 28).unwrap()), -0.0);
     assert_eq!(f32::from_bits(le32(&packet, 64).unwrap()), -1.0);
@@ -429,6 +429,8 @@ fn sample_textured_geometry() -> (Vec<u8>, Vec<u8>) {
         skin[48 + i * 2..50 + i * 2].copy_from_slice(&(i as u16).to_le_bytes());
         skin[60 + i * 2..62 + i * 2].copy_from_slice(&(i as u16).to_le_bytes());
     }
+    skin[72..74].copy_from_slice(&101u16.to_le_bytes());
+    skin[120..122].copy_from_slice(&202u16.to_le_bytes());
     skin[82] = 3;
     skin[128] = 3;
     skin[130] = 3;
@@ -461,13 +463,15 @@ fn binds_distinct_submesh_textures_and_falls_back_for_missing_material() {
     assert_eq!(le32(&packet, 16), Ok(2));
     assert_eq!(le32(&packet, group + 8), Ok(0)); // slot 302 goes to section 0.
     assert_eq!(le32(&packet, group + 12), Ok(8)); // opaque and unlit.
-    assert_eq!(le32(&packet, group + 24), Ok(1)); // slot 301 goes to section 1.
-    assert_eq!(le32(&packet, group + 28), Ok(29)); // repeat U, cutout, unlit, UV1.
-    assert_eq!(&packet[group + 40..group + 44], [0, 0, 255, 255]);
-    assert_eq!(&packet[group + 52..group + 56], [255, 0, 0, 255]);
+    assert_eq!(le32(&packet, group + 16), Ok(101));
+    assert_eq!(le32(&packet, group + 28), Ok(1)); // slot 301 goes to section 1.
+    assert_eq!(le32(&packet, group + 32), Ok(29)); // repeat U, cutout, unlit, UV1.
+    assert_eq!(le32(&packet, group + 36), Ok(202));
+    assert_eq!(&packet[group + 48..group + 52], [0, 0, 255, 255]);
+    assert_eq!(&packet[group + 60..group + 64], [255, 0, 0, 255]);
     let fallback = textured_packet(true);
     assert_eq!(le32(&fallback, 16), Ok(1));
-    assert_eq!(le32(&fallback, group + 24), Ok(u32::MAX));
+    assert_eq!(le32(&fallback, group + 28), Ok(u32::MAX));
 }
 
 #[test]

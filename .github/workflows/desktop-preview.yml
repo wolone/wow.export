@@ -47,6 +47,9 @@ jobs:
       - name: Build the frontend
         run: pnpm build
 
+      - name: Test preview geoset selection
+        run: node --test tools/preview-geosets.test.mjs
+
       - name: Run native Rust tests
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
 

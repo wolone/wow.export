@@ -78,16 +78,16 @@ pub fn encode(
             return Err("casc_limit");
         }
         if length > 0 {
-            ranges.push((start, length, section));
+            ranges.push((start, length, section, u32::from(word(row, 0))));
         }
     }
     if indices == 0 {
         return Err("preview_empty_mesh");
     }
 
-    // WMP2: geometry plus submesh ranges and shared, bounded RGBA textures.
-    let mut output = Vec::with_capacity(20 + count * 40 + indices * 2 + ranges.len() * 16);
-    output.extend_from_slice(b"WMP2");
+    // WMP3: geometry plus geoset-tagged submesh ranges and shared, bounded RGBA textures.
+    let mut output = Vec::with_capacity(20 + count * 40 + indices * 2 + ranges.len() * 20);
+    output.extend_from_slice(b"WMP3");
     for value in [count, indices, ranges.len(), 0] {
         output.extend_from_slice(&(value as u32).to_le_bytes());
     }
@@ -107,7 +107,7 @@ pub fn encode(
             }
         }
     }
-    for &(start, length, _) in &ranges {
+    for &(start, length, _, _) in &ranges {
         for step in start..start + length {
             let index = usize::from(word(triangles, step * 2));
             if index >= lookup_count {
@@ -125,7 +125,7 @@ pub fn encode(
     let mut cache = HashMap::new();
     let mut total_bytes = 0;
     let mut start = 0;
-    for (_, length, section) in ranges {
+    for (_, length, section, geoset_id) in ranges {
         let binding = bindings.as_ref().and_then(|bindings| bindings[section]);
         let (mut index, mut flags) = (u32::MAX, 0);
         if let Some(binding) = binding {
@@ -147,7 +147,7 @@ pub fn encode(
                 flags = binding.flags;
             }
         }
-        for word in [start as u32, length as u32, index, flags] {
+        for word in [start as u32, length as u32, index, flags, geoset_id] {
             output.extend_from_slice(&word.to_le_bytes());
         }
         start += length;

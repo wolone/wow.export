@@ -1,5 +1,6 @@
 type MessageKey = "title" | "intro" | "select" | "busy" | "valid" | "next" | "language" | "probeTitle" | "probeHint" | "fileId" | "gameLocale" | "probe" | "probing" | "model" | "texture" | "noTexture" | "textureUnavailable" | "bytes"
   | "showPreview" | "previewLoading" | "previewLabel" | "previewHelp" | "previewReset" | "previewWebgl" | "texturedSections" | "fallbackSections"
+  | "geosets" | "geoset" | "geosetsHelp" | "showAllGeosets"
   | "exportGlb" | "exporting" | "exportSaved"
   | "listTitle" | "listHint" | "listImport" | "listLoading" | "listLoaded" | "listModels"
   | "listQuery" | "listSearch" | "listSearching" | "listNone" | "listMore" | "listNeedsClient"
@@ -31,6 +32,8 @@ export const strings = {
     select: "Choose installation folder", busy: "Checking installation…",
     valid: "Retail build information found",
     next: "Local only. Preview and GLB export include basic static materials, but no animation.",
+    geosets: "Model parts", geoset: "Geoset", showAllGeosets: "Show all parts",
+    geosetsHelp: "Preview and GLB include only checked geosets. Keep at least one checked.",
     exportGlb: "Export GLB", exporting: "Preparing GLB…", exportSaved: "Saved GLB",
     showPreview: "Preview model", previewLoading: "Loading model preview…",
     previewLabel: "Static 3D model preview", previewHelp: "Drag to orbit, scroll to zoom.",
@@ -94,6 +97,8 @@ export const strings = {
     select: "选择安装目录", busy: "正在检查安装…",
     valid: "已找到正式服构建信息",
     next: "仅读取本地文件。预览和 GLB 导出支持基础静态材质，不含动画。",
+    geosets: "模型部件", geoset: "网格组", showAllGeosets: "显示所有部件",
+    geosetsHelp: "预览与 GLB 只包含勾选的网格组，至少保留一个。",
     exportGlb: "导出 GLB", exporting: "正在准备 GLB…", exportSaved: "GLB 已保存",
     showPreview: "预览模型", previewLoading: "正在加载模型预览…",
     previewLabel: "静态 3D 模型预览", previewHelp: "拖动旋转，滚轮缩放。",

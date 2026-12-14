@@ -1,11 +1,11 @@
-import { StrictMode, Suspense, lazy, useEffect, useState } from "react"
+import { StrictMode, Suspense, lazy, useEffect, useMemo, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { open } from "@tauri-apps/plugin-dialog"
 import { Button } from "@/components/ui/button"
 import { getLocale, languageLabels, strings, type ErrorCode, type Locale } from "./i18n"
 import ModelFinder from "./model-finder"
-import { unpackPreview, type PreviewMesh } from "./preview-mesh"
+import { selectGeosets, unpackPreview, type PreviewMesh } from "./preview-mesh"
 import "./style.css"
 
 const ModelPreview = lazy(() => import("./model-preview"))
@@ -30,6 +30,7 @@ function App() {
   const [model, setModel] = useState<ModelProbe>()
   const [probeError, setProbeError] = useState<ErrorCode>()
   const [preview, setPreview] = useState<PreviewMesh>()
+  const [hiddenGeosets, setHiddenGeosets] = useState<ReadonlySet<number>>(() => new Set())
   const [previewError, setPreviewError] = useState<ErrorCode>()
   const [previewBusy, setPreviewBusy] = useState(false)
   const [exportBusy, setExportBusy] = useState(false)
@@ -37,7 +38,10 @@ function App() {
   const [exportPath, setExportPath] = useState<string>()
   const t = strings[locale]
   const desktop = isTauri()
-  const textured = preview?.groups.filter((group) => group.texture !== null).length ?? 0
+  const geosets = useMemo(() => [...new Set(preview?.groups.map((group) => group.geosetId))]
+    .sort((a, b) => a - b), [preview])
+  const visibleMesh = useMemo(() => preview && selectGeosets(preview, hiddenGeosets), [preview, hiddenGeosets])
+  const textured = visibleMesh?.groups.filter((group) => group.texture !== null).length ?? 0
 
   useEffect(() => {
     document.documentElement.lang = locale
@@ -72,6 +76,7 @@ function App() {
     setModel(undefined)
     setProbeError(undefined)
     setPreview(undefined)
+    setHiddenGeosets(new Set())
     setPreviewError(undefined)
     setExportError(undefined)
     setExportPath(undefined)
@@ -121,15 +126,21 @@ function App() {
     }
   }
 
+  function changeGeosets(hidden: ReadonlySet<number>) {
+    setHiddenGeosets(hidden)
+    setExportPath(undefined)
+    setExportError(undefined)
+  }
+
   async function exportModel() {
-    if (!preview || !model || exportBusy || busy || probing || previewBusy) return
+    if (!visibleMesh || !model || exportBusy || busy || probing || previewBusy) return
     setExportPath(undefined)
     setExportError(undefined)
     setExportBusy(true)
     try {
       const { encodeGlb } = await import("./export-model")
       const fileDataId = model.model.fileDataId
-      const bytes = await encodeGlb(preview, fileDataId)
+      const bytes = await encodeGlb(visibleMesh, fileDataId)
       const path = await invoke<string | null>("save_model_glb", bytes, {
         headers: { "x-wow-file-data-id": String(fileDataId) },
       })
@@ -217,11 +228,33 @@ function App() {
               </div>}
             </div>
           </form>}
-          {preview && <p className="mt-3 text-xs text-muted-foreground">
-            {t.texturedSections}: {textured} · {t.fallbackSections}: {preview.groups.length - textured}
+          {geosets.length > 1 && <details className="mt-4 rounded-md border border-border p-3 text-sm">
+            <summary className="cursor-pointer">{t.geosets} ({geosets.length - hiddenGeosets.size}/{geosets.length})</summary>
+            <p className="mt-2 text-xs text-muted-foreground">{t.geosetsHelp}</p>
+            <fieldset className="mt-2 max-h-44 overflow-y-auto" disabled={exportBusy} aria-label={t.geosets}>
+              {geosets.map((id) => {
+                const shown = !hiddenGeosets.has(id)
+                return <label key={id} className="flex items-center gap-2 py-0.5">
+                  <input type="checkbox" checked={shown}
+                    disabled={shown && geosets.length - hiddenGeosets.size === 1}
+                    onChange={() => {
+                      const next = new Set(hiddenGeosets)
+                      if (shown) next.add(id)
+                      else next.delete(id)
+                      changeGeosets(next)
+                    }} />
+                  {t.geoset} #{id}
+                </label>
+              })}
+            </fieldset>
+            <Button className="mt-2" variant="outline" disabled={exportBusy || !hiddenGeosets.size}
+              onClick={() => changeGeosets(new Set())}>{t.showAllGeosets}</Button>
+          </details>}
+          {visibleMesh && <p className="mt-3 text-xs text-muted-foreground">
+            {t.texturedSections}: {textured} · {t.fallbackSections}: {visibleMesh.groups.length - textured}
           </p>}
-          {preview && <Suspense fallback={<p className="mt-3 text-sm">{t.previewLoading}</p>}>
-            <ModelPreview mesh={preview} label={t.previewLabel} instructions={t.previewHelp}
+          {visibleMesh && <Suspense fallback={<p className="mt-3 text-sm">{t.previewLoading}</p>}>
+            <ModelPreview mesh={visibleMesh} label={t.previewLabel} instructions={t.previewHelp}
               webglError={t.previewWebgl} resetLabel={t.previewReset} />
           </Suspense>}
           <p className="mt-5 text-xs text-muted-foreground">{t.next}</p>
