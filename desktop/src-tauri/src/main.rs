@@ -56,38 +56,89 @@ async fn preview_local_texture(
     .map(tauri::ipc::Response::new)
 }
 
-#[tauri::command]
-async fn save_model_glb(
-    window: tauri::WebviewWindow,
-    request: tauri::ipc::Request<'_>,
-) -> Result<Option<String>, &'static str> {
-    use tauri::ipc::InvokeBody;
-    use tauri_plugin_dialog::DialogExt;
-
-    let InvokeBody::Raw(bytes) = request.body() else {
-        return Err("export_invalid");
-    };
-    export::validate(bytes)?;
-    let file_id = request
+fn export_file_id(request: &tauri::ipc::Request<'_>) -> Option<u32> {
+    request
         .headers()
         .get("x-wow-file-data-id")
         .and_then(|id| id.to_str().ok())
         .and_then(|id| id.parse::<u32>().ok())
         .filter(|&id| id != 0)
-        .ok_or("export_invalid")?;
+}
+
+fn save_export(
+    window: tauri::WebviewWindow,
+    filename: String,
+    format: &str,
+    extension: &str,
+    bytes: &[u8],
+) -> Result<Option<String>, &'static str> {
+    use tauri_plugin_dialog::DialogExt;
+    let choice = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_file_name(filename)
+        .add_filter(format, &[extension])
+        .blocking_save_file();
+    let Some(path) = choice else { return Ok(None) };
+    let path = path.into_path().map_err(|_| "export_path")?;
+    let result = export::write_new(path, bytes, extension)?;
+    Ok(Some(result.to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+async fn save_model_glb(
+    window: tauri::WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+) -> Result<Option<String>, &'static str> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("export_invalid");
+    };
+    export::validate(bytes)?;
+    let file_id = export_file_id(&request).ok_or("export_invalid")?;
     let bytes = bytes.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let choice = window
-            .dialog()
-            .file()
-            .set_parent(&window)
-            .set_file_name(format!("wow-model-{file_id}.glb"))
-            .add_filter("glTF Binary", &["glb"])
-            .blocking_save_file();
-        let Some(path) = choice else { return Ok(None) };
-        let path = path.into_path().map_err(|_| "export_path")?;
-        let result = export::write_new(path, &bytes)?;
-        Ok(Some(result.to_string_lossy().into_owned()))
+        save_export(
+            window,
+            format!("wow-model-{file_id}.glb"),
+            "glTF Binary",
+            "glb",
+            &bytes,
+        )
+    })
+    .await
+    .map_err(|_| "export_write")?
+}
+
+#[tauri::command]
+async fn save_texture_png(
+    window: tauri::WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+) -> Result<Option<String>, &'static str> {
+    let tauri::ipc::InvokeBody::Raw(packet) = request.body() else {
+        return Err("png_export_invalid");
+    };
+    if packet.len() > export::MAX_TEXTURE_PACKET_BYTES {
+        return Err("png_export_invalid");
+    }
+    let file_id = export_file_id(&request).ok_or("png_export_invalid")?;
+    let packet = packet.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = export::encode_texture_png(&packet)?;
+        save_export(
+            window,
+            format!("wow-texture-{file_id}.png"),
+            "PNG",
+            "png",
+            &bytes,
+        )
+        .map_err(|code| {
+            if code == "export_path" {
+                "png_export_path"
+            } else {
+                code
+            }
+        })
     })
     .await
     .map_err(|_| "export_write")?
@@ -160,6 +211,7 @@ fn main() {
             preview_local_model,
             preview_local_texture,
             save_model_glb,
+            save_texture_png,
             choose_model_listfile,
             search_model_listfile,
             check_model_availability

@@ -25,7 +25,10 @@ function unpackTexture(packet: ArrayBuffer): ImageData {
 
 export default function LocalTexture({ directory, gameLocale, locale, disabled, loading, onLoadingChange }: Props) {
   const [fileId, setFileId] = useState("")
-  const [image, setImage] = useState<ImageData>()
+  const [preview, setPreview] = useState<{ packet: ArrayBuffer; image: ImageData }>()
+  const [saving, setSaving] = useState(false)
+  const [savedPath, setSavedPath] = useState<string>()
+  const image = preview?.image
   const [error, setError] = useState<ErrorCode>()
   const t = strings[locale]
 
@@ -39,7 +42,8 @@ export default function LocalTexture({ directory, gameLocale, locale, disabled, 
   async function load(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (disabled) return
-    setImage(undefined)
+    setPreview(undefined)
+    setSavedPath(undefined)
     const fileDataId = Number(fileId)
     if (!/^[0-9]+$/.test(fileId) || fileDataId < 1 || fileDataId > 0xffffffff) {
       setError("casc_invalid_id")
@@ -49,10 +53,33 @@ export default function LocalTexture({ directory, gameLocale, locale, disabled, 
     onLoadingChange(true)
     try {
       const packet = await invoke<ArrayBuffer>("preview_local_texture", { directory, fileDataId, gameLocale })
-      setImage(unpackTexture(packet))
+      setPreview({ packet, image: unpackTexture(packet) })
     } catch (failure) {
-      setError(typeof failure === "string" && Object.hasOwn(t.errors, failure) ? failure as ErrorCode : "unexpected")
+      showError(failure)
     } finally {
+      onLoadingChange(false)
+    }
+  }
+
+  function showError(failure: unknown) {
+    setError(typeof failure === "string" && Object.hasOwn(t.errors, failure) ? failure as ErrorCode : "unexpected")
+  }
+
+  async function savePng() {
+    if (disabled || !preview) return
+    setSavedPath(undefined)
+    setError(undefined)
+    setSaving(true)
+    onLoadingChange(true)
+    try {
+      const path = await invoke<string | null>("save_texture_png", preview.packet, {
+        headers: { "x-wow-file-data-id": String(Number(fileId)) },
+      })
+      if (path) setSavedPath(path)
+    } catch (failure) {
+      showError(failure)
+    } finally {
+      setSaving(false)
       onLoadingChange(false)
     }
   }
@@ -65,12 +92,16 @@ export default function LocalTexture({ directory, gameLocale, locale, disabled, 
         {t.textureId}
         <input className="h-10 w-36 rounded-md border border-border bg-background px-2"
           value={fileId} inputMode="numeric" maxLength={10}
-          onChange={(event) => { setFileId(event.target.value); setImage(undefined); setError(undefined) }} />
+          onChange={(event) => { setFileId(event.target.value); setPreview(undefined); setError(undefined); setSavedPath(undefined) }} />
       </label>
-      <Button type="submit">{loading ? t.textureLoading : t.readTexture}</Button>
+      <Button type="submit">{loading && !saving ? t.textureLoading : t.readTexture}</Button>
+      {preview && <Button type="button" variant="outline" onClick={savePng}>
+        {saving ? t.textureSaving : t.saveTexturePng}
+      </Button>}
     </fieldset>
     <div aria-live="polite">
       {error && <p className="mt-3 text-sm text-destructive">{t.errors[error]}</p>}
+      {savedPath && <p className="mt-2 break-all text-sm text-muted-foreground">{t.textureSaved}: {savedPath}</p>}
       {image && <figure className="mt-4">
         <canvas ref={draw} width={image.width} height={image.height} role="img" aria-label={t.texturePreviewLabel}
           className="texture-checkerboard block h-auto max-w-full rounded-md" />

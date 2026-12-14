@@ -4,6 +4,9 @@ use std::{
 };
 
 const MAX_GLB_BYTES: usize = 64 * 1024 * 1024;
+const MAX_TEXTURE_SIDE: u32 = 1024;
+pub const MAX_TEXTURE_PACKET_BYTES: usize =
+    8 + MAX_TEXTURE_SIDE as usize * MAX_TEXTURE_SIDE as usize * 4;
 
 pub fn validate(bytes: &[u8]) -> Result<(), &'static str> {
     if bytes.len() > MAX_GLB_BYTES {
@@ -33,15 +36,46 @@ pub fn validate(bytes: &[u8]) -> Result<(), &'static str> {
     Ok(())
 }
 
-pub fn write_new(mut path: PathBuf, bytes: &[u8]) -> Result<PathBuf, &'static str> {
+pub fn encode_texture_png(packet: &[u8]) -> Result<Vec<u8>, &'static str> {
+    if packet.len() < 8 || packet.len() > MAX_TEXTURE_PACKET_BYTES {
+        return Err("png_export_invalid");
+    }
+    let width = u32::from_le_bytes(packet[..4].try_into().unwrap());
+    let height = u32::from_le_bytes(packet[4..8].try_into().unwrap());
+    if width == 0
+        || height == 0
+        || width > MAX_TEXTURE_SIDE
+        || height > MAX_TEXTURE_SIDE
+        || packet.len() != 8 + (width * height * 4) as usize
+    {
+        return Err("png_export_invalid");
+    }
+
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().map_err(|_| "png_export_failed")?;
+    writer
+        .write_image_data(&packet[8..])
+        .map_err(|_| "png_export_failed")?;
+    writer.finish().map_err(|_| "png_export_failed")?;
+    Ok(png)
+}
+
+pub fn write_new(
+    mut path: PathBuf,
+    bytes: &[u8],
+    extension: &str,
+) -> Result<PathBuf, &'static str> {
     if !path.is_absolute() || path.file_name().is_none() {
         return Err("export_path");
     }
     match path.extension() {
         None => {
-            path.set_extension("glb");
+            path.set_extension(extension);
         }
-        Some(value) if value.eq_ignore_ascii_case("glb") => {}
+        Some(value) if value.eq_ignore_ascii_case(extension) => {}
         _ => return Err("export_path"),
     }
 
@@ -104,14 +138,66 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let stem = dir.path().join("fixture");
         let output = stem.with_extension("glb");
-        assert_eq!(write_new(stem.clone(), &minimal_glb()), Ok(output.clone()));
-        assert_eq!(write_new(stem, b"must not replace"), Err("export_exists"));
+        assert_eq!(
+            write_new(stem.clone(), &minimal_glb(), "glb"),
+            Ok(output.clone())
+        );
+        assert_eq!(
+            write_new(stem, b"must not replace", "glb"),
+            Err("export_exists")
+        );
         assert_eq!(fs::read(&output).unwrap(), minimal_glb());
         assert_eq!(
-            write_new(output.with_extension("zip"), b""),
+            write_new(output.with_extension("zip"), b"", "glb"),
             Err("export_path")
         );
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn preserves_straight_alpha_and_keeps_png_writes_safe() {
+        let mut packet = vec![3, 0, 0, 0, 1, 0, 0, 0];
+        let pixels = [239, 3, 51, 255, 34, 19, 251, 64, 19, 37, 81, 0];
+        packet.extend_from_slice(&pixels);
+        let png = encode_texture_png(&packet).unwrap();
+        let mut reader = png::Decoder::new(io::Cursor::new(&png))
+            .read_info()
+            .unwrap();
+        let mut decoded = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut decoded).unwrap();
+        assert_eq!(
+            (frame.width, frame.height, frame.color_type),
+            (3, 1, png::ColorType::Rgba)
+        );
+        assert_eq!(&decoded[..frame.buffer_size()], &pixels);
+        assert_eq!(
+            encode_texture_png(&packet[..packet.len() - 1]),
+            Err("png_export_invalid")
+        );
+        packet[..4].copy_from_slice(&1025u32.to_le_bytes());
+        assert_eq!(encode_texture_png(&packet), Err("png_export_invalid"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let stem = dir.path().join("texture");
+        let output = stem.with_extension("png");
+        assert_eq!(write_new(stem.clone(), &png, "png"), Ok(output.clone()));
+        assert_eq!(
+            write_new(stem, b"must not replace", "png"),
+            Err("export_exists")
+        );
+        assert_eq!(fs::read(output).unwrap(), png);
+        assert_eq!(
+            write_new(dir.path().join("texture.jpg"), &png, "png"),
+            Err("export_path")
+        );
+
+        let game = dir.path().join("game");
+        fs::create_dir_all(game.join("Data/data")).unwrap();
+        fs::write(game.join(".build.info"), "").unwrap();
+        assert_eq!(
+            write_new(game.join("Data/texture"), &png, "png"),
+            Err("export_game_directory"),
+        );
     }
 
     #[test]
@@ -122,7 +208,7 @@ mod tests {
         fs::write(game.join(".build.info"), "").unwrap();
         let output = game.join("Data").join("fixture.glb");
         assert_eq!(
-            write_new(output.clone(), &minimal_glb()),
+            write_new(output.clone(), &minimal_glb(), "glb"),
             Err("export_game_directory")
         );
         assert!(!output.exists());

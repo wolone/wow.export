@@ -1,6 +1,6 @@
 type MessageKey = "title" | "intro" | "select" | "busy" | "valid" | "next" | "language" | "probeTitle" | "probeHint" | "fileId" | "gameLocale" | "probe" | "probing" | "model" | "texture" | "noTexture" | "textureUnavailable" | "bytes"
   | "showPreview" | "previewLoading" | "previewLabel" | "previewHelp" | "previewReset" | "previewWebgl" | "texturedSections" | "fallbackSections"
-  | "textureTitle" | "textureHint" | "textureId" | "readTexture" | "textureLoading" | "texturePreviewLabel"
+  | "textureTitle" | "textureHint" | "textureId" | "readTexture" | "textureLoading" | "texturePreviewLabel" | "saveTexturePng" | "textureSaving" | "textureSaved"
   | "geosets" | "geoset" | "geosetsHelp" | "showAllGeosets"
   | "exportGlb" | "exporting" | "exportSaved"
   | "listTitle" | "listHint" | "listImport" | "listLoading" | "listLoaded" | "listModels"
@@ -9,7 +9,7 @@ type MessageKey = "title" | "intro" | "select" | "busy" | "valid" | "next" | "la
 export type ErrorCode = "missing_manifest" | "missing_data" | "unreadable" | "invalid_manifest" | "unsupported_product" | "unexpected"
   | "casc_missing" | "casc_corrupt" | "casc_unsupported" | "casc_encrypted" | "casc_limit"
   | "casc_not_model" | "casc_not_texture" | "casc_unsafe_path" | "casc_invalid_id"
-  | "texture_bad_response" | "texture_canvas"
+  | "texture_bad_response" | "texture_canvas" | "png_export_invalid" | "png_export_failed" | "png_export_path"
   | "preview_no_skin" | "preview_skin_missing" | "preview_empty_mesh" | "preview_bad_response"
   | "export_failed" | "export_invalid" | "export_too_large" | "export_path"
   | "export_game_directory" | "export_exists" | "export_write"
@@ -37,6 +37,7 @@ export const strings = {
     textureTitle: "Local BLP2 texture", textureId: "Texture FileDataID",
     textureHint: "Read a texture directly from the local game files. The preview uses an available mip level up to 1024 × 1024.",
     readTexture: "Preview texture", textureLoading: "Reading local texture…", texturePreviewLabel: "Texture preview",
+    saveTexturePng: "Export PNG", textureSaving: "Preparing PNG…", textureSaved: "Saved PNG",
     geosets: "Model parts", geoset: "Geoset", showAllGeosets: "Show all parts",
     geosetsHelp: "Preview and GLB include only checked geosets. Keep at least one checked.",
     exportGlb: "Export GLB", exporting: "Preparing GLB…", exportSaved: "Saved GLB",
@@ -71,6 +72,9 @@ export const strings = {
       preview_empty_mesh: "The model does not contain any previewable geometry.",
       texture_bad_response: "The desktop app returned invalid texture pixels.",
       texture_canvas: "The window could not display the texture.",
+      png_export_invalid: "The texture data is invalid.",
+      png_export_failed: "The texture could not be encoded as PNG.",
+      png_export_path: "Choose a local file with the .png extension.",
       preview_bad_response: "The desktop app returned invalid geometry.",
       export_failed: "The model could not be converted to GLB.",
       export_invalid: "The GLB data is invalid.",
@@ -107,6 +111,7 @@ export const strings = {
     textureTitle: "本地 BLP2 贴图", textureId: "贴图 FileDataID",
     textureHint: "直接从本地游戏文件读取贴图。预览使用不超过 1024 × 1024 的可用 mip 层。",
     readTexture: "预览贴图", textureLoading: "正在读取本地贴图…", texturePreviewLabel: "贴图预览",
+    saveTexturePng: "导出 PNG", textureSaving: "正在准备 PNG…", textureSaved: "PNG 已保存",
     geosets: "模型部件", geoset: "网格组", showAllGeosets: "显示所有部件",
     geosetsHelp: "预览与 GLB 只包含勾选的网格组，至少保留一个。",
     exportGlb: "导出 GLB", exporting: "正在准备 GLB…", exportSaved: "GLB 已保存",
@@ -141,6 +146,9 @@ export const strings = {
       preview_empty_mesh: "模型没有可预览的几何。",
       texture_bad_response: "桌面应用返回的贴图像素数据无效。",
       texture_canvas: "窗口无法显示贴图。",
+      png_export_invalid: "贴图数据无效。",
+      png_export_failed: "无法将贴图编码为 PNG。",
+      png_export_path: "请选择扩展名为 .png 的本地文件。",
       preview_bad_response: "桌面应用返回的几何数据无效。",
       export_failed: "无法将此模型转换为 GLB。",
       export_invalid: "GLB 数据无效。",

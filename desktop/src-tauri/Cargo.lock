@@ -3966,6 +3966,7 @@ dependencies = [
  "bcdec_rs",
  "flate2",
  "md5",
+ "png",
  "serde",
  "tauri",
  "tauri-build",
