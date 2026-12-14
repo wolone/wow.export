@@ -1,18 +1,28 @@
 type MessageKey = "title" | "intro" | "select" | "busy" | "valid" | "next" | "language" | "probeTitle" | "probeHint" | "fileId" | "gameLocale" | "probe" | "probing" | "model" | "texture" | "noTexture" | "textureUnavailable" | "bytes"
   | "showPreview" | "previewLoading" | "previewLabel" | "previewHelp" | "previewReset" | "previewWebgl" | "texturedSections" | "fallbackSections"
   | "exportGlb" | "exporting" | "exportSaved"
+  | "listTitle" | "listHint" | "listImport" | "listLoading" | "listLoaded" | "listModels"
+  | "listQuery" | "listSearch" | "listSearching" | "listNone" | "listMore" | "listNeedsClient"
 export type ErrorCode = "missing_manifest" | "missing_data" | "unreadable" | "invalid_manifest" | "unsupported_product" | "unexpected"
   | "casc_missing" | "casc_corrupt" | "casc_unsupported" | "casc_encrypted" | "casc_limit"
   | "casc_not_model" | "casc_not_texture" | "casc_unsafe_path" | "casc_invalid_id"
   | "preview_no_skin" | "preview_skin_missing" | "preview_empty_mesh" | "preview_bad_response"
   | "export_failed" | "export_invalid" | "export_too_large" | "export_path"
   | "export_game_directory" | "export_exists" | "export_write"
+  | "listfile_read" | "listfile_limit" | "listfile_format" | "listfile_empty" | "listfile_query" | "listfile_missing"
 type Dictionary = Record<MessageKey, string> & { errors: Record<ErrorCode, string> }
 
 export const strings = {
   en: {
     language: "Interface language",
     title: "Local game installation",
+    listTitle: "Find a model by name",
+    listHint: "Import a local WoW listfile CSV. Names are only a lookup; an indexed model may not be installed.",
+    listImport: "Import listfile", listLoading: "Reading listfile…", listLoaded: "Loaded listfile",
+    listModels: "M2 models", listQuery: "Model name, path, or FileDataID", listSearch: "Search",
+    listSearching: "Searching…", listNone: "No matching M2 models.",
+    listMore: "Only the first 50 results are shown. Narrow the search to see other matches.",
+    listNeedsClient: "Select a game installation to read a result.",
     intro: "Select the World of Warcraft installation root containing .build.info and Data/data.",
     select: "Choose installation folder", busy: "Checking installation…",
     valid: "Retail build information found",
@@ -23,7 +33,7 @@ export const strings = {
     texturedSections: "Textured sections", fallbackSections: "Sections using the fallback material",
     previewReset: "Reset view", previewWebgl: "WebGL 2 is unavailable. Model and texture details are still available.",
     probeTitle: "Inspect a local model",
-    probeHint: "Enter a known Retail M2 FileDataID. This reads the model and the first texture reference without downloading files.",
+    probeHint: "Pick a model above, or enter a known Retail M2 FileDataID. This reads the model and the first texture reference without downloading files.",
     fileId: "M2 FileDataID", gameLocale: "Game data locale",
     probe: "Read model", probing: "Reading local archives…",
     model: "Model", texture: "First texture", noTexture: "No nonzero texture FileDataID in this model.",
@@ -55,11 +65,24 @@ export const strings = {
       export_game_directory: "Choose a folder outside the game installation.",
       export_exists: "A file already exists at this location. Choose a new name; the existing file was not changed.",
       export_write: "Could not write the GLB. Check the folder permissions and available space.",
+      listfile_read: "The local listfile could not be read.",
+      listfile_limit: "This listfile exceeds the size or entry limit.",
+      listfile_format: "The listfile is not valid UTF-8.",
+      listfile_empty: "No M2 rows were found. Choose a UTF-8 FileDataID;path listfile.",
+      listfile_query: "Enter at least two characters or an exact FileDataID.",
+      listfile_missing: "Import a listfile first.",
     },
   },
   "zh-CN": {
     language: "界面语言",
     title: "本地游戏安装",
+    listTitle: "按名称查找模型",
+    listHint: "导入本地 WoW 名称索引 CSV。索引中有记录，不代表模型已在本地安装。",
+    listImport: "导入名称索引", listLoading: "正在读取索引…", listLoaded: "已载入索引",
+    listModels: "个 M2 模型", listQuery: "模型名称、路径或 FileDataID", listSearch: "搜索",
+    listSearching: "正在搜索…", listNone: "没有匹配的 M2 模型。",
+    listMore: "仅显示前 50 条。可缩小搜索范围以查找其他结果。",
+    listNeedsClient: "请先选择游戏安装目录，再读取搜索结果。",
     intro: "请选择包含 .build.info 和 Data/data 的《魔兽世界》安装根目录。",
     select: "选择安装目录", busy: "正在检查安装…",
     valid: "已找到正式服构建信息",
@@ -70,7 +93,7 @@ export const strings = {
     texturedSections: "已贴图的网格", fallbackSections: "使用默认材质的网格",
     previewReset: "重置视角", previewWebgl: "WebGL 2 不可用，仍可查看模型及贴图信息。",
     probeTitle: "检查本地模型",
-    probeHint: "输入已知的正式服 M2 FileDataID。应用仅读取本地模型及其引用的第一张贴图，不下载文件。",
+    probeHint: "选择上方的搜索结果，或直接输入已知的正式服 M2 FileDataID。应用仅读取本地模型及其引用的第一张贴图，不下载文件。",
     fileId: "M2 FileDataID", gameLocale: "游戏资源语言",
     probe: "读取模型", probing: "正在读取本地归档…",
     model: "模型", texture: "第一张贴图", noTexture: "此模型没有非零的贴图 FileDataID。",
@@ -102,6 +125,12 @@ export const strings = {
       export_game_directory: "请选择游戏安装目录之外的文件夹。",
       export_exists: "同名文件已存在，未覆盖。请另选文件名。",
       export_write: "无法写入 GLB，请检查目录权限和剩余空间。",
+      listfile_read: "无法读取所选本地索引。",
+      listfile_limit: "索引超过文件大小或条目数量上限。",
+      listfile_format: "索引不是有效的 UTF-8 文件。",
+      listfile_empty: "未找到 M2 条目。请选用 UTF-8 的 FileDataID;路径 索引。",
+      listfile_query: "请输入至少两个字符，或完整的 FileDataID。",
+      listfile_missing: "请先导入名称索引。",
     },
   },
 } as const satisfies Record<string, Dictionary>

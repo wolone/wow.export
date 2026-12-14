@@ -4,6 +4,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core"
 import { open } from "@tauri-apps/plugin-dialog"
 import { Button } from "@/components/ui/button"
 import { getLocale, languageLabels, strings, type ErrorCode, type Locale } from "./i18n"
+import ModelFinder from "./model-finder"
 import { unpackPreview, type PreviewMesh } from "./preview-mesh"
 import "./style.css"
 
@@ -76,16 +77,22 @@ function App() {
     setExportPath(undefined)
   }
 
-  async function readModel(event: React.FormEvent<HTMLFormElement>) {
+  function readModel(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!result || probing || busy || previewBusy || exportBusy) return
-    clearProbe()
-    const fileDataId = Number(fileId)
-    if (!/^[0-9]+$/.test(fileId) || fileDataId < 1 || fileDataId > 0xffffffff) {
+    const id = Number(fileId)
+    if (!/^[0-9]+$/.test(fileId) || id < 1 || id > 0xffffffff) {
+      clearProbe()
       setProbeError("casc_invalid_id")
       return
     }
+    void inspectModel(id)
+  }
 
+  async function inspectModel(fileDataId: number) {
+    if (!result || probing || busy || previewBusy || exportBusy) return
+    setFileId(String(fileDataId))
+    clearProbe()
     setProbing(true)
     try {
       setModel(await invoke<ModelProbe>("inspect_local_model", {
@@ -166,6 +173,8 @@ function App() {
               <p className="mt-1 break-all text-muted-foreground">{result.directory}</p>
             </div>}
           </div>
+          <ModelFinder locale={locale} disabled={!desktop || busy || probing || previewBusy || exportBusy}
+            canRead={!!result} onSelect={(fileDataId) => void inspectModel(fileDataId)} />
           {result && <form className="mt-7 border-t border-border pt-5" onSubmit={readModel}>
             <h2 className="text-lg font-semibold">{t.probeTitle}</h2>
             <p className="my-3 text-sm text-muted-foreground">{t.probeHint}</p>

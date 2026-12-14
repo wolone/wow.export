@@ -3,6 +3,10 @@
 mod casc;
 mod export;
 mod installation;
+mod listfile;
+
+use std::sync::Arc;
+use tauri::Manager;
 
 #[tauri::command]
 async fn inspect_installation(directory: std::path::PathBuf) -> Result<Vec<String>, &'static str> {
@@ -75,14 +79,61 @@ async fn save_model_glb(
     .map_err(|_| "export_write")?
 }
 
+#[tauri::command]
+async fn choose_model_listfile(
+    window: tauri::WebviewWindow,
+    dialog_title: String,
+) -> Result<Option<listfile::ListSummary>, &'static str> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        let selection = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title(dialog_title)
+            .add_filter("WoW listfile", &["csv", "txt"])
+            .blocking_pick_file();
+        let Some(path) = selection else {
+            return Ok(None);
+        };
+        let list = listfile::ModelList::open(&path.into_path().map_err(|_| "listfile_read")?)?;
+        let summary = list.summary();
+        *window
+            .state::<listfile::Store>()
+            .lock()
+            .map_err(|_| "unexpected")? = Some(Arc::new(list));
+        Ok(Some(summary))
+    })
+    .await
+    .map_err(|_| "unexpected")?
+}
+
+#[tauri::command]
+async fn search_model_listfile(
+    state: tauri::State<'_, listfile::Store>,
+    query: String,
+) -> Result<listfile::SearchPage, &'static str> {
+    let list = state
+        .lock()
+        .map_err(|_| "unexpected")?
+        .clone()
+        .ok_or("listfile_missing")?;
+    tauri::async_runtime::spawn_blocking(move || list.search(&query))
+        .await
+        .map_err(|_| "unexpected")?
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(listfile::Store::default())
         .invoke_handler(tauri::generate_handler![
             inspect_installation,
             inspect_local_model,
             preview_local_model,
-            save_model_glb
+            save_model_glb,
+            choose_model_listfile,
+            search_model_listfile
         ])
         .run(tauri::generate_context!())
         .expect("failed to start wow.export Preview");
