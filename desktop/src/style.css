@@ -1,0 +1,17 @@
+@import "tailwindcss";
+
+@theme {
+  --color-background: #12151c;
+  --color-foreground: #f4f4f5;
+  --color-card: #1a1e27;
+  --color-border: #3a4253;
+  --color-muted: #242b38;
+  --color-muted-foreground: #b7bfce;
+  --color-primary: #f5c578;
+  --color-primary-foreground: #201505;
+  --color-ring: #f5c578;
+  --color-destructive: #fda4af;
+}
+
+:root { color-scheme: dark; }
+body { margin: 0; min-width: 320px; }
