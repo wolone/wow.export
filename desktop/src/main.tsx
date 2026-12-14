@@ -1,10 +1,13 @@
-import { StrictMode, useEffect, useState } from "react"
+import { StrictMode, Suspense, lazy, useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { open } from "@tauri-apps/plugin-dialog"
 import { Button } from "@/components/ui/button"
 import { getLocale, languageLabels, strings, type ErrorCode, type Locale } from "./i18n"
+import { unpackPreview, type PreviewMesh } from "./preview-mesh"
 import "./style.css"
+
+const ModelPreview = lazy(() => import("./model-preview"))
 
 type Result = { directory: string; versions: string[] }
 type Asset = { fileDataId: number; byteLength: number; md5: string }
@@ -25,6 +28,9 @@ function App() {
   const [probing, setProbing] = useState(false)
   const [model, setModel] = useState<ModelProbe>()
   const [probeError, setProbeError] = useState<ErrorCode>()
+  const [preview, setPreview] = useState<PreviewMesh>()
+  const [previewError, setPreviewError] = useState<ErrorCode>()
+  const [previewBusy, setPreviewBusy] = useState(false)
   const t = strings[locale]
   const desktop = isTauri()
 
@@ -60,11 +66,13 @@ function App() {
   function clearProbe() {
     setModel(undefined)
     setProbeError(undefined)
+    setPreview(undefined)
+    setPreviewError(undefined)
   }
 
   async function readModel(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!result || probing || busy) return
+    if (!result || probing || busy || previewBusy) return
     clearProbe()
     const fileDataId = Number(fileId)
     if (!/^[0-9]+$/.test(fileId) || fileDataId < 1 || fileDataId > 0xffffffff) {
@@ -81,6 +89,22 @@ function App() {
       setProbeError(asErrorCode(failure))
     } finally {
       setProbing(false)
+    }
+  }
+
+  async function loadPreview() {
+    if (!result || !model || previewBusy || probing || busy) return
+    setPreview(undefined)
+    setPreviewError(undefined)
+    setPreviewBusy(true)
+    try {
+      setPreview(unpackPreview(await invoke<ArrayBuffer>("preview_local_model", {
+        directory: result.directory, fileDataId: model.model.fileDataId, gameLocale,
+      })))
+    } catch (failure) {
+      setPreviewError(asErrorCode(failure))
+    } finally {
+      setPreviewBusy(false)
     }
   }
 
@@ -107,7 +131,7 @@ function App() {
         <section className="rounded-xl border border-border bg-card p-6 sm:p-8">
           <h1 className="text-2xl font-semibold">{t.title}</h1>
           <p className="my-4 text-sm text-muted-foreground">{t.intro}</p>
-          <Button onClick={chooseFolder} disabled={!desktop || busy || probing}>{busy ? t.busy : t.select}</Button>
+          <Button onClick={chooseFolder} disabled={!desktop || busy || probing || previewBusy}>{busy ? t.busy : t.select}</Button>
           <div aria-live="polite">
             {error && <p className="mt-4 text-sm text-destructive">{t.errors[error]}</p>}
             {result && <div className="mt-5 rounded-md border border-border p-4 text-sm">
@@ -118,7 +142,7 @@ function App() {
           {result && <form className="mt-7 border-t border-border pt-5" onSubmit={readModel}>
             <h2 className="text-lg font-semibold">{t.probeTitle}</h2>
             <p className="my-3 text-sm text-muted-foreground">{t.probeHint}</p>
-            <fieldset className="flex flex-wrap items-end gap-3" disabled={busy || probing}>
+            <fieldset className="flex flex-wrap items-end gap-3" disabled={busy || probing || previewBusy}>
               <label className="grid gap-1 text-sm">
                 {t.fileId}
                 <input className="h-10 w-36 rounded-md border border-border bg-background px-2"
@@ -143,9 +167,19 @@ function App() {
                   : model.textureError
                     ? <p className="mt-2 text-destructive">{t.textureUnavailable} #{model.textureFileDataId}: {t.errors[model.textureError]}</p>
                     : <p className="mt-2 text-muted-foreground">{t.noTexture}</p>}
+                <div className="mt-3">
+                  <Button variant="outline" onClick={loadPreview} disabled={busy || previewBusy || !!preview}>
+                    {previewBusy ? t.previewLoading : t.showPreview}
+                  </Button>
+                  {previewError && <p className="mt-2 text-destructive">{t.errors[previewError]}</p>}
+                </div>
               </div>}
             </div>
           </form>}
+          {preview && <Suspense fallback={<p className="mt-3 text-sm">{t.previewLoading}</p>}>
+            <ModelPreview mesh={preview} label={t.previewLabel} instructions={t.previewHelp}
+              webglError={t.previewWebgl} resetLabel={t.previewReset} />
+          </Suspense>}
           <p className="mt-5 text-xs text-muted-foreground">{t.next}</p>
         </section>
       </div>

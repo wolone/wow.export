@@ -1,5 +1,6 @@
 // Format behavior ported from wow.export (MIT); see the repository LICENSE.
 mod blte;
+mod mesh;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -230,49 +231,87 @@ fn config_key(config: &str, field: &str, pos: usize) -> CascResult<Key> {
     Err("casc_corrupt")
 }
 
-pub fn inspect_model(directory: &Path, file_id: u32, locale: &str) -> CascResult<ModelSummary> {
-    if file_id == 0 {
-        return Err("casc_invalid_id");
+struct ModelSource {
+    local: Local,
+    encoding: Vec<u8>,
+    root: Vec<u8>,
+    locale: u32,
+}
+
+impl ModelSource {
+    fn open(directory: &Path, locale: &str) -> CascResult<Self> {
+        let locale = match locale {
+            "enUS" => 0x2,
+            "zhCN" => 0x40,
+            _ => return Err("casc_unsupported"),
+        };
+        let local = Local::open(directory)?;
+        let manifest = read_small(&local.directory, Path::new(".build.info"), MAX_CONFIG)?;
+        let build = build_key(std::str::from_utf8(&manifest).map_err(|_| "invalid_manifest")?)?;
+        let build_hex = format!("{:x}", md5::Digest(build));
+        let config_path = Path::new("Data/config")
+            .join(&build_hex[..2])
+            .join(&build_hex[2..4])
+            .join(&build_hex);
+        let config = read_small(&local.directory, &config_path, MAX_CONFIG)?;
+        if md5::compute(&config).0 != build {
+            return Err("casc_corrupt");
+        }
+        let config = std::str::from_utf8(&config).map_err(|_| "casc_corrupt")?;
+        let encoding = local.read(
+            config_key(config, "encoding", 1)?,
+            config_key(config, "encoding", 0)?,
+        )?;
+        let root_ckey = config_key(config, "root", 0)?;
+        let root = local.read(tables::encoding_key(&encoding, root_ckey)?, root_ckey)?;
+        Ok(Self {
+            local,
+            encoding,
+            root,
+            locale,
+        })
     }
-    let locale = match locale {
-        "enUS" => 0x2,
-        "zhCN" => 0x40,
-        _ => return Err("casc_unsupported"),
-    };
-    let local = Local::open(directory)?;
-    let manifest = read_small(&local.directory, Path::new(".build.info"), MAX_CONFIG)?;
-    let build = build_key(std::str::from_utf8(&manifest).map_err(|_| "invalid_manifest")?)?;
-    let build_hex = format!("{:x}", md5::Digest(build));
-    let config_path = Path::new("Data/config")
-        .join(&build_hex[..2])
-        .join(&build_hex[2..4])
-        .join(&build_hex);
-    let config = read_small(&local.directory, &config_path, MAX_CONFIG)?;
-    if md5::compute(&config).0 != build {
-        return Err("casc_corrupt");
-    }
-    let config = std::str::from_utf8(&config).map_err(|_| "casc_corrupt")?;
-    let encoding = local.read(
-        config_key(config, "encoding", 1)?,
-        config_key(config, "encoding", 0)?,
-    )?;
-    let root_ckey = config_key(config, "root", 0)?;
-    let root = local.read(tables::encoding_key(&encoding, root_ckey)?, root_ckey)?;
-    let read_file = |file_data_id| {
-        let content = tables::root_key(&root, file_data_id, locale)?;
-        let data = local.read(tables::encoding_key(&encoding, content)?, content)?;
+
+    fn read_file(&self, file_data_id: u32) -> CascResult<(AssetSummary, Vec<u8>)> {
+        let content = tables::root_key(&self.root, file_data_id, self.locale)?;
+        let data = self
+            .local
+            .read(tables::encoding_key(&self.encoding, content)?, content)?;
         let summary = AssetSummary {
             file_data_id,
             byte_length: data.len(),
             md5: format!("{:x}", md5::Digest(content)),
         };
         Ok((summary, data))
-    };
+    }
+}
 
-    let (model, data) = read_file(file_id)?;
+pub fn preview_model(directory: &Path, file_id: u32, locale: &str) -> CascResult<Vec<u8>> {
+    if file_id == 0 {
+        return Err("casc_invalid_id");
+    }
+    let source = ModelSource::open(directory, locale)?;
+    let (_, model) = source.read_file(file_id)?;
+    let skin_id = mesh::skin_file_id(&model)?;
+    let (_, skin) = source.read_file(skin_id).map_err(|error| {
+        if error == "casc_missing" {
+            "preview_skin_missing"
+        } else {
+            error
+        }
+    })?;
+    mesh::encode(&model, &skin)
+}
+
+pub fn inspect_model(directory: &Path, file_id: u32, locale: &str) -> CascResult<ModelSummary> {
+    if file_id == 0 {
+        return Err("casc_invalid_id");
+    }
+    let source = ModelSource::open(directory, locale)?;
+    let (model, data) = source.read_file(file_id)?;
     let texture_file_data_id = tables::first_texture(&data)?;
     drop(data);
-    let (texture, texture_error) = match texture_file_data_id.map(read_file) {
+    let (texture, texture_error) = match texture_file_data_id.map(|id| source.read_file(id)) {
         Some(Ok((summary, data))) if data.starts_with(b"BLP2") => (Some(summary), None),
         Some(Ok(_)) => (None, Some("casc_not_texture")),
         Some(Err(error)) => (None, Some(error)),

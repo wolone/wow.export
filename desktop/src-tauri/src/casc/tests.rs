@@ -40,25 +40,22 @@ fn fixture() -> Fixture {
     let data = base.0.join("Data/data");
     fs::create_dir_all(&data).unwrap();
 
-    let mut model = b"MD21".to_vec();
-    model.extend_from_slice(&4u32.to_le_bytes());
-    model.extend_from_slice(b"MD20");
-    model.extend_from_slice(b"TXID");
-    model.extend_from_slice(&8u32.to_le_bytes());
-    model.extend_from_slice(&0u32.to_le_bytes());
-    model.extend_from_slice(&201u32.to_le_bytes());
+    let (model, skin) = sample_geometry();
     let model = wrap(&model, true);
     let texture = wrap(b"BLP2synthetic-texture", false);
+    let skin = wrap(&skin, true);
 
     let mut root = b"TSFM".to_vec();
-    for value in [24u32, 2, 2, 0, 0, 2, 0x42, 0x10000000, 0] {
+    for value in [24u32, 2, 3, 0, 0, 3, 0x42, 0x10000000, 0] {
         root.extend_from_slice(&value.to_le_bytes());
     }
     root.push(0);
     root.extend_from_slice(&101i32.to_le_bytes());
     root.extend_from_slice(&99i32.to_le_bytes());
+    root.extend_from_slice(&0i32.to_le_bytes());
     root.extend_from_slice(&model.0);
     root.extend_from_slice(&texture.0);
+    root.extend_from_slice(&skin.0);
     let root = wrap(&root, true);
 
     let mut encoding = b"EN\x01\x10\x10".to_vec();
@@ -69,7 +66,12 @@ fn fixture() -> Fixture {
     encoding.push(0);
     encoding.extend_from_slice(&0u32.to_be_bytes());
     encoding.extend_from_slice(&[0; 32]);
-    for (ckey, ekey) in [(root.0, root.1), (model.0, model.1), (texture.0, texture.1)] {
+    for (ckey, ekey) in [
+        (root.0, root.1),
+        (model.0, model.1),
+        (texture.0, texture.1),
+        (skin.0, skin.1),
+    ] {
         encoding.extend_from_slice(&[1, 0, 0, 0, 0, 0]);
         encoding.extend_from_slice(&ckey);
         encoding.extend_from_slice(&ekey);
@@ -95,9 +97,9 @@ fn fixture() -> Fixture {
 
     let mut archive = vec![0; 8];
     let mut idx = vec![0; 16];
-    idx.extend_from_slice(&(4u32 * 18).to_le_bytes());
+    idx.extend_from_slice(&(5u32 * 18).to_le_bytes());
     idx.extend_from_slice(&[0; 4]);
-    for (_, ekey, frame) in [model, texture, root, encoding] {
+    for (_, ekey, frame) in [model, texture, skin, root, encoding] {
         idx.extend_from_slice(&ekey[..9]);
         idx.push(0);
         idx.extend_from_slice(&((1u32 << 30) | archive.len() as u32).to_be_bytes());
@@ -116,7 +118,7 @@ fn resolves_a_model_and_its_first_texture_from_local_archives() {
     let fixture = fixture();
     let result = inspect_model(&fixture.0, 101, "zhCN").unwrap();
     assert_eq!(result.model.file_data_id, 101);
-    assert_eq!(result.model.byte_length, 28);
+    assert_eq!(result.model.byte_length, 252);
     assert_eq!(result.texture_file_data_id, Some(201));
     assert_eq!(result.texture.unwrap().byte_length, 21);
     assert!(result.texture_error.is_none());
@@ -201,5 +203,92 @@ fn rejects_a_build_key_that_is_not_a_digest() {
     assert_eq!(
         build_key("Product|Active|Build Key\nwow|1|../../outside"),
         Err("invalid_manifest")
+    );
+}
+
+fn sample_geometry() -> (Vec<u8>, Vec<u8>) {
+    let mut md20 = vec![0; 72 + 3 * 48];
+    md20[..4].copy_from_slice(b"MD20");
+    let set = |data: &mut [u8], offset, value: u32| {
+        data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    };
+    set(&mut md20, 60, 3);
+    set(&mut md20, 64, 72);
+    set(&mut md20, 68, 1);
+    for (v, coords) in md20[72..].chunks_exact_mut(48).zip([
+        [-1.0_f32, 0.0, -1.0],
+        [1.0, 0.0, -1.0],
+        [0.0, 0.0, 1.0],
+    ]) {
+        for (i, axis) in coords.into_iter().enumerate() {
+            set(v, i * 4, axis.to_bits());
+        }
+        set(v, 24, 1.0_f32.to_bits());
+    }
+
+    let mut model = b"MD21".to_vec();
+    model.extend_from_slice(&(md20.len() as u32).to_le_bytes());
+    model.extend(&md20);
+    model.extend_from_slice(b"TXID");
+    model.extend_from_slice(&8u32.to_le_bytes());
+    model.extend_from_slice(&0u32.to_le_bytes());
+    model.extend_from_slice(&201u32.to_le_bytes());
+    model.extend_from_slice(b"SFID");
+    model.extend_from_slice(&4u32.to_le_bytes());
+    model.extend_from_slice(&202u32.to_le_bytes());
+
+    let mut skin = vec![0; 48];
+    skin[..4].copy_from_slice(b"SKIN");
+    for (offset, value) in [(4, 3), (8, 48), (12, 3), (16, 54), (28, 1), (32, 60)] {
+        set(&mut skin, offset, value);
+    }
+    for index in [2u16, 0, 1, 1, 2, 0] {
+        skin.extend_from_slice(&index.to_le_bytes());
+    }
+    skin.extend_from_slice(&[0; 48]);
+    skin[70..72].copy_from_slice(&3u16.to_le_bytes());
+    (model, skin)
+}
+
+#[test]
+fn packs_preview_from_archived_m2_and_primary_skin() {
+    let fixture = fixture();
+    let packet = preview_model(&fixture.0, 101, "zhCN").unwrap();
+    assert_eq!(&packet[..4], b"WMP1");
+    assert_eq!(le32(&packet, 4), Ok(3));
+    assert_eq!(le32(&packet, 8), Ok(3));
+    assert_eq!(packet.len(), 12 + 3 * 24 + 3 * 2);
+    assert_eq!(f32::from_bits(le32(&packet, 16).unwrap()), -1.0);
+    assert_eq!(f32::from_bits(le32(&packet, 20).unwrap()), -0.0);
+    assert_eq!(f32::from_bits(le32(&packet, 56).unwrap()), -1.0);
+    assert_eq!(&packet[84..], &[0, 0, 1, 0, 2, 0]);
+}
+
+#[test]
+fn preview_rejects_nonfinite_vertices_and_out_of_range_skin_indices() {
+    let (model, mut skin) = sample_geometry();
+    skin[54..56].copy_from_slice(&3u16.to_le_bytes());
+    assert_eq!(mesh::encode(&model, &skin), Err("casc_corrupt"));
+    let (mut model, skin) = sample_geometry();
+    model[80..84].copy_from_slice(&f32::NAN.to_le_bytes());
+    assert_eq!(mesh::encode(&model, &skin), Err("casc_corrupt"));
+    assert_eq!(
+        mesh::skin_file_id(&model[..model.len() - 12]),
+        Err("preview_no_skin")
+    );
+}
+
+#[test]
+fn preview_reports_missing_skin_without_breaking_asset_inspection() {
+    let fixture = fixture();
+    let path = fixture.0.join("Data/data/0000000002.idx");
+    let mut index = fs::read(&path).unwrap();
+    index.drain(24 + 2 * 18..24 + 3 * 18);
+    index[16..20].copy_from_slice(&(4u32 * 18).to_le_bytes());
+    fs::write(path, index).unwrap();
+    assert!(inspect_model(&fixture.0, 101, "enUS").is_ok());
+    assert_eq!(
+        preview_model(&fixture.0, 101, "enUS"),
+        Err("preview_skin_missing")
     );
 }

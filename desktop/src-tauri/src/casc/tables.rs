@@ -89,7 +89,7 @@ pub fn root_key(root: &[u8], file_id: u32, locale: u32) -> CascResult<Key> {
     Err("casc_missing")
 }
 
-pub fn first_texture(model: &[u8]) -> CascResult<Option<u32>> {
+pub fn model_chunk<'a>(model: &'a [u8], kind: &[u8; 4]) -> CascResult<Option<&'a [u8]>> {
     if bytes(model, 0, 4)? != b"MD21" {
         return Err("casc_not_model");
     }
@@ -99,16 +99,23 @@ pub fn first_texture(model: &[u8]) -> CascResult<Option<u32>> {
         let len = le32(chunk, 4)? as usize;
         offset += 8;
         let payload = bytes(model, offset, len)?;
-        if chunk.starts_with(b"TXID") {
-            if len % 4 != 0 {
-                return Err("casc_corrupt");
-            }
-            return Ok(payload
-                .chunks_exact(4)
-                .map(|id| u32::from_le_bytes(id.try_into().unwrap()))
-                .find(|id| *id != 0));
+        if chunk.starts_with(kind) {
+            return Ok(Some(payload));
         }
         offset += len;
     }
     Ok(None)
+}
+
+pub fn first_texture(model: &[u8]) -> CascResult<Option<u32>> {
+    let Some(payload) = model_chunk(model, b"TXID")? else {
+        return Ok(None);
+    };
+    if payload.len() % 4 != 0 {
+        return Err("casc_corrupt");
+    }
+    Ok(payload
+        .chunks_exact(4)
+        .map(|id| u32::from_le_bytes(id.try_into().unwrap()))
+        .find(|id| *id != 0))
 }
