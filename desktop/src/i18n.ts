@@ -3,6 +3,7 @@ type MessageKey = "title" | "intro" | "select" | "busy" | "valid" | "next" | "la
   | "exportGlb" | "exporting" | "exportSaved"
   | "listTitle" | "listHint" | "listImport" | "listLoading" | "listLoaded" | "listModels"
   | "listQuery" | "listSearch" | "listSearching" | "listNone" | "listMore" | "listNeedsClient"
+  | "listCheckLocal" | "listCheckingLocal" | "listLocalHint" | "listIndexed" | "listNotLocal" | "listNotInRoot"
 export type ErrorCode = "missing_manifest" | "missing_data" | "unreadable" | "invalid_manifest" | "unsupported_product" | "unexpected"
   | "casc_missing" | "casc_corrupt" | "casc_unsupported" | "casc_encrypted" | "casc_limit"
   | "casc_not_model" | "casc_not_texture" | "casc_unsafe_path" | "casc_invalid_id"
@@ -23,6 +24,9 @@ export const strings = {
     listSearching: "Searching…", listNone: "No matching M2 models.",
     listMore: "Only the first 50 results are shown. Narrow the search to see other matches.",
     listNeedsClient: "Select a game installation to read a result.",
+    listCheckLocal: "Check local index", listCheckingLocal: "Checking local index…",
+    listLocalHint: "Checks this page in the selected installation and game data locale; does not decode models or textures.",
+    listIndexed: "Indexed locally", listNotLocal: "Not in local archives", listNotInRoot: "Not in this build or locale",
     intro: "Select the World of Warcraft installation root containing .build.info and Data/data.",
     select: "Choose installation folder", busy: "Checking installation…",
     valid: "Retail build information found",
@@ -83,6 +87,9 @@ export const strings = {
     listSearching: "正在搜索…", listNone: "没有匹配的 M2 模型。",
     listMore: "仅显示前 50 条。可缩小搜索范围以查找其他结果。",
     listNeedsClient: "请先选择游戏安装目录，再读取搜索结果。",
+    listCheckLocal: "检查本地索引", listCheckingLocal: "正在检查本地索引…",
+    listLocalHint: "只检查当前页、所选安装和资源语言，不解码模型或贴图。",
+    listIndexed: "本地索引命中", listNotLocal: "本地归档缺失", listNotInRoot: "当前构建或语言无记录",
     intro: "请选择包含 .build.info 和 Data/data 的《魔兽世界》安装根目录。",
     select: "选择安装目录", busy: "正在检查安装…",
     valid: "已找到正式服构建信息",

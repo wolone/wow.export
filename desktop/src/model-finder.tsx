@@ -8,19 +8,29 @@ type SearchPage = {
   models: { fileDataId: number; path: string }[]
   hasMore: boolean
 }
+type Availability = "indexed" | "not_local" | "not_in_root"
+type AvailabilityRow = { fileDataId: number; status: Availability }
 type Props = {
   locale: Locale
   disabled: boolean
-  canRead: boolean
+  directory?: string
+  gameLocale: string
   onSelect: (fileDataId: number) => void
 }
 
-export default function ModelFinder({ locale, disabled, canRead, onSelect }: Props) {
+export default function ModelFinder({ locale, disabled, directory, gameLocale, onSelect }: Props) {
   const [list, setList] = useState<ListInfo>()
   const [query, setQuery] = useState("")
   const [page, setPage] = useState<SearchPage>()
   const [error, setError] = useState<ErrorCode>()
-  const [pending, setPending] = useState<"import" | "search">()
+  const [pending, setPending] = useState<"import" | "search" | "availability">()
+  const [checked, setChecked] = useState<{
+    directory: string
+    gameLocale: string
+    statuses: Map<number, Availability>
+  }>()
+  const currentStatuses = checked?.directory === directory && checked?.gameLocale === gameLocale
+    ? checked?.statuses : undefined
   const t = strings[locale]
 
   function fail(reason: unknown) {
@@ -38,6 +48,7 @@ export default function ModelFinder({ locale, disabled, canRead, onSelect }: Pro
         setList(selected)
         setQuery("")
         setPage(undefined)
+        setChecked(undefined)
       }
     } catch (failure) {
       fail(failure)
@@ -52,8 +63,26 @@ export default function ModelFinder({ locale, disabled, canRead, onSelect }: Pro
     setPending("search")
     setError(undefined)
     setPage(undefined)
+    setChecked(undefined)
     try {
       setPage(await invoke<SearchPage>("search_model_listfile", { query }))
+    } catch (failure) {
+      fail(failure)
+    } finally {
+      setPending(undefined)
+    }
+  }
+
+  async function checkLocal() {
+    if (!directory || !page?.models.length || disabled || pending) return
+    setPending("availability")
+    setError(undefined)
+    setChecked(undefined)
+    try {
+      const rows = await invoke<AvailabilityRow[]>("check_model_availability", {
+        directory, gameLocale, fileDataIds: page.models.map(({ fileDataId }) => fileDataId),
+      })
+      setChecked({ directory, gameLocale, statuses: new Map(rows.map(row => [row.fileDataId, row.status])) })
     } catch (failure) {
       fail(failure)
     } finally {
@@ -79,6 +108,7 @@ export default function ModelFinder({ locale, disabled, canRead, onSelect }: Pro
               maxLength={160} onChange={(event) => {
                 setQuery(event.target.value)
                 setPage(undefined)
+                setChecked(undefined)
                 setError(undefined)
               }} />
           </label>
@@ -89,15 +119,28 @@ export default function ModelFinder({ locale, disabled, canRead, onSelect }: Pro
         {error && <p className="text-destructive">{t.errors[error]}</p>}
         {page && !page.models.length && <p className="text-muted-foreground">{t.listNone}</p>}
         {page && page.models.length > 0 && <>
-          {!canRead && <p className="mb-2 text-xs text-muted-foreground">{t.listNeedsClient}</p>}
+          {directory ? <div className="mb-3 flex flex-wrap items-center gap-2">
+            <Button variant="outline" disabled={disabled || !!pending} onClick={checkLocal}>
+              {pending === "availability" ? t.listCheckingLocal : t.listCheckLocal}
+            </Button>
+            <p className="text-xs text-muted-foreground">{t.listLocalHint}</p>
+          </div> : <p className="mb-2 text-xs text-muted-foreground">{t.listNeedsClient}</p>}
           <ul className="max-h-52 overflow-auto rounded-md border border-border">
-            {page.models.map(({ path, fileDataId }) => <li key={fileDataId}>
-              <button type="button" disabled={disabled || !canRead || !!pending}
-                className="w-full border-b border-border px-3 py-2 text-left break-all hover:bg-muted focus-visible:bg-muted disabled:opacity-60"
-                onClick={() => onSelect(fileDataId)}>
-                {path} <span className="text-xs text-muted-foreground">#{fileDataId}</span>
-              </button>
-            </li>)}
+            {page.models.map(({ path, fileDataId }) => {
+              const state = currentStatuses?.get(fileDataId)
+              const label = state === "indexed" ? t.listIndexed : state === "not_local" ? t.listNotLocal
+                : state === "not_in_root" ? t.listNotInRoot : undefined
+              return <li key={fileDataId}>
+                <button type="button" disabled={disabled || !directory || !!pending}
+                  className="w-full border-b border-border px-3 py-2 text-left break-all hover:bg-muted focus-visible:bg-muted disabled:opacity-60"
+                  onClick={() => onSelect(fileDataId)}>
+                  {path} <span className="text-xs text-muted-foreground">#{fileDataId}</span>
+                  {label && <span className="ml-2 rounded-sm border border-border bg-muted px-1.5 py-0.5 text-xs">
+                    {label}
+                  </span>}
+                </button>
+              </li>
+            })}
           </ul>
           {page.hasMore && <p className="mt-2 text-xs text-muted-foreground">{t.listMore}</p>}
         </>}

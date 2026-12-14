@@ -9,6 +9,7 @@ mod tests;
 
 use serde::Serialize;
 use std::{
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -36,6 +37,23 @@ pub struct ModelSummary {
     texture_file_data_id: Option<u32>,
     texture_error: Option<&'static str>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum AvailabilityStatus {
+    Indexed,
+    NotLocal,
+    NotInRoot,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelAvailability {
+    file_data_id: u32,
+    status: AvailabilityStatus,
+}
+
+type LocalKey = [u8; 9];
 
 struct Local {
     directory: PathBuf,
@@ -108,6 +126,45 @@ impl Local {
         }
         Err("casc_missing")
     }
+    fn available_keys(&self, mut pending: HashSet<LocalKey>) -> CascResult<HashSet<LocalKey>> {
+        let storage = Path::new("Data/data");
+        let mut available = HashSet::new();
+        let mut archives = HashMap::new();
+        for index in &self.indexes {
+            if pending.is_empty() {
+                break;
+            }
+            let index = read_small(&self.directory, &storage.join(index), MAX_INDEX)?;
+            for row in index_rows(&index)? {
+                let key = local_key(row);
+                if !pending.remove(&key) {
+                    continue;
+                }
+                let entry = parse_index_entry(row)?;
+                let length = match archives.entry(entry.archive) {
+                    std::collections::hash_map::Entry::Occupied(saved) => *saved.get(),
+                    std::collections::hash_map::Entry::Vacant(empty) => {
+                        let path = storage.join(format!("data.{:03}", entry.archive));
+                        let len = match open_file(&self.directory, &path) {
+                            Ok(archive) => Some(archive.metadata().map_err(casc_io)?.len()),
+                            Err("casc_missing") => None,
+                            Err(error) => return Err(error),
+                        };
+                        *empty.insert(len)
+                    }
+                };
+                if entry.size >= 39
+                    && length.is_some_and(|len| entry.offset + entry.size as u64 <= len)
+                {
+                    available.insert(key);
+                }
+                if pending.is_empty() {
+                    break;
+                }
+            }
+        }
+        Ok(available)
+    }
 }
 
 struct Entry {
@@ -116,7 +173,7 @@ struct Entry {
     size: usize,
 }
 
-fn find_index(index: &[u8], key: Key) -> CascResult<Option<Entry>> {
+fn index_rows(index: &[u8]) -> CascResult<impl Iterator<Item = &[u8]>> {
     let head_len = le32(index, 0)? as usize;
     let pos = head_len.checked_add(23).ok_or("casc_corrupt")? & !15;
     let size = le32(index, pos)? as usize;
@@ -124,18 +181,29 @@ fn find_index(index: &[u8], key: Key) -> CascResult<Option<Entry>> {
     if size % 18 != 0 {
         return Err("casc_corrupt");
     }
-    for row in rows.chunks_exact(18) {
-        if row[..9] != key[..9] {
-            continue;
-        }
-        let packed = be32(row, 10)?;
-        return Ok(Some(Entry {
-            archive: u32::from(row[9]) << 2 | packed >> 30,
-            offset: u64::from(packed & 0x3fffffff),
-            size: le32(row, 14)? as usize,
-        }));
-    }
-    Ok(None)
+    Ok(rows.chunks_exact(18))
+}
+
+// Local index records carry the first nine bytes of a full encoding key.
+fn local_key(key: &[u8]) -> LocalKey {
+    key[..9].try_into().unwrap()
+}
+
+fn parse_index_entry(row: &[u8]) -> CascResult<Entry> {
+    let packed = be32(row, 10)?;
+    Ok(Entry {
+        archive: u32::from(row[9]) << 2 | packed >> 30,
+        offset: u64::from(packed & 0x3fffffff),
+        size: le32(row, 14)? as usize,
+    })
+}
+
+fn find_index(index: &[u8], key: Key) -> CascResult<Option<Entry>> {
+    let prefix = local_key(&key);
+    index_rows(index)?
+        .find(|row| local_key(row) == prefix)
+        .map(parse_index_entry)
+        .transpose()
 }
 
 fn safe_path(root: &Path, relative: &Path) -> CascResult<PathBuf> {
@@ -305,6 +373,53 @@ pub fn preview_model(directory: &Path, file_id: u32, locale: &str) -> CascResult
     mesh::encode(&model, &skin, |id| {
         source.read_file(id).map(|(_, data)| data)
     })
+}
+
+pub fn check_model_availability(
+    directory: &Path,
+    file_ids: &[u32],
+    locale: &str,
+) -> CascResult<Vec<ModelAvailability>> {
+    if file_ids.len() > 50 {
+        return Err("casc_limit");
+    }
+    if file_ids.contains(&0) {
+        return Err("casc_invalid_id");
+    }
+    if file_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let source = ModelSource::open(directory, locale)?;
+    let content_keys = tables::root_keys(
+        &source.root,
+        file_ids.iter().copied().collect(),
+        source.locale,
+    )?;
+    let encoded =
+        tables::encoding_keys(&source.encoding, content_keys.values().copied().collect())?;
+    let hits = source
+        .local
+        .available_keys(encoded.values().map(|key| local_key(key)).collect())?;
+    Ok(file_ids
+        .iter()
+        .map(|&file_data_id| {
+            let status = match content_keys.get(&file_data_id) {
+                None => AvailabilityStatus::NotInRoot,
+                Some(content)
+                    if encoded
+                        .get(content)
+                        .is_some_and(|key| hits.contains(&local_key(key))) =>
+                {
+                    AvailabilityStatus::Indexed
+                }
+                Some(_) => AvailabilityStatus::NotLocal,
+            };
+            ModelAvailability {
+                file_data_id,
+                status,
+            }
+        })
+        .collect())
 }
 
 pub fn inspect_model(directory: &Path, file_id: u32, locale: &str) -> CascResult<ModelSummary> {

@@ -469,3 +469,73 @@ fn binds_distinct_submesh_textures_and_falls_back_for_missing_material() {
     assert_eq!(le32(&fallback, 16), Ok(1));
     assert_eq!(le32(&fallback, group + 24), Ok(u32::MAX));
 }
+
+#[test]
+fn checks_a_page_of_ids_and_distinguishes_missing_index_and_missing_root() {
+    let fixture = fixture();
+    let index = fixture.0.join("Data/data/0000000002.idx");
+    let mut raw = fs::read(&index).unwrap();
+    raw.drain(24 + 18..24 + 2 * 18); // Texture stays in Root and Encoding, but isn't indexed.
+    raw[16..20].copy_from_slice(&(4u32 * 18).to_le_bytes());
+    fs::write(index, raw).unwrap();
+    let ids = [101, 201, 999, 101];
+    let statuses = check_model_availability(&fixture.0, &ids, "zhCN").unwrap();
+    assert_eq!(
+        statuses
+            .iter()
+            .map(|item| item.file_data_id)
+            .collect::<Vec<_>>(),
+        ids
+    );
+    assert_eq!(
+        statuses.iter().map(|item| item.status).collect::<Vec<_>>(),
+        [
+            AvailabilityStatus::Indexed,
+            AvailabilityStatus::NotLocal,
+            AvailabilityStatus::NotInRoot,
+            AvailabilityStatus::Indexed
+        ],
+    );
+}
+
+#[test]
+fn an_index_hit_does_not_decode_or_guarantee_valid_model_bytes() {
+    let fixture = fixture();
+    let archive = fixture.0.join("Data/data/data.001");
+    let mut raw = fs::read(&archive).unwrap();
+    raw[8 + 30] ^= 1;
+    fs::write(archive, raw).unwrap();
+    assert_eq!(
+        check_model_availability(&fixture.0, &[101], "enUS").unwrap()[0].status,
+        AvailabilityStatus::Indexed
+    );
+    assert!(matches!(
+        inspect_model(&fixture.0, 101, "enUS"),
+        Err("casc_corrupt")
+    ));
+
+    let index = fixture.0.join("Data/data/0000000002.idx");
+    let mut raw = fs::read(&index).unwrap();
+    raw[24 + 14..24 + 18].copy_from_slice(&u32::MAX.to_le_bytes());
+    fs::write(index, raw).unwrap();
+    assert_eq!(
+        check_model_availability(&fixture.0, &[101], "enUS").unwrap()[0].status,
+        AvailabilityStatus::NotLocal
+    );
+}
+
+#[test]
+fn local_status_checks_are_bounded_before_opening_an_installation() {
+    let absent = Path::new("not-an-install");
+    assert!(matches!(
+        check_model_availability(absent, &[1; 51], "enUS"),
+        Err("casc_limit")
+    ));
+    assert!(matches!(
+        check_model_availability(absent, &[0], "enUS"),
+        Err("casc_invalid_id")
+    ));
+    assert!(check_model_availability(absent, &[], "enUS")
+        .unwrap()
+        .is_empty());
+}

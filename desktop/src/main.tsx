@@ -174,7 +174,7 @@ function App() {
             </div>}
           </div>
           <ModelFinder locale={locale} disabled={!desktop || busy || probing || previewBusy || exportBusy}
-            canRead={!!result} onSelect={(fileDataId) => void inspectModel(fileDataId)} />
+            directory={result?.directory} gameLocale={gameLocale} onSelect={(fileDataId) => void inspectModel(fileDataId)} />
           {result && <form className="mt-7 border-t border-border pt-5" onSubmit={readModel}>
             <h2 className="text-lg font-semibold">{t.probeTitle}</h2>
             <p className="my-3 text-sm text-muted-foreground">{t.probeHint}</p>

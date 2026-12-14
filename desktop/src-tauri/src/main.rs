@@ -123,6 +123,19 @@ async fn search_model_listfile(
         .map_err(|_| "unexpected")?
 }
 
+#[tauri::command]
+async fn check_model_availability(
+    directory: std::path::PathBuf,
+    file_data_ids: Vec<u32>,
+    game_locale: String,
+) -> Result<Vec<casc::ModelAvailability>, &'static str> {
+    tauri::async_runtime::spawn_blocking(move || {
+        casc::check_model_availability(&directory, &file_data_ids, &game_locale)
+    })
+    .await
+    .map_err(|_| "unexpected")?
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -133,7 +146,8 @@ fn main() {
             preview_local_model,
             save_model_glb,
             choose_model_listfile,
-            search_model_listfile
+            search_model_listfile,
+            check_model_availability
         ])
         .run(tauri::generate_context!())
         .expect("failed to start wow.export Preview");

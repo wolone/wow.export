@@ -1,6 +1,17 @@
 use super::{be32, bytes, le32, CascResult, Key};
+use std::collections::{HashMap, HashSet};
 
 pub fn encoding_key(table: &[u8], target: Key) -> CascResult<Key> {
+    encoding_keys(table, HashSet::from([target]))?
+        .remove(&target)
+        .ok_or("casc_missing")
+}
+
+pub fn encoding_keys(table: &[u8], mut pending: HashSet<Key>) -> CascResult<HashMap<Key, Key>> {
+    let mut result = HashMap::new();
+    if pending.is_empty() {
+        return Ok(result);
+    }
     if bytes(table, 0, 2)? != b"EN" {
         return Err("casc_corrupt");
     }
@@ -28,17 +39,35 @@ pub fn encoding_key(table: &[u8], target: Key) -> CascResult<Key> {
                 break;
             }
             let entry = bytes(page, offset, 22 + count * 16)?;
-            if entry[6..22] == target {
-                return Ok(entry[22..38].try_into().unwrap());
+            let content: Key = entry[6..22].try_into().unwrap();
+            if pending.remove(&content) {
+                result.insert(content, entry[22..38].try_into().unwrap());
+                if pending.is_empty() {
+                    return Ok(result);
+                }
             }
             offset += entry.len();
         }
     }
-    Err("casc_missing")
+    Ok(result)
 }
 
 // The desktop slice uses modern TSFM roots only; game locale is independent of UI locale.
 pub fn root_key(root: &[u8], file_id: u32, locale: u32) -> CascResult<Key> {
+    root_keys(root, HashSet::from([file_id]), locale)?
+        .remove(&file_id)
+        .ok_or("casc_missing")
+}
+
+pub fn root_keys(
+    root: &[u8],
+    mut pending: HashSet<u32>,
+    locale: u32,
+) -> CascResult<HashMap<u32, Key>> {
+    let mut result = HashMap::new();
+    if pending.is_empty() {
+        return Ok(result);
+    }
     if bytes(root, 0, 4)? != b"TSFM" {
         return Err("casc_unsupported");
     }
@@ -80,13 +109,19 @@ pub fn root_key(root: &[u8], file_id: u32, locale: u32) -> CascResult<Key> {
         for (i, delta) in payload[..count * 4].chunks_exact(4).enumerate() {
             let id = next + i64::from(i32::from_le_bytes(delta.try_into().unwrap()));
             let id = u32::try_from(id).map_err(|_| "casc_corrupt")?;
-            if id == file_id {
-                return Ok(bytes(payload, count * 4 + i * 16, 16)?.try_into().unwrap());
+            if pending.remove(&id) {
+                result.insert(
+                    id,
+                    bytes(payload, count * 4 + i * 16, 16)?.try_into().unwrap(),
+                );
+                if pending.is_empty() {
+                    return Ok(result);
+                }
             }
             next = i64::from(id) + 1;
         }
     }
-    Err("casc_missing")
+    Ok(result)
 }
 
 pub fn model_chunk<'a>(model: &'a [u8], kind: &[u8; 4]) -> CascResult<Option<&'a [u8]>> {
