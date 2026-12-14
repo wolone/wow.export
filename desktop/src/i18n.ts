@@ -1,9 +1,12 @@
 type MessageKey = "title" | "intro" | "select" | "busy" | "valid" | "next" | "language" | "probeTitle" | "probeHint" | "fileId" | "gameLocale" | "probe" | "probing" | "model" | "texture" | "noTexture" | "textureUnavailable" | "bytes"
   | "showPreview" | "previewLoading" | "previewLabel" | "previewHelp" | "previewReset" | "previewWebgl" | "texturedSections" | "fallbackSections"
+  | "exportGlb" | "exporting" | "exportSaved"
 export type ErrorCode = "missing_manifest" | "missing_data" | "unreadable" | "invalid_manifest" | "unsupported_product" | "unexpected"
   | "casc_missing" | "casc_corrupt" | "casc_unsupported" | "casc_encrypted" | "casc_limit"
   | "casc_not_model" | "casc_not_texture" | "casc_unsafe_path" | "casc_invalid_id"
   | "preview_no_skin" | "preview_skin_missing" | "preview_empty_mesh" | "preview_bad_response"
+  | "export_failed" | "export_invalid" | "export_too_large" | "export_path"
+  | "export_game_directory" | "export_exists" | "export_write"
 type Dictionary = Record<MessageKey, string> & { errors: Record<ErrorCode, string> }
 
 export const strings = {
@@ -13,7 +16,8 @@ export const strings = {
     intro: "Select the World of Warcraft installation root containing .build.info and Data/data.",
     select: "Choose installation folder", busy: "Checking installation…",
     valid: "Retail build information found",
-    next: "Local only. Preview supports basic static materials. Animation and export are not available yet.",
+    next: "Local only. Preview and GLB export include basic static materials, but no animation.",
+    exportGlb: "Export GLB", exporting: "Preparing GLB…", exportSaved: "Saved GLB",
     showPreview: "Preview model", previewLoading: "Loading model preview…",
     previewLabel: "Static 3D model preview", previewHelp: "Drag to orbit, scroll to zoom.",
     texturedSections: "Textured sections", fallbackSections: "Sections using the fallback material",
@@ -44,6 +48,13 @@ export const strings = {
       preview_skin_missing: "The primary SKIN file is missing from the local installation.",
       preview_empty_mesh: "The model does not contain any previewable geometry.",
       preview_bad_response: "The desktop app returned invalid geometry.",
+      export_failed: "The model could not be converted to GLB.",
+      export_invalid: "The GLB data is invalid.",
+      export_too_large: "The GLB exceeds the 64 MiB export limit.",
+      export_path: "Choose a local file with the .glb extension.",
+      export_game_directory: "Choose a folder outside the game installation.",
+      export_exists: "A file already exists at this location. Choose a new name; the existing file was not changed.",
+      export_write: "Could not write the GLB. Check the folder permissions and available space.",
     },
   },
   "zh-CN": {
@@ -52,7 +63,8 @@ export const strings = {
     intro: "请选择包含 .build.info 和 Data/data 的《魔兽世界》安装根目录。",
     select: "选择安装目录", busy: "正在检查安装…",
     valid: "已找到正式服构建信息",
-    next: "仅读取本地文件。预览支持基础静态材质，暂不支持动画和导出。",
+    next: "仅读取本地文件。预览和 GLB 导出支持基础静态材质，不含动画。",
+    exportGlb: "导出 GLB", exporting: "正在准备 GLB…", exportSaved: "GLB 已保存",
     showPreview: "预览模型", previewLoading: "正在加载模型预览…",
     previewLabel: "静态 3D 模型预览", previewHelp: "拖动旋转，滚轮缩放。",
     texturedSections: "已贴图的网格", fallbackSections: "使用默认材质的网格",
@@ -83,6 +95,13 @@ export const strings = {
       preview_skin_missing: "本地安装中缺少主 SKIN 文件。",
       preview_empty_mesh: "模型没有可预览的几何。",
       preview_bad_response: "桌面应用返回的几何数据无效。",
+      export_failed: "无法将此模型转换为 GLB。",
+      export_invalid: "GLB 数据无效。",
+      export_too_large: "GLB 超出 64 MiB 的导出上限。",
+      export_path: "请选择扩展名为 .glb 的本地文件。",
+      export_game_directory: "请选择游戏安装目录之外的文件夹。",
+      export_exists: "同名文件已存在，未覆盖。请另选文件名。",
+      export_write: "无法写入 GLB，请检查目录权限和剩余空间。",
     },
   },
 } as const satisfies Record<string, Dictionary>

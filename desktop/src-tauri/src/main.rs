@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod casc;
+mod export;
 mod installation;
 
 #[tauri::command]
@@ -37,13 +38,51 @@ async fn preview_local_model(
     .map(tauri::ipc::Response::new)
 }
 
+#[tauri::command]
+async fn save_model_glb(
+    window: tauri::WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+) -> Result<Option<String>, &'static str> {
+    use tauri::ipc::InvokeBody;
+    use tauri_plugin_dialog::DialogExt;
+
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("export_invalid");
+    };
+    export::validate(bytes)?;
+    let file_id = request
+        .headers()
+        .get("x-wow-file-data-id")
+        .and_then(|id| id.to_str().ok())
+        .and_then(|id| id.parse::<u32>().ok())
+        .filter(|&id| id != 0)
+        .ok_or("export_invalid")?;
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let choice = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_file_name(format!("wow-model-{file_id}.glb"))
+            .add_filter("glTF Binary", &["glb"])
+            .blocking_save_file();
+        let Some(path) = choice else { return Ok(None) };
+        let path = path.into_path().map_err(|_| "export_path")?;
+        let result = export::write_new(path, &bytes)?;
+        Ok(Some(result.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|_| "export_write")?
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             inspect_installation,
             inspect_local_model,
-            preview_local_model
+            preview_local_model,
+            save_model_glb
         ])
         .run(tauri::generate_context!())
         .expect("failed to start wow.export Preview");

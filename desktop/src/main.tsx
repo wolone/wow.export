@@ -31,6 +31,9 @@ function App() {
   const [preview, setPreview] = useState<PreviewMesh>()
   const [previewError, setPreviewError] = useState<ErrorCode>()
   const [previewBusy, setPreviewBusy] = useState(false)
+  const [exportBusy, setExportBusy] = useState(false)
+  const [exportError, setExportError] = useState<ErrorCode>()
+  const [exportPath, setExportPath] = useState<string>()
   const t = strings[locale]
   const desktop = isTauri()
   const textured = preview?.groups.filter((group) => group.texture !== null).length ?? 0
@@ -69,11 +72,13 @@ function App() {
     setProbeError(undefined)
     setPreview(undefined)
     setPreviewError(undefined)
+    setExportError(undefined)
+    setExportPath(undefined)
   }
 
   async function readModel(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!result || probing || busy || previewBusy) return
+    if (!result || probing || busy || previewBusy || exportBusy) return
     clearProbe()
     const fileDataId = Number(fileId)
     if (!/^[0-9]+$/.test(fileId) || fileDataId < 1 || fileDataId > 0xffffffff) {
@@ -94,7 +99,7 @@ function App() {
   }
 
   async function loadPreview() {
-    if (!result || !model || previewBusy || probing || busy) return
+    if (!result || !model || previewBusy || probing || busy || exportBusy) return
     setPreview(undefined)
     setPreviewError(undefined)
     setPreviewBusy(true)
@@ -106,6 +111,27 @@ function App() {
       setPreviewError(asErrorCode(failure))
     } finally {
       setPreviewBusy(false)
+    }
+  }
+
+  async function exportModel() {
+    if (!preview || !model || exportBusy || busy || probing || previewBusy) return
+    setExportPath(undefined)
+    setExportError(undefined)
+    setExportBusy(true)
+    try {
+      const { encodeGlb } = await import("./export-model")
+      const fileDataId = model.model.fileDataId
+      const bytes = await encodeGlb(preview, fileDataId)
+      const path = await invoke<string | null>("save_model_glb", bytes, {
+        headers: { "x-wow-file-data-id": String(fileDataId) },
+      })
+      if (path) setExportPath(path)
+    } catch (failure) {
+      const code = asErrorCode(failure)
+      setExportError(code === "unexpected" ? "export_failed" : code)
+    } finally {
+      setExportBusy(false)
     }
   }
 
@@ -132,7 +158,7 @@ function App() {
         <section className="rounded-xl border border-border bg-card p-6 sm:p-8">
           <h1 className="text-2xl font-semibold">{t.title}</h1>
           <p className="my-4 text-sm text-muted-foreground">{t.intro}</p>
-          <Button onClick={chooseFolder} disabled={!desktop || busy || probing || previewBusy}>{busy ? t.busy : t.select}</Button>
+          <Button onClick={chooseFolder} disabled={!desktop || busy || probing || previewBusy || exportBusy}>{busy ? t.busy : t.select}</Button>
           <div aria-live="polite">
             {error && <p className="mt-4 text-sm text-destructive">{t.errors[error]}</p>}
             {result && <div className="mt-5 rounded-md border border-border p-4 text-sm">
@@ -143,7 +169,7 @@ function App() {
           {result && <form className="mt-7 border-t border-border pt-5" onSubmit={readModel}>
             <h2 className="text-lg font-semibold">{t.probeTitle}</h2>
             <p className="my-3 text-sm text-muted-foreground">{t.probeHint}</p>
-            <fieldset className="flex flex-wrap items-end gap-3" disabled={busy || probing || previewBusy}>
+            <fieldset className="flex flex-wrap items-end gap-3" disabled={busy || probing || previewBusy || exportBusy}>
               <label className="grid gap-1 text-sm">
                 {t.fileId}
                 <input className="h-10 w-36 rounded-md border border-border bg-background px-2"
@@ -172,6 +198,11 @@ function App() {
                   <Button variant="outline" onClick={loadPreview} disabled={busy || previewBusy || !!preview}>
                     {previewBusy ? t.previewLoading : t.showPreview}
                   </Button>
+                  {preview && <Button className="ml-2" onClick={exportModel} disabled={exportBusy || busy || probing}>
+                    {exportBusy ? t.exporting : t.exportGlb}
+                  </Button>}
+                  {exportError && <p className="mt-2 text-destructive">{t.errors[exportError]}</p>}
+                  {exportPath && <p className="mt-2 break-all text-muted-foreground">{t.exportSaved}: {exportPath}</p>}
                   {previewError && <p className="mt-2 text-destructive">{t.errors[previewError]}</p>}
                 </div>
               </div>}
