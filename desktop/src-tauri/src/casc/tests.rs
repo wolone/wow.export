@@ -2,13 +2,6 @@ use super::*;
 use flate2::{write::ZlibEncoder, Compression};
 use std::io::Write;
 
-struct Fixture(PathBuf);
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 fn wrap(content: &[u8], compressed: bool) -> (Key, Key, Vec<u8>) {
     let mut blte = b"BLTE".to_vec();
     if compressed {
@@ -30,14 +23,9 @@ fn wrap(content: &[u8], compressed: bool) -> (Key, Key, Vec<u8>) {
     }
 }
 
-fn fixture() -> Fixture {
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let base =
-        Fixture(std::env::temp_dir().join(format!("wow-casc-{}-{stamp}", std::process::id())));
-    let data = base.0.join("Data/data");
+fn fixture() -> tempfile::TempDir {
+    let base = tempfile::tempdir().unwrap();
+    let data = base.path().join("Data/data");
     fs::create_dir_all(&data).unwrap();
 
     let (model, skin) = sample_geometry();
@@ -87,13 +75,13 @@ fn fixture() -> Fixture {
     );
     let build = format!("{:x}", md5::compute(&config));
     let config_dir = base
-        .0
+        .path()
         .join("Data/config")
         .join(&build[..2])
         .join(&build[2..4]);
     fs::create_dir_all(&config_dir).unwrap();
     fs::write(config_dir.join(&build), config).unwrap();
-    fs::write(base.0.join(".build.info"), format!("Product!STRING:0|Version!STRING:0|Active!DEC:1|Build Key!HEX:16\r\nwow|12.0.1.1|1|{build}\r\n")).unwrap();
+    fs::write(base.path().join(".build.info"), format!("Product!STRING:0|Version!STRING:0|Active!DEC:1|Build Key!HEX:16\r\nwow|12.0.1.1|1|{build}\r\n")).unwrap();
 
     let mut archive = vec![0; 8];
     let mut idx = vec![0; 16];
@@ -116,7 +104,7 @@ fn fixture() -> Fixture {
 #[test]
 fn resolves_a_model_and_its_first_texture_from_local_archives() {
     let fixture = fixture();
-    let result = inspect_model(&fixture.0, 101, "zhCN").unwrap();
+    let result = inspect_model(fixture.path(), 101, "zhCN").unwrap();
     assert_eq!(result.model.file_data_id, 101);
     assert_eq!(result.model.byte_length, 252);
     assert_eq!(result.texture_file_data_id, Some(201));
@@ -128,19 +116,19 @@ fn resolves_a_model_and_its_first_texture_from_local_archives() {
 fn distinguishes_missing_file_corrupt_record_and_non_model() {
     let fixture = fixture();
     assert!(matches!(
-        inspect_model(&fixture.0, 999, "enUS"),
+        inspect_model(fixture.path(), 999, "enUS"),
         Err("casc_missing")
     ));
     assert!(matches!(
-        inspect_model(&fixture.0, 201, "enUS"),
+        inspect_model(fixture.path(), 201, "enUS"),
         Err("casc_not_model")
     ));
-    let archive = fixture.0.join("Data/data/data.001");
+    let archive = fixture.path().join("Data/data/data.001");
     let mut data = fs::read(&archive).unwrap();
     data[8 + 30 + 36] ^= 1;
     fs::write(archive, data).unwrap();
     assert!(matches!(
-        inspect_model(&fixture.0, 101, "enUS"),
+        inspect_model(fixture.path(), 101, "enUS"),
         Err("casc_corrupt")
     ));
 }
@@ -165,7 +153,7 @@ fn reads_headerless_compressed_frames_and_reports_encrypted_frames() {
 #[test]
 fn preserves_model_when_the_referenced_texture_is_invalid() {
     let fixture = fixture();
-    let archive = fixture.0.join("Data/data/data.001");
+    let archive = fixture.path().join("Data/data/data.001");
     let mut data = fs::read(&archive).unwrap();
     let texture_start = data
         .windows(4)
@@ -176,7 +164,7 @@ fn preserves_model_when_the_referenced_texture_is_invalid() {
         .0;
     data[texture_start + 9] ^= 1;
     fs::write(archive, data).unwrap();
-    let model = inspect_model(&fixture.0, 101, "enUS").unwrap();
+    let model = inspect_model(fixture.path(), 101, "enUS").unwrap();
     assert!(model.texture.is_none());
     assert_eq!(model.texture_error, Some("casc_corrupt"));
 }
@@ -253,7 +241,7 @@ fn sample_geometry() -> (Vec<u8>, Vec<u8>) {
 #[test]
 fn packs_preview_from_archived_m2_and_primary_skin() {
     let fixture = fixture();
-    let packet = preview_model(&fixture.0, 101, "zhCN").unwrap();
+    let packet = preview_model(fixture.path(), 101, "zhCN").unwrap();
     assert_eq!(&packet[..4], b"WMP3");
     assert_eq!(le32(&packet, 4), Ok(3));
     assert_eq!(le32(&packet, 8), Ok(3));
@@ -287,14 +275,14 @@ fn preview_rejects_nonfinite_vertices_and_out_of_range_skin_indices() {
 #[test]
 fn preview_reports_missing_skin_without_breaking_asset_inspection() {
     let fixture = fixture();
-    let path = fixture.0.join("Data/data/0000000002.idx");
+    let path = fixture.path().join("Data/data/0000000002.idx");
     let mut index = fs::read(&path).unwrap();
     index.drain(24 + 2 * 18..24 + 3 * 18);
     index[16..20].copy_from_slice(&(4u32 * 18).to_le_bytes());
     fs::write(path, index).unwrap();
-    assert!(inspect_model(&fixture.0, 101, "enUS").is_ok());
+    assert!(inspect_model(fixture.path(), 101, "enUS").is_ok());
     assert_eq!(
-        preview_model(&fixture.0, 101, "enUS"),
+        preview_model(fixture.path(), 101, "enUS"),
         Err("preview_skin_missing")
     );
 }
@@ -477,13 +465,13 @@ fn binds_distinct_submesh_textures_and_falls_back_for_missing_material() {
 #[test]
 fn checks_a_page_of_ids_and_distinguishes_missing_index_and_missing_root() {
     let fixture = fixture();
-    let index = fixture.0.join("Data/data/0000000002.idx");
+    let index = fixture.path().join("Data/data/0000000002.idx");
     let mut raw = fs::read(&index).unwrap();
     raw.drain(24 + 18..24 + 2 * 18); // Texture stays in Root and Encoding, but isn't indexed.
     raw[16..20].copy_from_slice(&(4u32 * 18).to_le_bytes());
     fs::write(index, raw).unwrap();
     let ids = [101, 201, 999, 101];
-    let statuses = check_model_availability(&fixture.0, &ids, "zhCN").unwrap();
+    let statuses = check_model_availability(fixture.path(), &ids, "zhCN").unwrap();
     assert_eq!(
         statuses
             .iter()
@@ -505,25 +493,25 @@ fn checks_a_page_of_ids_and_distinguishes_missing_index_and_missing_root() {
 #[test]
 fn an_index_hit_does_not_decode_or_guarantee_valid_model_bytes() {
     let fixture = fixture();
-    let archive = fixture.0.join("Data/data/data.001");
+    let archive = fixture.path().join("Data/data/data.001");
     let mut raw = fs::read(&archive).unwrap();
     raw[8 + 30] ^= 1;
     fs::write(archive, raw).unwrap();
     assert_eq!(
-        check_model_availability(&fixture.0, &[101], "enUS").unwrap()[0].status,
+        check_model_availability(fixture.path(), &[101], "enUS").unwrap()[0].status,
         AvailabilityStatus::Indexed
     );
     assert!(matches!(
-        inspect_model(&fixture.0, 101, "enUS"),
+        inspect_model(fixture.path(), 101, "enUS"),
         Err("casc_corrupt")
     ));
 
-    let index = fixture.0.join("Data/data/0000000002.idx");
+    let index = fixture.path().join("Data/data/0000000002.idx");
     let mut raw = fs::read(&index).unwrap();
     raw[24 + 14..24 + 18].copy_from_slice(&u32::MAX.to_le_bytes());
     fs::write(index, raw).unwrap();
     assert_eq!(
-        check_model_availability(&fixture.0, &[101], "enUS").unwrap()[0].status,
+        check_model_availability(fixture.path(), &[101], "enUS").unwrap()[0].status,
         AvailabilityStatus::NotLocal
     );
 }
