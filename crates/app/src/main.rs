@@ -1,8 +1,12 @@
+mod assets;
 mod sources;
 
+use assets::{Asset, ExportFormat, Texture};
+
 use gpui::{
-    App, Bounds, Context, FocusHandle, KeyBinding, KeyDownEvent, PathPromptOptions, QuitMode, Role,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, rgb, size,
+    App, Bounds, Context, FocusHandle, KeyBinding, KeyDownEvent, ObjectFit, PathPromptOptions,
+    QuitMode, RenderImage, Role, TitlebarOptions, Window, WindowBounds, WindowOptions, actions,
+    div, img, prelude::*, px, rgb, size,
 };
 use gpui_platform::application;
 use sources::{ActiveBuild, PRODUCTS, REGIONS};
@@ -61,7 +65,9 @@ struct SourceView {
     search_query: String,
     filtered_ids: Option<Vec<u32>>,
     page: usize,
-    inspected: Option<(u32, usize)>,
+    inspected: Option<Asset>,
+    retired_images: Vec<Arc<RenderImage>>,
+    export_status: Option<String>,
 }
 
 impl SourceView {
@@ -90,6 +96,8 @@ impl SourceView {
             filtered_ids: None,
             page: 0,
             inspected: None,
+            retired_images: Vec::new(),
+            export_status: None,
         }
     }
 
@@ -146,7 +154,7 @@ impl SourceView {
                         view.listfile = None;
                         view.clear_filter();
                         view.page = 0;
-                        view.inspected = None;
+                        view.clear_inspection();
                         view.error = None;
                     }
                     Ok(None) => {}
@@ -252,7 +260,7 @@ impl SourceView {
                         view.resource_ids = Arc::new(ids);
                         view.clear_filter();
                         view.page = 0;
-                        view.inspected = None;
+                        view.clear_inspection();
                     }
                     Err(error) => view.error = Some(error.to_string()),
                 }
@@ -294,7 +302,7 @@ impl SourceView {
                         view.builds.clear();
                         view.resource_ids = Arc::new(ids);
                         view.clear_filter();
-                        view.inspected = None;
+                        view.clear_inspection();
                         view.listfile = None;
                     }
                     Err(error) => view.error = Some(error.to_string()),
@@ -352,7 +360,7 @@ impl SourceView {
                         view.locale = locale;
                         view.resource_ids = Arc::new(ids);
                         view.clear_filter();
-                        view.inspected = None;
+                        view.clear_inspection();
                     }
                     Err(error) => view.error = Some(error.to_string()),
                 }
@@ -378,15 +386,135 @@ impl SourceView {
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    build.read_file(id, locale, &token).map(|bytes| bytes.len())
+                    build
+                        .read_file(id, locale, &token)
+                        .map(|bytes| Asset::inspect(id, bytes))
                 })
                 .await;
             this.update(cx, |view, cx| {
                 view.loading = false;
                 view.cancel_token = None;
                 match result {
-                    Ok(size) => view.inspected = Some((id, size)),
+                    Ok(asset) => {
+                        view.clear_inspection();
+                        view.inspected = Some(asset);
+                    }
                     Err(error) => view.error = Some(error.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn clear_inspection(&mut self) {
+        if let Some(texture) = self.inspected.take().and_then(|asset| asset.texture) {
+            self.retired_images.push(texture.image);
+        }
+        self.export_status = None;
+    }
+
+    fn change_texture(&mut self, level: usize, mask: u8, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        let Some(asset) = self.inspected.as_ref() else {
+            return;
+        };
+        let bytes = asset.bytes.clone();
+        let id = asset.id;
+        self.loading = true;
+        self.error = None;
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move { Texture::decode(&bytes, level, mask) })
+                .await;
+            this.update(cx, |view, cx| {
+                view.loading = false;
+                if let Some(asset) = view.inspected.as_mut().filter(|asset| asset.id == id) {
+                    match result {
+                        Ok(texture) => {
+                            if let Some(old) = asset.texture.replace(texture) {
+                                view.retired_images.push(old.image);
+                            }
+                            asset.preview_error = None;
+                        }
+                        Err(error) => asset.preview_error = Some(error.to_string()),
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn export_asset(
+        &mut self,
+        format: ExportFormat,
+        path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.loading {
+            return;
+        }
+        let Some(asset) = self.inspected.as_ref() else {
+            return;
+        };
+        let (level, mask) = asset
+            .texture
+            .as_ref()
+            .map_or((0, 15), |texture| (texture.level, texture.mask));
+        if format != ExportFormat::Raw && asset.texture.is_none() {
+            return;
+        }
+        let bytes = asset.bytes.clone();
+        let name = self.listfile.as_ref().and_then(|list| list.name(asset.id));
+        let suggested = format.filename(asset.id, name);
+        let receiver = path.is_none().then(|| {
+            let directory = std::env::var_os("USERPROFILE")
+                .map(PathBuf::from)
+                .map(|home| home.join("Documents"))
+                .filter(|path| path.is_dir())
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            cx.prompt_for_new_path(&directory, Some(&suggested))
+        });
+        self.loading = true;
+        self.error = None;
+        self.export_status = None;
+        let token = Arc::new(AtomicBool::new(false));
+        self.cancel_token = Some(token.clone());
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let picked = match receiver {
+                Some(receiver) => match receiver.await {
+                    Ok(Ok(path)) => Ok(path),
+                    Ok(Err(error)) => Err(error.to_string()),
+                    Err(error) => Err(error.to_string()),
+                },
+                None => Ok(path),
+            };
+            let result = match picked {
+                Ok(Some(path)) => {
+                    cx.background_spawn(async move {
+                        assets::export(&path, &bytes, format, level, mask, &token)
+                            .map(|()| Some(path))
+                            .map_err(|error| error.to_string())
+                    })
+                    .await
+                }
+                Ok(None) => Ok(None),
+                Err(error) => Err(error),
+            };
+            this.update(cx, |view, cx| {
+                view.loading = false;
+                view.cancel_token = None;
+                match result {
+                    Ok(Some(path)) => {
+                        view.export_status = Some(format!("Exported {}", path.display()))
+                    }
+                    Ok(None) => {}
+                    Err(error) => view.error = Some(error),
                 }
                 cx.notify();
             })
@@ -400,7 +528,7 @@ impl SourceView {
         self.remote_summary = None;
         self.resource_ids = Arc::new(Vec::new());
         self.clear_filter();
-        self.inspected = None;
+        self.clear_inspection();
         self.error = None;
         self.page = 0;
         cx.notify();
@@ -542,6 +670,155 @@ impl SourceView {
                 .filter(|character| !character.is_control())
                 .take(remaining),
         );
+    }
+
+    fn asset_panel(&self, asset: &Asset, cx: &mut Context<Self>) -> impl IntoElement {
+        let button = |id: &'static str,
+                      label: &'static str,
+                      format: ExportFormat,
+                      cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .role(Role::Button)
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .bg(rgb(0x315e86))
+                .cursor_pointer()
+                .on_click(cx.listener(move |view, _, _, cx| view.export_asset(format, None, cx)))
+                .child(label)
+        };
+        div()
+            .flex()
+            .gap_3()
+            .p_2()
+            .rounded_md()
+            .bg(rgb(0x222a34))
+            .when_some(asset.texture.as_ref(), |panel, texture| {
+                panel.child(
+                    img(texture.image.clone())
+                        .w(px(144.))
+                        .h(px(144.))
+                        .object_fit(ObjectFit::Contain)
+                        .bg(rgb(0x111820)),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().text_sm().text_color(rgb(0x7dc9a2)).child(format!(
+                        "Verified FileDataID {} - {} decoded bytes",
+                        asset.id,
+                        asset.bytes.len()
+                    )))
+                    .when_some(asset.preview_error.as_ref(), |panel, error| {
+                        panel.child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(0xefab85))
+                                .child(error.clone()),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(button("export-raw", "Export RAW", ExportFormat::Raw, cx))
+                            .when(asset.texture.is_some(), |row| {
+                                row.child(button("export-png", "PNG", ExportFormat::Png, cx))
+                                    .child(button(
+                                        "export-webp",
+                                        "WebP lossless",
+                                        ExportFormat::Webp,
+                                        cx,
+                                    ))
+                            }),
+                    )
+                    .when_some(asset.texture.as_ref(), |panel, texture| {
+                        let (level, mask, mips) = (texture.level, texture.mask, texture.mips);
+                        panel
+                            .child(div().text_sm().child(format!(
+                                "{} x {} | Mip {} / {}",
+                                texture.width,
+                                texture.height,
+                                level + 1,
+                                mips
+                            )))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .id("mip-prev")
+                                            .role(Role::Button)
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(rgb(0x343c46))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |view, _, _, cx| {
+                                                if level > 0 {
+                                                    view.change_texture(level - 1, mask, cx);
+                                                }
+                                            }))
+                                            .child("Mip -"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("mip-next")
+                                            .role(Role::Button)
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(rgb(0x343c46))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |view, _, _, cx| {
+                                                if level + 1 < mips {
+                                                    view.change_texture(level + 1, mask, cx);
+                                                }
+                                            }))
+                                            .child("Mip +"),
+                                    )
+                                    .children(
+                                        [(1u8, "R"), (2, "G"), (4, "B"), (8, "A")].into_iter().map(
+                                            |(bit, name)| {
+                                                div()
+                                                    .id(("channel", bit as usize))
+                                                    .role(Role::Button)
+                                                    .px_2()
+                                                    .py_1()
+                                                    .rounded_md()
+                                                    .bg(rgb(if mask & bit != 0 {
+                                                        0x315e86
+                                                    } else {
+                                                        0x343c46
+                                                    }))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                                        view.change_texture(level, mask ^ bit, cx)
+                                                    }))
+                                                    .child(name)
+                                            },
+                                        ),
+                                    ),
+                            )
+                    })
+                    .when_some(self.export_status.as_ref(), |panel, status| {
+                        panel.child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(0x7dc9a2))
+                                .child(status.clone()),
+                        )
+                    }),
+            )
     }
 
     fn resource_panel(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -708,13 +985,8 @@ impl SourceView {
                             .child("Clear"),
                     ),
             )
-            .when_some(self.inspected, |panel, (id, bytes)| {
-                panel.child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(0x7dc9a2))
-                        .child(format!("Verified FileDataID {id} · {bytes} decoded bytes")),
-                )
+            .when_some(self.inspected.as_ref(), |panel, asset| {
+                panel.child(self.asset_panel(asset, cx))
             })
             .child(
                 div()
@@ -808,6 +1080,9 @@ impl SourceView {
 
 impl Render for SourceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        for image in self.retired_images.drain(..) {
+            let _ = window.drop_image(image);
+        }
         let status = if self.loading {
             "Reading source or resource metadata…"
         } else if self.active_build.is_some() {
@@ -995,13 +1270,20 @@ impl Render for SourceView {
     }
 }
 
-fn verify_source(window: &mut Window, cx: &mut Context<SourceView>, verify_build: bool) {
+fn verify_source(
+    window: &mut Window,
+    cx: &mut Context<SourceView>,
+    verify_build: bool,
+    verify_texture: bool,
+) {
     cx.spawn_in(window, async move |this, cx| {
         let mut started_build = false;
         let mut attempted_keys = false;
         let mut started_inspect = false;
         let mut attempted_listfile = false;
         let mut attempted_search = false;
+        let mut texture_step = 0;
+        let output = verify_texture.then(|| tempfile::tempdir().expect("smoke output directory"));
         for _ in 0..30 {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(1))
@@ -1075,10 +1357,43 @@ fn verify_source(window: &mut Window, cx: &mut Context<SourceView>, verify_build
                         eprintln!("BUILD SMOKE FAIL: {:?}", view.error);
                         std::process::exit(1);
                     }
+                    if let Some(output) = output.as_ref() {
+                        let asset = view.inspected.as_ref().expect("inspected texture");
+                        let texture = asset.texture.as_ref().expect("decoded texture preview");
+                        let path = output.path();
+                        match texture_step {
+                            0 => {
+                                assert_eq!((texture.width, texture.height, texture.mips), (2, 1, 2));
+                                view.change_texture(1, 1, _cx);
+                            }
+                            1 => {
+                                assert_eq!((texture.width, texture.height, texture.level, texture.mask), (1,1,1,1));
+                                view.export_asset(ExportFormat::Raw, Some(path.join("raw.blp")), _cx);
+                            }
+                            2 => {
+                                assert_eq!(std::fs::read(path.join("raw.blp")).unwrap(), *asset.bytes);
+                                view.export_asset(ExportFormat::Png, Some(path.join("texture.png")), _cx);
+                            }
+                            3 => {
+                                let image = image::open(path.join("texture.png")).unwrap().to_rgba8();
+                                assert_eq!(image.as_raw(), &[11,0,0,255]);
+                                view.export_asset(ExportFormat::Webp, Some(path.join("texture.webp")), _cx);
+                            }
+                            _ => {
+                                let image = image::open(path.join("texture.webp")).unwrap().to_rgba8();
+                                assert_eq!(image.as_raw(), &[11,0,0,255]);
+                                println!("TEXTURE SMOKE PASS: mip/channel preview and RAW/PNG/WebP export verified");
+                            }
+                        }
+                        texture_step += 1;
+                        if texture_step <= 4 { return false; }
+                    }
                     println!(
                         "BUILD SMOKE PASS: {} resources, inspected {:?}, listfile filter {:?}",
                         view.resource_ids.len(),
-                        view.inspected,
+                        view.inspected
+                            .as_ref()
+                            .map(|asset| (asset.id, asset.bytes.len())),
                         view.filtered_ids
                     );
                 } else {
@@ -1104,7 +1419,9 @@ fn verify_source(window: &mut Window, cx: &mut Context<SourceView>, verify_build
 fn main() {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
-    let build_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-build"));
+    let texture_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-texture"));
+    let build_smoke =
+        texture_smoke || first.as_deref() == Some(std::ffi::OsStr::new("--smoke-build"));
     let smoke = build_smoke || first.as_deref() == Some(std::ffi::OsStr::new("--smoke-source"));
     let installation = if smoke { args.next() } else { first }.map(PathBuf::from);
     if smoke && installation.is_none() {
@@ -1136,7 +1453,7 @@ fn main() {
                             view.load_installation(Some(path), cx);
                         }
                         if smoke {
-                            verify_source(window, cx, build_smoke);
+                            verify_source(window, cx, build_smoke, texture_smoke);
                         }
                         view
                     })

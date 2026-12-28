@@ -8,8 +8,7 @@ license.workspace = true
 [dependencies]
 gpui = { version = "=0.3.0", default-features = false, features = ["windows-manifest"] }
 gpui_platform = { version = "=0.3.0", default-features = false }
+tempfile = "=3.27.0"
 wow-export-core = { path = "../core" }
 wow-export-storage = { path = "../storage" }
-
-[dev-dependencies]
 image = { version = "=0.25.10", default-features = false }
