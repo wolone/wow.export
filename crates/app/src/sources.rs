@@ -1,0 +1,86 @@
+//! Shared application access to the two implemented CASC sources.
+
+use std::{
+    io,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use wow_export_storage::{
+    build::LocalBuild,
+    remote::{CdnCache, RemoteBuild, RemoteSelection},
+};
+
+pub const REGIONS: [&str; 5] = ["us", "eu", "cn", "kr", "tw"];
+pub const PRODUCTS: [(&str, &str); 12] = [
+    ("wow", "Retail"),
+    ("wowt", "PTR"),
+    ("wowxptr", "PTR 2"),
+    ("wow_beta", "Beta"),
+    ("wow_classic", "Classic"),
+    ("wow_classic_beta", "Classic Beta"),
+    ("wow_classic_ptr", "Classic PTR"),
+    ("wow_classic_era", "Classic Era"),
+    ("wow_classic_era_ptr", "Era PTR"),
+    ("wow_classic_titan", "Titan"),
+    ("wow_anniversary", "Anniversary"),
+    ("wowf", "Forever"),
+];
+
+#[derive(Clone)]
+pub enum ActiveBuild {
+    Local(Arc<LocalBuild>),
+    Remote(Arc<Mutex<RemoteBuild>>),
+}
+
+impl ActiveBuild {
+    pub fn remote(product: &str, region: &str, cancel: &AtomicBool) -> io::Result<(Self, String)> {
+        let selection = RemoteSelection::discover(product, region)?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "CDN task cancelled",
+            ));
+        }
+        let summary = format!(
+            "{} / {} / {}",
+            selection.product, selection.region, selection.version
+        );
+        let cache = std::env::var_os("LOCALAPPDATA").and_then(|path| {
+            let dir = std::path::PathBuf::from(path)
+                .join("wow.export-rust")
+                .join("casc");
+            CdnCache::open(&dir, 2 * 1024 * 1024 * 1024).ok()
+        });
+        let build = RemoteBuild::open(selection, cache, 4_000_000, 256 * 1024 * 1024, cancel)?;
+        Ok((Self::Remote(Arc::new(Mutex::new(build))), summary))
+    }
+
+    pub fn file_ids(&self, locale: u32) -> io::Result<Vec<u32>> {
+        match self {
+            Self::Local(build) => Ok(build.file_ids(locale)),
+            Self::Remote(build) => Ok(build
+                .lock()
+                .map_err(|_| io::Error::other("CDN session lock failed"))?
+                .file_ids(locale)),
+        }
+    }
+
+    pub fn read_file(&self, id: u32, locale: u32, cancel: &AtomicBool) -> io::Result<Vec<u8>> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "resource task cancelled",
+            ));
+        }
+        let limit = 128 * 1024 * 1024;
+        match self {
+            Self::Local(build) => build.read_file(id, locale, limit, limit),
+            Self::Remote(build) => build
+                .lock()
+                .map_err(|_| io::Error::other("CDN session lock failed"))?
+                .read_file(id, locale, limit, limit, cancel),
+        }
+    }
+}

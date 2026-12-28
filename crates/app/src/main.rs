@@ -1,9 +1,18 @@
+mod sources;
+
 use gpui::{
     App, Bounds, Context, FocusHandle, KeyBinding, KeyDownEvent, PathPromptOptions, QuitMode, Role,
     TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, rgb, size,
 };
 use gpui_platform::application;
-use std::{path::PathBuf, sync::Arc};
+use sources::{ActiveBuild, PRODUCTS, REGIONS};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 use wow_export_core::{BuildInfo, read_build_info};
 use wow_export_storage::{
     build::LocalBuild,
@@ -38,7 +47,12 @@ struct SourceView {
     error: Option<String>,
     loading: bool,
     task: Option<gpui::Task<()>>,
-    local_build: Option<Arc<LocalBuild>>,
+    active_build: Option<ActiveBuild>,
+    cancel_token: Option<Arc<AtomicBool>>,
+    remote_visible: bool,
+    remote_product: &'static str,
+    remote_region: &'static str,
+    remote_summary: Option<String>,
     locale: u32,
     resource_ids: Arc<Vec<u32>>,
     listfile: Option<Arc<Listfile>>,
@@ -60,7 +74,12 @@ impl SourceView {
             error: None,
             loading: false,
             task: None,
-            local_build: None,
+            active_build: None,
+            cancel_token: None,
+            remote_visible: false,
+            remote_product: "wow",
+            remote_region: "us",
+            remote_summary: None,
             locale: 2,
             resource_ids: Arc::new(Vec::new()),
             listfile: None,
@@ -116,8 +135,10 @@ impl SourceView {
                 match result {
                     Ok(Some((path, builds))) => {
                         view.installation = Some(path);
+                        view.remote_summary = None;
+                        view.remote_visible = false;
                         view.builds = builds;
-                        view.local_build = None;
+                        view.active_build = None;
                         view.resource_ids = Arc::new(Vec::new());
                         view.listfile = None;
                         view.clear_filter();
@@ -158,9 +179,13 @@ impl SourceView {
             let result = cx
                 .background_spawn(async move {
                     let key = parse_key(&key)?;
-                    let build =
-                        Arc::new(LocalBuild::open(&path, key, 4_000_000, 256 * 1024 * 1024)?);
-                    let ids = build.file_ids(locale);
+                    let build = ActiveBuild::Local(Arc::new(LocalBuild::open(
+                        &path,
+                        key,
+                        4_000_000,
+                        256 * 1024 * 1024,
+                    )?));
+                    let ids = build.file_ids(locale)?;
                     Ok::<_, std::io::Error>((build, ids))
                 })
                 .await;
@@ -168,7 +193,7 @@ impl SourceView {
                 view.loading = false;
                 match result {
                     Ok((build, ids)) => {
-                        view.local_build = Some(build);
+                        view.active_build = Some(build);
                         view.resource_ids = Arc::new(ids);
                         view.clear_filter();
                         view.page = 0;
@@ -182,11 +207,79 @@ impl SourceView {
         }));
     }
 
+    fn load_remote(&mut self, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        let product = self.remote_product;
+        let region = self.remote_region;
+        let locale = self.locale;
+        let token = Arc::new(AtomicBool::new(false));
+        self.cancel_token = Some(token.clone());
+        self.loading = true;
+        self.error = None;
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let (build, summary) = ActiveBuild::remote(product, region, &token)?;
+                    let ids = build.file_ids(locale)?;
+                    Ok::<_, std::io::Error>((build, summary, ids))
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                view.loading = false;
+                view.cancel_token = None;
+                match result {
+                    Ok((build, summary, ids)) => {
+                        view.active_build = Some(build);
+                        view.remote_summary = Some(summary);
+                        view.installation = None;
+                        view.builds.clear();
+                        view.resource_ids = Arc::new(ids);
+                        view.clear_filter();
+                        view.inspected = None;
+                        view.listfile = None;
+                    }
+                    Err(error) => view.error = Some(error.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn remote_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div().flex().flex_col().gap_2()
+            .child(div().id("remote-toggle").role(Role::Button).px_3().py_2().rounded_md()
+                .bg(rgb(0x343c46)).cursor_pointer()
+                .on_click(cx.listener(|view, _, _, cx| {view.remote_visible = !view.remote_visible; cx.notify();}))
+                .child(if self.remote_visible {"Hide CDN options"} else {"Remote Battle.net CDN"}))
+            .when(self.remote_visible, |panel| panel
+                .child(div().flex().flex_wrap().gap_1().children(REGIONS.into_iter().map(|region| {
+                    div().id(region).role(Role::Button).px_2().py_1().rounded_md()
+                        .bg(rgb(if self.remote_region == region {0x315e86} else {0x343c46}))
+                        .cursor_pointer().on_click(cx.listener(move |view, _, _, cx| {view.remote_region=region; cx.notify();}))
+                        .child(region)
+                })))
+                .child(div().flex().flex_wrap().gap_1().children(PRODUCTS.into_iter().map(|(product,label)| {
+                    div().id(product).role(Role::Button).px_2().py_1().rounded_md()
+                        .bg(rgb(if self.remote_product == product {0x315e86} else {0x343c46}))
+                        .cursor_pointer().on_click(cx.listener(move |view, _, _, cx| {view.remote_product=product; cx.notify();}))
+                        .child(label)
+                })))
+                .child(div().id("load-remote").role(Role::Button).px_3().py_2().rounded_md().bg(rgb(0x315e86))
+                    .cursor_pointer().on_click(cx.listener(|view, _, _, cx| view.load_remote(cx)))
+                    .child("Load selected CDN build"))
+                .child(div().text_sm().text_color(rgb(0x9caab8)).child(
+                    "Downloads build metadata; game resources are requested only on inspection.")))
+    }
+
     fn select_locale(&mut self, locale: u32, cx: &mut Context<Self>) {
         if self.loading || self.locale == locale {
             return;
         }
-        let Some(build) = self.local_build.clone() else {
+        let Some(build) = self.active_build.clone() else {
             return;
         };
         self.loading = true;
@@ -198,11 +291,15 @@ impl SourceView {
                 .await;
             this.update(cx, |view, cx| {
                 view.loading = false;
-                view.locale = locale;
-                view.resource_ids = Arc::new(ids);
-                view.clear_filter();
-                view.page = 0;
-                view.inspected = None;
+                match ids {
+                    Ok(ids) => {
+                        view.locale = locale;
+                        view.resource_ids = Arc::new(ids);
+                        view.clear_filter();
+                        view.inspected = None;
+                    }
+                    Err(error) => view.error = Some(error.to_string()),
+                }
                 cx.notify();
             })
             .ok();
@@ -213,23 +310,24 @@ impl SourceView {
         if self.loading {
             return;
         }
-        let Some(build) = self.local_build.clone() else {
+        let Some(build) = self.active_build.clone() else {
             return;
         };
         let locale = self.locale;
+        let token = Arc::new(AtomicBool::new(false));
+        self.cancel_token = Some(token.clone());
         self.loading = true;
         self.error = None;
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    build
-                        .read_file(id, locale, 128 * 1024 * 1024, 128 * 1024 * 1024)
-                        .map(|bytes| bytes.len())
+                    build.read_file(id, locale, &token).map(|bytes| bytes.len())
                 })
                 .await;
             this.update(cx, |view, cx| {
                 view.loading = false;
+                view.cancel_token = None;
                 match result {
                     Ok(size) => view.inspected = Some((id, size)),
                     Err(error) => view.error = Some(error.to_string()),
@@ -242,7 +340,8 @@ impl SourceView {
 
     fn return_to_builds(&mut self, cx: &mut Context<Self>) {
         self.cancel(cx);
-        self.local_build = None;
+        self.active_build = None;
+        self.remote_summary = None;
         self.resource_ids = Arc::new(Vec::new());
         self.clear_filter();
         self.inspected = None;
@@ -405,7 +504,7 @@ impl SourceView {
                             .bg(rgb(0x343c46))
                             .cursor_pointer()
                             .on_click(cx.listener(|view, _, _, cx| view.return_to_builds(cx)))
-                            .child("Back to builds"),
+                            .child("Back to sources"),
                     )
                     .child(format!(
                         "{} / {} FileDataIDs",
@@ -618,6 +717,9 @@ impl SourceView {
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
+        if let Some(token) = self.cancel_token.take() {
+            token.store(true, Ordering::Relaxed);
+        }
         // Dropping the foreground task stops stale results from updating the view.
         self.task = None;
         self.loading = false;
@@ -629,8 +731,8 @@ impl Render for SourceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = if self.loading {
             "Reading source or resource metadata…"
-        } else if self.local_build.is_some() {
-            "Local CASC resource catalog loaded"
+        } else if self.active_build.is_some() {
+            "CASC resource catalog loaded"
         } else if self.installation.is_some() {
             "Build metadata loaded · Choose a build to read archives"
         } else {
@@ -696,7 +798,7 @@ impl Render for SourceView {
                         div()
                             .text_sm()
                             .text_color(rgb(0x9caab8))
-                            .child("Inspect local World of Warcraft build metadata."),
+                            .child("Browse local installations or public Battle.net CDN."),
                     )
                     .child(
                         div()
@@ -735,6 +837,12 @@ impl Render for SourceView {
                             }),
                     )
                     .child(div().text_sm().text_color(rgb(0x9caab8)).child(status))
+                    .when_some(self.remote_summary.as_ref(), |panel, summary| {
+                        panel.child(div().text_sm().child(summary.clone()))
+                    })
+                    .when(self.active_build.is_none(), |panel| {
+                        panel.child(self.remote_panel(cx))
+                    })
                     .when_some(self.installation.as_ref(), |panel, path| {
                         panel.child(div().text_sm().child(path.display().to_string()))
                     })
@@ -747,7 +855,7 @@ impl Render for SourceView {
                                 .child(error.clone()),
                         )
                     })
-                    .when(self.local_build.is_none(), |panel| {
+                    .when(self.active_build.is_none(), |panel| {
                         panel.child(
                             div()
                                 .id("build-list")
@@ -774,7 +882,7 @@ impl Render for SourceView {
                                 })),
                         )
                     })
-                    .when(self.local_build.is_some(), |panel| {
+                    .when(self.active_build.is_some(), |panel| {
                         panel.child(self.resource_panel(window, cx))
                     }),
             )
@@ -805,7 +913,7 @@ fn verify_source(window: &mut Window, cx: &mut Context<SourceView>, verify_build
                         view.load_build(0, _cx);
                         return false;
                     }
-                    if view.local_build.is_none() || view.resource_ids.is_empty() {
+                    if view.active_build.is_none() || view.resource_ids.is_empty() {
                         eprintln!("BUILD SMOKE FAIL: {:?}", view.error);
                         std::process::exit(1);
                     }
