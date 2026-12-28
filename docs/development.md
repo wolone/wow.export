@@ -2,7 +2,7 @@
 
 ## Windows 优先
 
-本地检查：用户电脑已有 rustup、rustc 1.100.1、cargo 1.100.1。当前尚未建立 Rust workspace，未验证 Windows SDK/MSVC、GPUI 构建和 GPU 驱动。
+本地验证：Rust 1.100.1（MSVC）、Cargo 1.100.1、MSVC 14.52.37025、Windows SDK 10.0.26100.0，含 fxc.exe；显卡 Intel HD Graphics 3000。已建立 workspace，锁定官方 GPUI / gpui_platform 0.3.0（无额外 patch），调试编译和启动通过。
 
 安装或确认：Rust stable（MSVC target）、VS Build Tools 的 Desktop development with C++ 工作负载、Windows SDK（包含必要 shader 工具）、可用 Direct3D 11 GPU 驱动、Git。使用 VS Developer PowerShell 验证链接器，避免误用 Git/MSYS 的 link.exe。GPUI 官方 Windows 指南：https://github.com/zed-industries/gpui/blob/main/docs/src/platforms/windows.md 。
 
@@ -31,9 +31,9 @@ git switch rust
 
 不要在 main 开发重构，不擅自合并/推送。单个任务完成后检查 git diff、验证结果并按 [AGENTS.md](../AGENTS.md) 规范提交。提交前确认为本次修改。
 
-## Workspace 建立后的命令
+## Workspace 构建命令
 
-以下为 M1 完成后可执行的目标命令，不表示当前仓库已支持：
+以下命令针对当前 workspace；release 构建和完整 GUI 验收仍待执行：
 
 ~~~powershell
 cargo check --workspace --all-targets --locked
@@ -44,7 +44,7 @@ cargo run -p wow-export-app --locked
 cargo build -p wow-export-app --release --locked
 ~~~
 
-workspace crate 包名在 M1 设定为 wow-export-app 或同步修改本文命令。开发时先执行受影响 crate 的测试，再执行公共检查。格式化只影响相关 Rust 文件，不批量格式化旧 JavaScript。Cargo.lock 随应用提交；依赖升级单独变更与回归。
+当前 crate 为 wow-export-app 和 wow-export-core；只有实际需要时再拆出其他 crate。开发时先执行受影响 crate 的测试，再执行公共检查。格式化只影响相关 Rust 文件，不批量格式化旧 JavaScript。Cargo.lock 随应用提交；依赖升级单独变更与回归。
 
 ## 调试与配置
 
@@ -56,3 +56,11 @@ workspace crate 包名在 M1 设定为 wow-export-app 或同步修改本文命�
 ## CI 与发布
 
 M1 增加独立 Rust workflow（不破坏 .github/workflows 下旧构建）；Windows runner 执行 fmt/check/clippy/test，并生成 release 构建用于 smoke test；核心 crate 在后续 Linux runner 额外测试。图形验收用真实 Windows 硬件，CI 无 GPU 时仅运行无界面测试并记录跳过。依赖与许可证检查、构建日志、SHA-256 和可复现版本商定后加入 release 流程。首次发布前保留原程序、兼容配置及明确回滚方式；不自动安装或升级到未验证版本。
+
+## M1 初次本地验收（2026-12-28）
+
+- Rust stable 实测 1.100.1，Cargo 1.100.1；workspace 最低版本 1.100，Cargo.lock 锁定 GPUI 和平台包 0.3.0。未引入额外 UI 组件库或空 crate。
+- `cargo fmt --all -- --check`、`cargo check --workspace --all-targets --locked`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、`cargo test --workspace --locked` 均通过；核心 2 项测试分别覆盖 manifest 文本格式及合成目录文件读取/大小限制。
+- `cargo build -p wow-export-app --locked` 成功，生成 `target/debug/wow-export-app.exe`（约 34.6 MB）。实际 Windows 启动后存活至少 8 秒，主窗口句柄非零、标题 wow.export (Rust)，stderr 为空。窗口自动化未能连接，尚未验证真实目录选择、中文输入、DPI 和截图；不把启动等同于完整 GUI 验收。
+- 当前界面读取选定目录 .build.info 的 Product 和 Version，使用系统目录选择器和后台执行器；未读取 CASC archive，不提供未迁移模型/地图功能。
+- 独立 Rust CI 已新增，未推送及未运行远程 CI。Windows release、3D 互操作原型和完整入口交互验证为 M1 后续事项。

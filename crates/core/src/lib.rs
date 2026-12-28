@@ -1,0 +1,130 @@
+//! UI-independent World of Warcraft installation metadata.
+
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::Path;
+
+const MAX_BUILD_INFO_BYTES: u64 = 1024 * 1024;
+
+/// Product and client version recorded by Battle.net.
+#[derive(Debug, PartialEq, Eq)]
+pub struct BuildInfo {
+    pub product: String,
+    pub version: String,
+}
+
+/// Read only the installation's .build.info, not the game archives.
+pub fn read_build_info(installation: &Path) -> io::Result<Vec<BuildInfo>> {
+    let mut contents = String::new();
+    File::open(installation.join(".build.info"))?
+        .take(MAX_BUILD_INFO_BYTES + 1)
+        .read_to_string(&mut contents)?;
+    if contents.len() as u64 > MAX_BUILD_INFO_BYTES {
+        return Err(invalid("build manifest exceeds 1 MiB"));
+    }
+    parse_build_info(&contents)
+}
+
+/// Parse product/version columns from a pipe-delimited Battle.net manifest.
+pub fn parse_build_info(contents: &str) -> io::Result<Vec<BuildInfo>> {
+    let mut lines = contents.trim_start_matches('\u{feff}').lines();
+    let header = lines
+        .next()
+        .ok_or_else(|| invalid("empty build manifest"))?;
+    let fields: Vec<_> = header
+        .split('|')
+        .map(|field| field.split('!').next().unwrap_or("").trim())
+        .collect();
+    let column = |name| {
+        fields
+            .iter()
+            .position(|field| *field == name)
+            .ok_or_else(|| invalid("missing Product or Version column"))
+    };
+    let product = column("Product")?;
+    let version = column("Version")?;
+
+    let mut builds = Vec::new();
+    for line in lines.filter(|line| !line.trim().is_empty() && !line.starts_with('#')) {
+        let values: Vec<_> = line.split('|').collect();
+        if values.len() != fields.len()
+            || values[product].trim().is_empty()
+            || values[version].trim().is_empty()
+        {
+            return Err(invalid("malformed build manifest row"));
+        }
+        builds.push(BuildInfo {
+            product: values[product].trim().to_owned(),
+            version: values[version].trim().to_owned(),
+        });
+    }
+    if builds.is_empty() {
+        return Err(invalid("no builds found in manifest"));
+    }
+    Ok(builds)
+}
+
+fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_battle_net_manifest_and_rejects_invalid_input() {
+        let input = "\u{feff}Version!STRING:0|Active!DEC:1|Product!STRING:0\r\n# comment\r\n11.2.0.12345|1|wow\r\n\r\n4.4.2.12345|0|wow_classic";
+        assert_eq!(
+            parse_build_info(input).expect("valid manifest"),
+            [
+                BuildInfo {
+                    product: "wow".into(),
+                    version: "11.2.0.12345".into()
+                },
+                BuildInfo {
+                    product: "wow_classic".into(),
+                    version: "4.4.2.12345".into()
+                },
+            ],
+        );
+        for malformed in [
+            "",
+            "Product!STRING:0",
+            "Product|Version\nwow",
+            "Product|Version\nwow|",
+            "Product|Version\n",
+        ] {
+            assert!(parse_build_info(malformed).is_err(), "{malformed:?}");
+        }
+    }
+
+    #[test]
+    fn reads_a_synthetic_installation_and_rejects_large_manifests() -> io::Result<()> {
+        let directory = std::env::temp_dir().join(format!("wow-export-{}", std::process::id()));
+        std::fs::create_dir(&directory)?;
+        let manifest = directory.join(".build.info");
+        let result = (|| -> io::Result<()> {
+            assert_eq!(
+                read_build_info(&directory).unwrap_err().kind(),
+                io::ErrorKind::NotFound
+            );
+            std::fs::write(&manifest, "Product|Version\nwow|11.2.0.12345\n")?;
+            assert_eq!(read_build_info(&directory)?[0].product, "wow");
+            File::options()
+                .write(true)
+                .open(&manifest)?
+                .set_len(MAX_BUILD_INFO_BYTES + 1)?;
+            assert_eq!(
+                read_build_info(&directory).unwrap_err().kind(),
+                io::ErrorKind::InvalidData
+            );
+            Ok(())
+        })();
+        if manifest.exists() {
+            std::fs::remove_file(manifest)?;
+        }
+        std::fs::remove_dir(directory)?;
+        result
+    }
+}

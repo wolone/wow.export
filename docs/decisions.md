@@ -7,7 +7,7 @@
 | ADR-001 | Accepted | Rust + GPUI 重构；Windows x64 首发目标；rust 分支开发，main 保留 |
 | ADR-002 | Accepted | 模块隔离、先无界面测试，逐步建立 Cargo workspace；保持旧 JS 对照，功能等价后才清理 |
 | ADR-003 | Accepted | 导出格式及配置向后兼容；破坏性或新格式用版本化契约 |
-| ADR-004 | Proposed | GPUI 官方独立仓库或稳定发行版本的锁定方式，M1 用可运行 Windows 原型确定 |
+| ADR-004 | Accepted | GPUI / gpui_platform 0.3.0，Cargo.lock 固定依赖；Windows 调试构建与启动已验证，无额外 patch |
 | ADR-005 | Proposed | 3D 渲染后端及 GPU/图像互操作路线；M1 比较离屏渲染与 GPUI 支持接口 |
 | ADR-006 | Proposed | 异步执行器、缓存持久化与空间配额策略；M2 实测后选定 |
 | ADR-007 | Accepted | 先用合成 fixture + 合规本地对照，禁止提交受保护游戏文件或密钥 |

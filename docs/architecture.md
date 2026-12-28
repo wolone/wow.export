@@ -8,7 +8,7 @@
 - 大文件、图形、压缩、地图瓦片采用有界内存和增量处理；界面线程只接收进度/结果。
 - 保留原实现，先证明端到端路径，再扩大功能覆盖。
 
-## 2. Cargo workspace（拟议，创建于 M1）
+## 2. Cargo workspace（M1 已创建 app/core；其余为后续目标）
 
 ~~~text
 wow.export/
