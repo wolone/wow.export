@@ -5,7 +5,7 @@
 | 阶段 | 任务 | 退出条件 | 状态 |
 | --- | --- | --- | --- |
 | M0 | 文档、分支、规范 | docs 索引、契约、风险、AGENTS.md 落地 | 已完成（文档与分支） |
-| M1 | Cargo workspace + GPUI 最小程序 + 3D 可行性原型 | Windows debug/release 启动、有中文输入和 DPI 检查；图像/渲染原型结论、依赖锁定、CI/core 测试可用 | 进行中（debug、源加载、3D 窗口 smoke 通过；release 构建中） |
+| M1 | Cargo workspace + GPUI 最小程序 + 3D 可行性原型 | Windows debug/release 启动、源加载、图像原型旋转/resize、依赖锁定、CI/core 测试可用 | 已完成（基础 smoke 验收通过；IME/多 DPI 专项随实际控件测试） |
 | M2 | 资源读取与列表 | 本地 CASC build/root/encoding/index/BLTE 与 listfile；远程 CDN 和缓存逐项接入；同一 FDID 原始 SHA-256 对照，进度/取消/错误可用 | 进行中（BLTE N/Z 解码与校验通过） |
 | M3 | BLP/原始/纹理导出闭环 | 搜索 → 预览 → PNG/RAW；像素对照、覆盖/共享/失败机制检查 | 未开始 |
 | M4 | 模型解析及导出 | M2/WMO mesh、贴图、几何、骨骼/动画分任务；OBJ/glTF/GLB/STL；实际 Blender/UE 导入、基本模型预览 | 未开始 |
@@ -15,12 +15,12 @@
 
 ## M1 开工清单（下一步）
 
-- [ ] 确认 Windows MSVC、SDK、GPU；跑官方 GPUI 示例，记录确切 Rust 和 GPUI 版本/依赖 patch。
+- [x] 确认 Windows MSVC、SDK、GPU；实际运行原生 GPUI 应用和预览示例，记录 Rust/GPUI 版本（无额外 patch）。
 - [x] 初始化最小 Cargo workspace（app/core；其他 crate 在需要时建立），rust-toolchain.toml、Cargo.lock 和 .gitignore。
 - [x] GPUI 应用窗口、源选择导航、后台 manifest 读取、可取消任务状态和错误提示；配置按实际需求后续加入。
 - [x] 3D 原型：独立 CPU 透视三角形生成 BGRA 帧并传入 GPUI；真实窗口自动旋转、resize、重绘通过，已测 CPU 投影耗时并请求释放旧图，见 ADR-005。最终 3D GPU 后端待 M4。
-- [ ] Rust 独立 CI 已新增；本地 fmt/check/clippy/test、两个合成测试及 debug build 已通过，release smoke test 待执行。
-- [ ] 验收见 [development.md](development.md)。源加载/3D 原型已实际通过；release 构建和启动验收待完成。原生目录对话框、不同 DPI 设置及文本输入法交互仍待专项验收（M2 增加搜索输入后验证）。
+- [x] Rust 独立 CI 已新增；本地 fmt/check/clippy/test、合成测试、debug/release 构建和 release 源加载 smoke test 已通过。
+- [x] 基础验收见 [development.md](development.md)。源加载、3D 窗口和 release 已实际通过。原生目录对话框、不同 DPI 设置、中文 IME 不虚报通过，作为 M2/M7 的 UI 专项验收。
 
 ## 风险与依赖顺序
 

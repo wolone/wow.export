@@ -1,6 +1,6 @@
 # wow.export Rust + GPUI 开发文档
 
-**状态：M1 开发中（基础 workspace、GPUI 调试窗口已实现）**
+**状态：M1 基础验收已完成，M2 CASC 资源读取开发中。**
 
 **开发分支：rust；原始参考：main / 81cc25e4；package.json 标记 0.2.21。**
 

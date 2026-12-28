@@ -70,4 +70,10 @@ M1 增加独立 Rust workflow（不破坏 .github/workflows 下旧构建）；Wi
 - 运行 `cargo run -p wow-export-app --example preview --offline --locked -- --smoke`，实际 GPUI 窗口通过：7 帧、旋转 1 次、resize 成功、CPU 投影约 24.2 ms（当时 release 并行构建，非稳定 GPU 帧率）。使用 GPUI 现有 RenderImage 传递 256×256 BGRA，不假设零拷贝，不宣称这是最终 3D renderer。
 - 源窗口复用同一后台 manifest 读取入口：`cargo run -p wow-export-app --offline --locked -- --smoke-source target/smoke-installation` 实际加载合成目录 2 个 build 并通过窗口内状态检查。可直接传安装目录路径启动。
 - 全 workspace all-targets 的 fmt/check/clippy/test 已通过（核心 2 项与预览 1 项）。独立 preview 仅使用现有传递依赖 image 0.25.10 的 dev-dependency，不引入 wgpu 或新框架。
-- release 正在编译，尚未作为通过；应用 native folder picker 的人工交互、不同 DPI 与中文 IME 尚未全量验证。M2 继续实现资源读取，不阻塞于不存在的文本输入界面。
+- release 已完成并实测源加载；应用 native folder picker 的人工交互、不同 DPI 与中文 IME 尚未全量验证。M2 继续实现资源读取，不阻塞于不存在的文本输入界面。
+
+### M1 release 验收
+
+- `cargo build -p wow-export-app --release --offline --locked` 成功，首轮完整优化编译耗时 23m38s，增量复查 1.47s。
+- `target/release/wow-export-app.exe --smoke-source target/smoke-installation` 实际返回 SOURCE SMOKE PASS: 2 builds loaded，退出码 0；发布 exe 大小 12,940,288 bytes。
+- M1 基础目标达到，M2 已自动推进。未承诺真正 3D GPU 渲染或跨 DPI/中文 IME 普遍兼容；这些作为后续真实控件和模型的验收要求。
