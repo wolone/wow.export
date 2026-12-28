@@ -188,7 +188,7 @@ pub fn parse_key(hex: &str) -> io::Result<Key> {
     Ok(key)
 }
 
-fn format_key(key: &Key) -> String {
+pub(crate) fn format_key(key: &Key) -> String {
     key.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

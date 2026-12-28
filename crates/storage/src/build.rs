@@ -1,0 +1,221 @@
+//! End-to-end local content resolution for a selected CASC build.
+
+use crate::{
+    invalid,
+    local::{Key, LocalCasc, parse_key},
+    tables::{EncodingEntry, RootTable, parse_encoding, parse_root},
+    verify_md5,
+};
+use std::{collections::HashMap, io, path::Path};
+
+/// Loaded local build: archive indexes, encoding and root tables.
+pub struct LocalBuild {
+    storage: LocalCasc,
+    encoding: HashMap<Key, EncodingEntry>,
+    root: RootTable,
+}
+
+impl LocalBuild {
+    /// Load and validate build configuration, encoding and root metadata.
+    /// The caller bounds record counts and each metadata file's size.
+    pub fn open(
+        installation: &Path,
+        build_key: Key,
+        max_entries: usize,
+        max_metadata_size: usize,
+    ) -> io::Result<Self> {
+        let storage = LocalCasc::open(installation, max_entries)?;
+        let config = storage.read_config(build_key)?;
+        let mut encoding_keys = config
+            .get("encoding")
+            .ok_or_else(|| invalid("build config missing encoding field"))?
+            .split_ascii_whitespace();
+        let encoding_content = parse_key(
+            encoding_keys
+                .next()
+                .ok_or_else(|| invalid("missing encoding content key"))?,
+        )?;
+        let encoding_key = parse_key(
+            encoding_keys
+                .next()
+                .ok_or_else(|| invalid("missing encoding storage key"))?,
+        )?;
+        let encoding_data = storage.read(encoding_key, max_metadata_size, max_metadata_size)?;
+        verify_md5(&encoding_data, encoding_content)?;
+        let encoding = parse_encoding(&encoding_data, max_entries)?;
+
+        let root_content = parse_key(
+            config
+                .get("root")
+                .ok_or_else(|| invalid("build config missing root field"))?,
+        )?;
+        let root_data = read_content(
+            &storage,
+            &encoding,
+            root_content,
+            max_metadata_size,
+            max_metadata_size,
+        )?;
+        let root = parse_root(&root_data, max_entries)?;
+        Ok(Self {
+            storage,
+            encoding,
+            root,
+        })
+    }
+
+    /// FileDataIDs with a root entry matching the requested locale mask.
+    pub fn file_ids(&self, locale: u32) -> Vec<u32> {
+        self.root.file_ids(locale)
+    }
+
+    /// Follow FileDataID → content key → encoding key → archive → BLTE bytes.
+    /// Validate both the encoded container and decoded content checksums.
+    pub fn read_file(
+        &self,
+        file_data_id: u32,
+        locale: u32,
+        max_encoded_size: usize,
+        max_decoded_size: usize,
+    ) -> io::Result<Vec<u8>> {
+        let content = self.root.content_key(file_data_id, locale).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "FileDataID has no root entry for locale",
+            )
+        })?;
+        read_content(
+            &self.storage,
+            &self.encoding,
+            content,
+            max_encoded_size,
+            max_decoded_size,
+        )
+    }
+}
+
+fn read_content(
+    storage: &LocalCasc,
+    encoding: &HashMap<Key, EncodingEntry>,
+    content: Key,
+    max_encoded_size: usize,
+    max_decoded_size: usize,
+) -> io::Result<Vec<u8>> {
+    let entry = encoding.get(&content).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::NotFound, "content key has no encoding entry")
+    })?;
+    let size = usize::try_from(entry.decoded_size)
+        .map_err(|_| invalid("content exceeds addressable size"))?;
+    if size > max_decoded_size {
+        return Err(invalid("content decoded size exceeds caller limit"));
+    }
+    let mut last_error = None;
+    for &key in &entry.encoding_keys {
+        match storage.read(key, max_encoded_size, size).and_then(|bytes| {
+            if bytes.len() != size {
+                return Err(invalid("decoded content size differs from encoding table"));
+            }
+            verify_md5(&bytes, content)?;
+            Ok(bytes)
+        }) {
+            Ok(bytes) => return Ok(bytes),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| invalid("no encoding alternatives available")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::local::format_key;
+    use std::fs;
+
+    fn encode(bytes: &[u8]) -> (Key, Vec<u8>) {
+        let container = [b"BLTE\0\0\0\0N".as_slice(), bytes].concat();
+        (md5::compute(&container).0, container)
+    }
+
+    #[test]
+    fn synthetic_build_resolves_file_data_id_to_verified_content() -> io::Result<()> {
+        let root_dir =
+            std::env::temp_dir().join(format!("wow-export-build-{}", std::process::id()));
+        fs::create_dir(&root_dir)?;
+        let result = (|| -> io::Result<()> {
+            let archive_dir = root_dir.join("Data/data");
+            fs::create_dir_all(&archive_dir)?;
+            let payload = b"synthetic asset bytes";
+            let payload_content = md5::compute(payload).0;
+            let (payload_key, payload_encoded) = encode(payload);
+            let mut root = 1u32.to_le_bytes().to_vec();
+            root.extend(0u32.to_le_bytes()); // content flags
+            root.extend(2u32.to_le_bytes()); // enUS
+            root.extend(42i32.to_le_bytes()); // FileDataID delta
+            root.extend(payload_content);
+            root.extend([0; 8]); // name hash
+            let root_content = md5::compute(&root).0;
+            let (root_key, root_encoded) = encode(&root);
+
+            let mut encoding = vec![b'E', b'N', 1, 16, 16, 0, 1, 0, 1];
+            encoding.extend(1u32.to_be_bytes());
+            encoding.extend(0u32.to_be_bytes());
+            encoding.push(0);
+            encoding.extend(0u32.to_be_bytes());
+            encoding.extend([0; 32]);
+            let page_start = encoding.len();
+            for (content, size, key) in [
+                (payload_content, payload.len(), payload_key),
+                (root_content, root.len(), root_key),
+            ] {
+                encoding.push(1);
+                encoding.extend((size as u64).to_be_bytes()[3..].iter());
+                encoding.extend(content);
+                encoding.extend(key);
+            }
+            encoding.resize(page_start + 1024, 0);
+            let encoding_content = md5::compute(&encoding).0;
+            let (encoding_key, encoding_encoded) = encode(&encoding);
+            let config = format!(
+                "# Build Configuration\nencoding = {} {}\nroot = {}\n",
+                format_key(&encoding_content),
+                format_key(&encoding_key),
+                format_key(&root_content)
+            );
+            let build_key = md5::compute(config.as_bytes()).0;
+            let build_hex = format_key(&build_key);
+            let config_dir = root_dir
+                .join("Data/config")
+                .join(&build_hex[..2])
+                .join(&build_hex[2..4]);
+            fs::create_dir_all(&config_dir)?;
+            fs::write(config_dir.join(&build_hex), config)?;
+
+            let mut index = vec![0; 24];
+            index[16..20].copy_from_slice(&(3 * 18u32).to_le_bytes());
+            let mut archive = Vec::new();
+            for (key, container) in [
+                (payload_key, payload_encoded),
+                (root_key, root_encoded),
+                (encoding_key, encoding_encoded),
+            ] {
+                index.extend(&key[..9]);
+                index.push(0); // data.000
+                index.extend((archive.len() as u32).to_be_bytes());
+                index.extend((30 + container.len() as u32).to_le_bytes());
+                archive.extend([0; 30]);
+                archive.extend(container);
+            }
+            fs::write(archive_dir.join("0000000001.idx"), index)?;
+            fs::write(archive_dir.join("data.000"), archive)?;
+
+            let build = LocalBuild::open(&root_dir, build_key, 10, 4096)?;
+            assert_eq!(build.file_ids(2), vec![42]);
+            assert_eq!(build.read_file(42, 2, 1024, 1024)?, payload);
+            assert!(build.read_file(42, 0x40, 1024, 1024).is_err());
+            assert!(build.read_file(42, 2, 1024, 1).is_err());
+            Ok(())
+        })();
+        fs::remove_dir_all(root_dir)?;
+        result
+    }
+}
