@@ -14,9 +14,80 @@ pub struct Listfile {
 impl Listfile {
     /// Read bounded UTF-8 text from a user-selected listfile.
     pub fn read(path: &Path, max_bytes: usize, max_entries: usize) -> io::Result<Self> {
+        if path.is_dir() {
+            return Self::read_binary(path, max_bytes, max_entries);
+        }
         let bytes = read_limited(path, max_bytes)?;
         let text = std::str::from_utf8(&bytes).map_err(|_| invalid("listfile is not UTF-8"))?;
         Self::parse(text, max_entries)
+    }
+
+    /// Read the original binary listfile directory: nine-byte ID index and
+    /// the referenced null-terminated string buckets. Limit total disk bytes
+    /// and records before allocating or dereferencing offsets.
+    pub fn read_binary(directory: &Path, max_bytes: usize, max_entries: usize) -> io::Result<Self> {
+        let index = read_limited(&directory.join("listfile-id-index.dat"), max_bytes)?;
+        if !index.len().is_multiple_of(9) || index.len() / 9 > max_entries {
+            return Err(invalid(
+                "invalid binary listfile index length or record limit",
+            ));
+        }
+        const BUCKETS: [&str; 7] = [
+            "listfile-strings.dat",
+            "listfile-pf-models.dat",
+            "listfile-pf-textures.dat",
+            "listfile-pf-sounds.dat",
+            "listfile-pf-videos.dat",
+            "listfile-pf-text.dat",
+            "listfile-pf-fonts.dat",
+        ];
+        let mut records: [Vec<(u32, usize)>; 7] = std::array::from_fn(|_| Vec::new());
+        for row in index.as_chunks::<9>().0 {
+            let id = u32::from_be_bytes(
+                row[..4]
+                    .try_into()
+                    .map_err(|_| invalid("invalid binary ID"))?,
+            );
+            let offset = u32::from_be_bytes(
+                row[4..8]
+                    .try_into()
+                    .map_err(|_| invalid("invalid string offset"))?,
+            ) as usize;
+            let bucket = records
+                .get_mut(row[8] as usize)
+                .ok_or_else(|| invalid("invalid binary listfile bucket"))?;
+            bucket.push((id, offset));
+        }
+        let mut remaining = max_bytes - index.len();
+        drop(index);
+        let mut list = Self::default();
+        for (filename, records) in BUCKETS.into_iter().zip(records) {
+            if records.is_empty() {
+                continue;
+            }
+            let bytes = read_limited(&directory.join(filename), remaining)?;
+            remaining -= bytes.len();
+            for (id, offset) in records {
+                let tail = bytes
+                    .get(offset..)
+                    .ok_or_else(|| invalid("binary listfile offset outside bucket"))?;
+                let window = &tail[..tail.len().min(4096)];
+                let end = window
+                    .iter()
+                    .position(|byte| *byte == 0)
+                    .or_else(|| (tail.len() < 4096).then_some(tail.len()))
+                    .ok_or_else(|| invalid("binary listfile path exceeds length limit"))?;
+                let name = std::str::from_utf8(&tail[..end])
+                    .map_err(|_| invalid("invalid binary listfile UTF-8"))?;
+                if name.is_empty() || list.names.insert(id, normalize(name)).is_some() {
+                    return Err(invalid("empty path or duplicate binary listfile ID"));
+                }
+            }
+        }
+        if list.names.is_empty() {
+            return Err(invalid("empty binary listfile"));
+        }
+        Ok(list)
     }
 
     /// Parse FileDataID;relative/path rows; last valid name wins for duplicates.
@@ -95,6 +166,37 @@ fn normalize(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binary_listfile_reads_bucket_offsets_and_rejects_mismatch() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("wow-export-listfile-{}", std::process::id()));
+        std::fs::create_dir(&dir)?;
+        let result = (|| -> io::Result<()> {
+            let mut index = Vec::new();
+            index.extend(42u32.to_be_bytes());
+            index.extend(0u32.to_be_bytes());
+            index.push(0);
+            index.extend(43u32.to_be_bytes());
+            index.extend(4u32.to_be_bytes());
+            index.push(1);
+            std::fs::write(dir.join("listfile-id-index.dat"), &index)?;
+            std::fs::write(dir.join("listfile-strings.dat"), b"World\\Test.blp\0")?;
+            std::fs::write(
+                dir.join("listfile-pf-models.dat"),
+                b"\0\0\0\0Creature/Wolf.m2\0",
+            )?;
+            let list = Listfile::read_binary(&dir, 1024, 2)?;
+            assert_eq!(list.name(42), Some("world/test.blp"));
+            assert_eq!(filter_ids(&[42, 43], Some(&list), "WOLF"), [43]);
+            assert!(Listfile::read_binary(&dir, 10, 2).is_err());
+            index[8] = 7;
+            std::fs::write(dir.join("listfile-id-index.dat"), &index)?;
+            assert!(Listfile::read_binary(&dir, 1024, 2).is_err());
+            Ok(())
+        })();
+        std::fs::remove_dir_all(dir)?;
+        result
+    }
 
     #[test]
     fn listfile_filters_names_and_ids_without_hiding_unnamed_files() {

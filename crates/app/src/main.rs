@@ -362,16 +362,23 @@ impl SourceView {
         self.page = 0;
     }
 
-    fn load_listfile(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+    fn load_listfile(&mut self, path: Option<PathBuf>, binary: bool, cx: &mut Context<Self>) {
         if self.loading {
             return;
         }
         let receiver = path.is_none().then(|| {
             cx.prompt_for_paths(PathPromptOptions {
-                files: true,
-                directories: false,
+                files: !binary,
+                directories: binary,
                 multiple: false,
-                prompt: Some("Open FileDataID;path text listfile".into()),
+                prompt: Some(
+                    if binary {
+                        "Open binary listfile folder"
+                    } else {
+                        "Open FileDataID;path text listfile"
+                    }
+                    .into(),
+                ),
             })
         });
         self.loading = true;
@@ -550,8 +557,24 @@ impl SourceView {
                             .rounded_md()
                             .bg(rgb(0x315e86))
                             .cursor_pointer()
-                            .on_click(cx.listener(|view, _, _, cx| view.load_listfile(None, cx)))
-                            .child("Import listfile"),
+                            .on_click(
+                                cx.listener(|view, _, _, cx| view.load_listfile(None, false, cx)),
+                            )
+                            .child("Text listfile"),
+                    )
+                    .child(
+                        div()
+                            .id("import-binary-listfile")
+                            .role(Role::Button)
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgb(0x315e86))
+                            .cursor_pointer()
+                            .on_click(
+                                cx.listener(|view, _, _, cx| view.load_listfile(None, true, cx)),
+                            )
+                            .child("Binary folder"),
                     )
                     .child(div().text_sm().text_color(rgb(0x9caab8)).child(
                         self.listfile.as_ref().map_or_else(
@@ -919,13 +942,19 @@ fn verify_source(window: &mut Window, cx: &mut Context<SourceView>, verify_build
                     }
                     if !attempted_listfile {
                         attempted_listfile = true;
-                        if let Some(path) = view
-                            .installation
-                            .as_ref()
-                            .map(|path| path.join("listfile.csv"))
-                            .filter(|path| path.is_file())
-                        {
-                            view.load_listfile(Some(path), _cx);
+                        if let Some(path) = view.installation.as_ref().and_then(|path| {
+                            let binary = path.join("listfile-binary");
+                            let text = path.join("listfile.csv");
+                            if binary.is_dir() {
+                                Some(binary)
+                            } else if text.is_file() {
+                                Some(text)
+                            } else {
+                                None
+                            }
+                        }) {
+                            let binary = path.is_dir();
+                            view.load_listfile(Some(path), binary, _cx);
                             return false;
                         }
                     }
