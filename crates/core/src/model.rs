@@ -1,0 +1,675 @@
+//! Bounded static mesh data shared by the M2 and WMO readers.
+use std::io;
+
+const MAX_VERTICES: usize = 2_000_000;
+const MAX_INDICES: usize = 6_000_000;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Vertex {
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    pub uv: [f32; 2],
+    pub uv2: [f32; 2],
+    pub weights: [u8; 4],
+    pub joints: [u8; 4],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MaterialLayer {
+    pub flags: u32,
+    pub blend_mode: u32,
+    pub shader_id: u32,
+    pub texture_ids: Vec<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Primitive {
+    pub name: String,
+    pub indices: Vec<u32>,
+    pub materials: Vec<MaterialLayer>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mesh {
+    pub vertices: Vec<Vertex>,
+    pub primitives: Vec<Primitive>,
+}
+
+impl Mesh {
+    pub fn triangle_count(&self) -> usize {
+        self.primitives
+            .iter()
+            .map(|primitive| primitive.indices.len() / 3)
+            .sum()
+    }
+}
+
+/// Chunked modern M2. Skin meshes reference a separate SFID resource.
+pub struct M2 {
+    vertices: Vec<Vertex>,
+    pub skin_ids: Vec<u32>,
+    pub texture_ids: Vec<u32>,
+    texture_lookup: Vec<u16>,
+    material_flags: Vec<(u16, u16)>,
+}
+
+impl M2 {
+    pub fn parse(data: &[u8]) -> io::Result<Self> {
+        let chunks = chunks(data)?;
+        let body = required(&chunks, b"MD21")?;
+        if body.len() < 136 || !body.starts_with(b"MD20") {
+            return Err(invalid("invalid MD21 model header"));
+        }
+        let vertex_data = array(body, 60, 48, MAX_VERTICES)?;
+        if vertex_data.is_empty() {
+            return Err(invalid("M2 has no vertices"));
+        }
+        let vertices = vertex_data
+            .as_chunks::<48>()
+            .0
+            .iter()
+            .map(|vertex| {
+                Ok(Vertex {
+                    position: vector(vertex, 0)?,
+                    normal: vector(vertex, 20)?,
+                    uv: uv(vertex, 32)?,
+                    uv2: uv(vertex, 40)?,
+                    weights: vertex[12..16].try_into().unwrap(),
+                    joints: vertex[16..20].try_into().unwrap(),
+                })
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        let views = u32_at(body, 68) as usize;
+        let all_skins = ids(required(&chunks, b"SFID")?)?;
+        if views == 0 || views > all_skins.len() || all_skins[..views].contains(&0) {
+            return Err(invalid("M2 SFID does not contain its declared skins"));
+        }
+        let texture_count = array(body, 80, 16, MAX_VERTICES)?.len() / 16;
+        let texture_ids = match get(&chunks, b"TXID") {
+            Some(data) => {
+                let ids = ids(data)?;
+                if ids.len() < texture_count {
+                    return Err(invalid("M2 TXID too short"));
+                }
+                ids
+            }
+            None => vec![0; texture_count],
+        };
+        let texture_lookup = u16s(array(body, 128, 2, MAX_INDICES)?)?;
+        let material_flags = array(body, 112, 4, MAX_VERTICES)?
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|data| (u16_at(data, 0), u16_at(data, 2)))
+            .collect();
+        Ok(Self {
+            vertices,
+            skin_ids: all_skins,
+            texture_ids,
+            texture_lookup,
+            material_flags,
+        })
+    }
+
+    /// Resolve the two-level SKIN index mapping and preserve each submesh and texture layer.
+    pub fn mesh(&self, skin: &[u8]) -> io::Result<Mesh> {
+        if skin.len() < 48 || !skin.starts_with(b"SKIN") {
+            return Err(invalid("invalid SKIN header"));
+        }
+        let lookup = u16s(array(skin, 4, 2, MAX_INDICES)?)?;
+        let triangles = u16s(array(skin, 12, 2, MAX_INDICES)?)?;
+        if lookup
+            .iter()
+            .any(|&index| index as usize >= self.vertices.len())
+            || triangles
+                .iter()
+                .any(|&index| index as usize >= lookup.len())
+        {
+            return Err(invalid("SKIN index outside vertex lookup"));
+        }
+        let submeshes = array(skin, 28, 48, MAX_VERTICES)?;
+        let units = array(skin, 36, 24, MAX_VERTICES)?;
+        let mut layers = vec![Vec::new(); submeshes.len() / 48];
+        let mut total_textures = 0usize;
+        for unit in units.as_chunks::<24>().0 {
+            let section = u16_at(unit, 4) as usize;
+            let material = u16_at(unit, 10) as usize;
+            let count = u16_at(unit, 14) as usize;
+            total_textures = total_textures
+                .checked_add(count)
+                .filter(|&total| total <= MAX_INDICES)
+                .ok_or_else(|| invalid("SKIN texture reference budget exceeded"))?;
+            let start = u16_at(unit, 16) as usize;
+            let section_layers = layers
+                .get_mut(section)
+                .ok_or_else(|| invalid("SKIN texture unit section out of range"))?;
+            let &(flags, blend) = self
+                .material_flags
+                .get(material)
+                .ok_or_else(|| invalid("SKIN material out of range"))?;
+            let texture_ids = self
+                .texture_lookup
+                .get(start..start + count)
+                .ok_or_else(|| invalid("SKIN texture lookup out of range"))?
+                .iter()
+                .map(|&index| {
+                    self.texture_ids
+                        .get(index as usize)
+                        .copied()
+                        .ok_or_else(|| invalid("M2 texture index out of range"))
+                })
+                .collect::<io::Result<Vec<_>>>()?;
+            section_layers.push(MaterialLayer {
+                flags: flags.into(),
+                blend_mode: blend.into(),
+                shader_id: u16_at(unit, 2).into(),
+                texture_ids,
+            });
+        }
+        let mut total = 0usize;
+        let mut primitives = Vec::new();
+        for (i, (section, materials)) in
+            submeshes.as_chunks::<48>().0.iter().zip(layers).enumerate()
+        {
+            let start = (u16_at(section, 2) as usize) * 65536 + u16_at(section, 8) as usize;
+            let count = u16_at(section, 10) as usize;
+            if count == 0 {
+                continue;
+            }
+            total = total
+                .checked_add(count)
+                .filter(|&total| total <= MAX_INDICES)
+                .ok_or_else(|| invalid("SKIN primitive budget exceeded"))?;
+            if !count.is_multiple_of(3) {
+                return Err(invalid("SKIN primitive is not triangular"));
+            }
+            let indices = triangles
+                .get(start..start + count)
+                .ok_or_else(|| invalid("SKIN primitive range out of bounds"))?
+                .iter()
+                .map(|&index| u32::from(lookup[index as usize]))
+                .collect();
+            primitives.push(Primitive {
+                name: format!("geoset_{}_{}", u16_at(section, 0), i),
+                indices,
+                materials,
+            });
+        }
+        if primitives.is_empty() {
+            return Err(invalid("SKIN has no renderable triangles"));
+        }
+        Ok(Mesh {
+            vertices: self.vertices.clone(),
+            primitives,
+        })
+    }
+}
+
+/// Modern WMO root, with FileDataIDs for its groups and texture layers.
+pub struct Wmo {
+    pub group_ids: Vec<u32>,
+    materials: Vec<MaterialLayer>,
+}
+
+impl Wmo {
+    pub fn parse(data: &[u8]) -> io::Result<Self> {
+        let root = chunks(data)?;
+        check_wmo_version(&root)?;
+        let header = required(&root, b"DHOM")?;
+        if header.len() < 64 || get(&root, b"XTOM").is_some() {
+            return Err(invalid(
+                "unsupported WMO root header or legacy texture names",
+            ));
+        }
+        let group_count = u32_at(header, 4) as usize;
+        let group_ids = ids(required(&root, b"DIFG")?)?;
+        if group_count == 0
+            || group_count > 4096
+            || group_count > group_ids.len()
+            || group_ids[..group_count].contains(&0)
+        {
+            return Err(invalid("invalid WMO group ID table"));
+        }
+        let (records, tail) = required(&root, b"TMOM")?.as_chunks::<64>();
+        if !tail.is_empty() || records.len() != u32_at(header, 0) as usize || records.len() > 65_536
+        {
+            return Err(invalid("invalid WMO material table"));
+        }
+        let materials = records
+            .iter()
+            .map(|material| MaterialLayer {
+                flags: u32_at(material, 0),
+                shader_id: u32_at(material, 4),
+                blend_mode: u32_at(material, 8),
+                texture_ids: [12, 24, 36]
+                    .into_iter()
+                    .map(|offset| u32_at(material, offset))
+                    .collect(),
+            })
+            .collect();
+        Ok(Self {
+            group_ids: group_ids[..group_count].to_vec(),
+            materials,
+        })
+    }
+
+    /// Resolve each group sequentially and merge its local vertex indices.
+    pub fn mesh(&self, mut read_group: impl FnMut(u32) -> io::Result<Vec<u8>>) -> io::Result<Mesh> {
+        let mut combined = Mesh {
+            vertices: Vec::new(),
+            primitives: Vec::new(),
+        };
+        let mut total_indices = 0usize;
+        for (index, &id) in self.group_ids.iter().enumerate() {
+            let bytes = read_group(id)?;
+            let group = self.group(&bytes, index)?;
+            if combined.vertices.len() + group.vertices.len() > MAX_VERTICES {
+                return Err(invalid("WMO vertex budget exceeded"));
+            }
+            let offset = combined.vertices.len() as u32;
+            for mut primitive in group.primitives {
+                total_indices = total_indices
+                    .checked_add(primitive.indices.len())
+                    .filter(|&count| count <= MAX_INDICES)
+                    .ok_or_else(|| invalid("WMO index budget exceeded"))?;
+                for vertex in &mut primitive.indices {
+                    *vertex += offset;
+                }
+                combined.primitives.push(primitive);
+            }
+            combined.vertices.extend(group.vertices);
+        }
+        if combined.primitives.is_empty() {
+            return Err(invalid("WMO has no renderable triangles"));
+        }
+        Ok(combined)
+    }
+
+    fn group(&self, data: &[u8], group_index: usize) -> io::Result<Mesh> {
+        let outer = chunks(data)?;
+        check_wmo_version(&outer)?;
+        let header = required(&outer, b"PGOM")?;
+        let inner = chunks(
+            header
+                .get(68..)
+                .ok_or_else(|| invalid("truncated WMO group header"))?,
+        )?;
+        let batches = get(&inner, b"ABOM").unwrap_or(&[]);
+        let (batches, tail) = batches.as_chunks::<24>();
+        if !tail.is_empty() || batches.len() > MAX_INDICES / 3 {
+            return Err(invalid("invalid WMO render batches"));
+        }
+        if batches.is_empty() {
+            return Ok(Mesh {
+                vertices: Vec::new(),
+                primitives: Vec::new(),
+            });
+        }
+        let (positions, tail) = required(&inner, b"TVOM")?.as_chunks::<12>();
+        let (normals, normal_tail) = required(&inner, b"RNOM")?.as_chunks::<12>();
+        let mut uv_layers = inner
+            .iter()
+            .filter(|(name, _)| name == b"VTOM")
+            .map(|(_, data)| *data);
+        let (uv1, uv_tail) = uv_layers
+            .next()
+            .ok_or_else(|| invalid("missing WMO texture coordinates"))?
+            .as_chunks::<8>();
+        let uv2 = uv_layers.next().unwrap_or(&[]);
+        let (uv2, uv2_tail) = uv2.as_chunks::<8>();
+        if !tail.is_empty()
+            || !normal_tail.is_empty()
+            || !uv_tail.is_empty()
+            || !uv2_tail.is_empty()
+            || positions.len() > MAX_VERTICES
+            || positions.len() != normals.len()
+            || positions.len() != uv1.len()
+            || (!uv2.is_empty() && uv2.len() != positions.len())
+        {
+            return Err(invalid("WMO vertex attribute counts differ"));
+        }
+        let vertices = positions
+            .iter()
+            .zip(normals)
+            .zip(uv1)
+            .enumerate()
+            .map(|(i, ((position, normal), tex))| {
+                Ok(Vertex {
+                    position: vector(position, 0)?,
+                    normal: vector(normal, 0)?,
+                    uv: uv(tex, 0)?,
+                    uv2: uv(uv2.get(i).unwrap_or(tex), 0)?,
+                    weights: [0; 4],
+                    joints: [0; 4],
+                })
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        let indices = u16s(required(&inner, b"IVOM")?)?;
+        if indices
+            .iter()
+            .any(|&index| index as usize >= vertices.len())
+        {
+            return Err(invalid("WMO index outside vertex table"));
+        }
+        let mut total = 0usize;
+        let mut primitives = Vec::new();
+        for (index, batch) in batches.iter().enumerate() {
+            let start = u32_at(batch, 12) as usize;
+            let count = u16_at(batch, 16) as usize;
+            if count == 0 {
+                continue;
+            }
+            total = total
+                .checked_add(count)
+                .filter(|&count| count <= MAX_INDICES)
+                .ok_or_else(|| invalid("WMO batch index budget exceeded"))?;
+            if !count.is_multiple_of(3) {
+                return Err(invalid("WMO batch is not triangular"));
+            }
+            let range = indices
+                .get(
+                    start
+                        ..start
+                            .checked_add(count)
+                            .ok_or_else(|| invalid("WMO batch range overflow"))?,
+                )
+                .ok_or_else(|| invalid("WMO batch exceeds indices"))?;
+            let material = if batch[22] & 2 != 0 {
+                u16_at(batch, 10) as usize
+            } else {
+                batch[23] as usize
+            };
+            let material = self
+                .materials
+                .get(material)
+                .ok_or_else(|| invalid("WMO material outside root table"))?;
+            primitives.push(Primitive {
+                name: format!("group_{group_index}_batch_{index}"),
+                indices: range.iter().map(|&index| u32::from(index)).collect(),
+                materials: vec![material.clone()],
+            });
+        }
+        Ok(Mesh {
+            vertices,
+            primitives,
+        })
+    }
+}
+
+fn check_wmo_version(chunks: &Chunks<'_>) -> io::Result<()> {
+    if required(chunks, b"REVM")? != 17u32.to_le_bytes() {
+        return Err(invalid("unsupported WMO version"));
+    }
+    Ok(())
+}
+
+/// WoW chunk IDs are stored in opposite orders for M2 and WMO; callers specify exact bytes.
+type Chunks<'a> = Vec<([u8; 4], &'a [u8])>;
+
+fn chunks(mut data: &[u8]) -> io::Result<Chunks<'_>> {
+    let mut chunks = Vec::new();
+    while !data.is_empty() {
+        if data.len() < 8 || chunks.len() >= 65_536 {
+            return Err(invalid("truncated or excessive model chunks"));
+        }
+        let name = data[..4].try_into().unwrap();
+        let size = u32_at(data, 4) as usize;
+        let body = data
+            .get(8..8 + size)
+            .ok_or_else(|| invalid("model chunk exceeds file"))?;
+        chunks.push((name, body));
+        data = &data[8 + size..];
+    }
+    Ok(chunks)
+}
+
+fn get<'a>(chunks: &Chunks<'a>, name: &[u8; 4]) -> Option<&'a [u8]> {
+    chunks
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, data)| *data)
+}
+
+fn required<'a>(chunks: &Chunks<'a>, name: &[u8; 4]) -> io::Result<&'a [u8]> {
+    get(chunks, name).ok_or_else(|| invalid("missing mandatory model chunk"))
+}
+
+fn array(data: &[u8], header: usize, stride: usize, max: usize) -> io::Result<&[u8]> {
+    let count = u32_at(data, header) as usize;
+    let offset = u32_at(data, header + 4) as usize;
+    if count > max {
+        return Err(invalid("model array exceeds item budget"));
+    }
+    if count == 0 {
+        return Ok(&[]);
+    }
+    data.get(
+        offset
+            ..offset
+                .checked_add(count * stride)
+                .ok_or_else(|| invalid("model array range overflow"))?,
+    )
+    .ok_or_else(|| invalid("model array outside chunk"))
+}
+
+fn ids(data: &[u8]) -> io::Result<Vec<u32>> {
+    let (records, tail) = data.as_chunks::<4>();
+    if !tail.is_empty() || records.len() > MAX_VERTICES {
+        return Err(invalid("invalid model ID table"));
+    }
+    Ok(records
+        .iter()
+        .map(|value| u32::from_le_bytes(*value))
+        .collect())
+}
+
+fn u16s(data: &[u8]) -> io::Result<Vec<u16>> {
+    let (records, tail) = data.as_chunks::<2>();
+    if !tail.is_empty() || records.len() > MAX_INDICES {
+        return Err(invalid("invalid model index table"));
+    }
+    Ok(records
+        .iter()
+        .map(|value| u16::from_le_bytes(*value))
+        .collect())
+}
+
+fn u32_at(data: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap())
+}
+fn u16_at(data: &[u8], offset: usize) -> u16 {
+    u16::from_le_bytes(data[offset..offset + 2].try_into().unwrap())
+}
+
+fn float(data: &[u8], offset: usize) -> io::Result<f32> {
+    let value = f32::from_bits(u32_at(data, offset));
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(invalid("non-finite model coordinate"))
+    }
+}
+
+/// The original exporter converts WoW Z-up to (x, z, -y).
+fn vector(data: &[u8], offset: usize) -> io::Result<[f32; 3]> {
+    Ok([
+        float(data, offset)?,
+        float(data, offset + 8)?,
+        -float(data, offset + 4)?,
+    ])
+}
+
+fn uv(data: &[u8], offset: usize) -> io::Result<[f32; 2]> {
+    Ok([float(data, offset)?, float(data, offset + 4)?])
+}
+
+fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn put32(data: &mut [u8], offset: usize, value: u32) {
+        data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    fn put16(data: &mut [u8], offset: usize, value: u16) {
+        data[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+    }
+    fn chunk(name: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut bytes = name.to_vec();
+        bytes.extend((data.len() as u32).to_le_bytes());
+        bytes.extend(data);
+        bytes
+    }
+
+    fn m2() -> Vec<u8> {
+        let mut body = vec![0; 136 + 3 * 48 + 16 + 4 + 2];
+        body[..4].copy_from_slice(b"MD20");
+        for (header, count, offset) in [(60, 3, 136), (80, 1, 280), (112, 1, 296), (128, 1, 300)] {
+            put32(&mut body, header, count);
+            put32(&mut body, header + 4, offset);
+        }
+        put32(&mut body, 68, 1);
+        for (i, position) in [[0.0f32, 0., 0.], [1., 2., 3.], [-1., 0., 0.]]
+            .into_iter()
+            .enumerate()
+        {
+            for (j, value) in position.into_iter().enumerate() {
+                put32(&mut body, 136 + i * 48 + j * 4, value.to_bits());
+            }
+            body[136 + i * 48 + 12] = 255;
+            put32(&mut body, 136 + i * 48 + 28, 1f32.to_bits());
+        }
+        let mut bytes = chunk(b"MD21", &body);
+        bytes.extend(chunk(b"SFID", &42u32.to_le_bytes()));
+        bytes.extend(chunk(b"TXID", &43u32.to_le_bytes()));
+        bytes
+    }
+
+    fn skin() -> Vec<u8> {
+        let mut skin = vec![0; 48 + 6 + 6 + 48 + 24];
+        skin[..4].copy_from_slice(b"SKIN");
+        for (header, count, offset) in [(4, 3, 48), (12, 3, 54), (28, 1, 60), (36, 1, 108)] {
+            put32(&mut skin, header, count);
+            put32(&mut skin, header + 4, offset);
+        }
+        for (i, (lookup, index)) in [(1, 2), (2, 0), (0, 1)].into_iter().enumerate() {
+            put16(&mut skin, 48 + i * 2, lookup);
+            put16(&mut skin, 54 + i * 2, index);
+        }
+        put16(&mut skin, 60, 101);
+        put16(&mut skin, 70, 3);
+        put16(&mut skin, 122, 1);
+        skin
+    }
+
+    #[test]
+    fn modern_m2_skin_resolves_vertex_indices_and_material() {
+        let model = M2::parse(&m2()).unwrap();
+        assert_eq!(model.skin_ids, [42]);
+        let mesh = model.mesh(&skin()).unwrap();
+        assert_eq!(mesh.vertices[1].position, [1., 3., -2.]);
+        assert_eq!(mesh.vertices[1].normal, [0., 1., 0.]);
+        assert_eq!(mesh.vertices[1].weights, [255, 0, 0, 0]);
+        assert_eq!(mesh.triangle_count(), 1);
+        assert_eq!(mesh.primitives[0].indices, [0, 1, 2]);
+        assert_eq!(mesh.primitives[0].name, "geoset_101_0");
+        assert_eq!(mesh.primitives[0].materials[0].texture_ids, [43]);
+    }
+
+    #[test]
+    fn modern_m2_rejects_bad_ranges_and_indices() {
+        let mut bytes = m2();
+        put32(&mut bytes, 8 + 64, u32::MAX);
+        assert!(M2::parse(&bytes).is_err());
+        let model = M2::parse(&m2()).unwrap();
+        let mut bytes = skin();
+        put16(&mut bytes, 54, 99);
+        assert!(model.mesh(&bytes).is_err());
+        let mut bytes = skin();
+        put16(&mut bytes, 70, 4);
+        assert!(model.mesh(&bytes).is_err());
+        assert!(M2::parse(&m2()[..20]).is_err());
+    }
+    fn wmo_root() -> Vec<u8> {
+        let mut root = chunk(b"REVM", &17u32.to_le_bytes());
+        let mut header = [0; 64];
+        put32(&mut header, 0, 1);
+        put32(&mut header, 4, 2);
+        root.extend(chunk(b"DHOM", &header));
+        let mut material = [0; 64];
+        put32(&mut material, 4, 3);
+        put32(&mut material, 12, 99);
+        root.extend(chunk(b"TMOM", &material));
+        let mut ids = Vec::new();
+        ids.extend(7u32.to_le_bytes());
+        ids.extend(8u32.to_le_bytes());
+        root.extend(chunk(b"DIFG", &ids));
+        root
+    }
+
+    fn wmo_group() -> Vec<u8> {
+        let mut data = vec![0; 68];
+        let positions: Vec<_> = [0.0f32, 0., 0., 1., 2., 3., 0., 1., 0.]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        data.extend(chunk(b"TVOM", &positions));
+        let normals: Vec<_> = [0.0f32, 0., 1.]
+            .repeat(3)
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        data.extend(chunk(b"RNOM", &normals));
+        let tex: Vec<_> = [0.0f32, 0., 1., 0., 0., 1.]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        data.extend(chunk(b"VTOM", &tex));
+        data.extend(chunk(b"IVOM", &[0, 0, 1, 0, 2, 0]));
+        let mut batch = [0; 24];
+        put16(&mut batch, 16, 3);
+        batch[22] = 2;
+        batch[23] = 255;
+        data.extend(chunk(b"ABOM", &batch));
+        let mut group = chunk(b"REVM", &17u32.to_le_bytes());
+        group.extend(chunk(b"PGOM", &data));
+        group
+    }
+
+    #[test]
+    fn wmo_groups_merge_offsets_and_keep_extended_material() {
+        let root = Wmo::parse(&wmo_root()).unwrap();
+        assert_eq!(root.group_ids, [7, 8]);
+        let mesh = root
+            .mesh(|id| {
+                assert!(id == 7 || id == 8);
+                Ok(wmo_group())
+            })
+            .unwrap();
+        assert_eq!(mesh.vertices.len(), 6);
+        assert_eq!(mesh.vertices[1].position, [1., 3., -2.]);
+        assert_eq!(mesh.primitives[0].indices, [0, 1, 2]);
+        assert_eq!(mesh.primitives[1].indices, [3, 4, 5]);
+        assert_eq!(mesh.primitives[1].materials[0].texture_ids, [99, 0, 0]);
+        assert_eq!(mesh.triangle_count(), 2);
+    }
+
+    #[test]
+    fn wmo_rejects_truncated_group_and_version() {
+        let root = Wmo::parse(&wmo_root()).unwrap();
+        assert!(root.mesh(|_| Ok(wmo_group()[..30].to_vec())).is_err());
+        let mut wrong = wmo_root();
+        wrong[8] = 16;
+        assert!(Wmo::parse(&wrong).is_err());
+        let mut group = wmo_group();
+        let index = group
+            .windows(4)
+            .position(|window| window == b"IVOM")
+            .unwrap();
+        group[index + 8] = 100;
+        assert!(root.mesh(|_| Ok(group.clone())).is_err());
+    }
+}

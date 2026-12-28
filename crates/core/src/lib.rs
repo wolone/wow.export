@@ -1,6 +1,7 @@
 //! UI-independent World of Warcraft metadata and resource formats.
 
 pub mod blp;
+pub mod model;
 
 use std::fs::File;
 use std::io::{self, Read};

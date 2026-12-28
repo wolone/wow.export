@@ -48,3 +48,7 @@ M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立
 - GPUI 实际资源预览、mip/通道选择、原生保存对话框与临时文件原子不覆盖输出；RAW 不改变原始字节。全 workspace 21 项测试、check/Clippy 通过，实际窗口合成 CASC 读取并切换 mip/通道、RAW/PNG/WebP 逐字节/像素验证通过。批量、显式覆盖、取消恢复继续实施。
 
 - GPUI 多选和分页选择，逐文件批量 RAW/PNG/WebP（默认 mip0/RGBA），显式覆盖开关默认关闭；同目录临时文件写完再落盘。失败不中断其他文件，取消后未完成 ID 保留，成功 ID 移出选择；真实窗口批量 PNG 与源像素一致，故意冲突失败后保留 ID，开启覆盖重试通过。22 项 workspace 测试、fmt/check/Clippy 通过。真实 WoW BLP 样本、原生对话框手动验证、旧版质量可调 WebP、BLP 元数据 sidecar/剪贴板及目录层级保留列入后续等价性清单；M3 基础验收完成，继续 M4。
+
+## M4 开发进展
+
+- 现代 M2 MD21/SFID/TXID + SKIN 静态网格解析，双重索引、geoset、UV1/2、顶点权重/关节原始数据及材质层解析；WMO V17 MOHD/GFID/MOMT + MOGP 子块、MOBA（含扩展材质 ID），逐组读取后合并索引。坐标与旧实现一致 (x,z,-y)；全部范围、数组长度、有限浮点及聚合预算校验。4 项新合成模型测试，全 workspace 26 项测试、fmt/check/Clippy 通过。后续实现实际预览、文件导出及动画/骨骼。
