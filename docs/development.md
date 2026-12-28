@@ -64,3 +64,10 @@ M1 增加独立 Rust workflow（不破坏 .github/workflows 下旧构建）；Wi
 - `cargo build -p wow-export-app --locked` 成功，生成 `target/debug/wow-export-app.exe`（约 34.6 MB）。实际 Windows 启动后存活至少 8 秒，主窗口句柄非零、标题 wow.export (Rust)，stderr 为空。窗口自动化未能连接，尚未验证真实目录选择、中文输入、DPI 和截图；不把启动等同于完整 GUI 验收。
 - 当前界面读取选定目录 .build.info 的 Product 和 Version，使用系统目录选择器和后台执行器；未读取 CASC archive，不提供未迁移模型/地图功能。
 - 独立 Rust CI 已新增，未推送及未运行远程 CI。Windows release、3D 互操作原型和完整入口交互验证为 M1 后续事项。
+
+### M1 续验（2026-12-28）
+
+- 运行 `cargo run -p wow-export-app --example preview --offline --locked -- --smoke`，实际 GPUI 窗口通过：7 帧、旋转 1 次、resize 成功、CPU 投影约 24.2 ms（当时 release 并行构建，非稳定 GPU 帧率）。使用 GPUI 现有 RenderImage 传递 256×256 BGRA，不假设零拷贝，不宣称这是最终 3D renderer。
+- 源窗口复用同一后台 manifest 读取入口：`cargo run -p wow-export-app --offline --locked -- --smoke-source target/smoke-installation` 实际加载合成目录 2 个 build 并通过窗口内状态检查。可直接传安装目录路径启动。
+- 全 workspace all-targets 的 fmt/check/clippy/test 已通过（核心 2 项与预览 1 项）。独立 preview 仅使用现有传递依赖 image 0.25.10 的 dev-dependency，不引入 wgpu 或新框架。
+- release 正在编译，尚未作为通过；应用 native folder picker 的人工交互、不同 DPI 与中文 IME 尚未全量验证。M2 继续实现资源读取，不阻塞于不存在的文本输入界面。

@@ -32,24 +32,33 @@ impl SourceView {
     }
 
     fn open_installation(&mut self, cx: &mut Context<Self>) {
+        self.load_installation(None, cx);
+    }
+
+    fn load_installation(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
         if self.loading {
             return;
         }
-        let receiver = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Select World of Warcraft installation".into()),
+        let receiver = path.is_none().then(|| {
+            cx.prompt_for_paths(PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Select World of Warcraft installation".into()),
+            })
         });
         self.loading = true;
         self.error = None;
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
-            let picked = match receiver.await {
-                Ok(Ok(Some(paths))) => Ok(paths.into_iter().next()),
-                Ok(Ok(None)) => Ok(None),
-                Ok(Err(error)) => Err(error.to_string()),
-                Err(error) => Err(error.to_string()),
+            let picked = match receiver {
+                Some(receiver) => match receiver.await {
+                    Ok(Ok(Some(paths))) => Ok(paths.into_iter().next()),
+                    Ok(Ok(None)) => Ok(None),
+                    Ok(Err(error)) => Err(error.to_string()),
+                    Err(error) => Err(error.to_string()),
+                },
+                None => Ok(path),
             };
             let result = match picked {
                 Ok(Some(path)) => {
@@ -230,10 +239,50 @@ impl Render for SourceView {
     }
 }
 
+fn verify_source(window: &mut Window, cx: &mut Context<SourceView>) {
+    cx.spawn_in(window, async move |this, cx| {
+        for _ in 0..10 {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(1))
+                .await;
+            match this.update_in(cx, |view, window, _cx| {
+                if view.loading {
+                    return false;
+                }
+                if view.error.is_some() || view.builds.is_empty() || view.installation.is_none() {
+                    eprintln!("SOURCE SMOKE FAIL: {:?}", view.error);
+                    std::process::exit(1);
+                }
+                println!("SOURCE SMOKE PASS: {} builds loaded", view.builds.len());
+                window.remove_window();
+                true
+            }) {
+                Ok(true) => return,
+                Ok(false) => continue,
+                Err(error) => {
+                    eprintln!("SOURCE SMOKE FAIL: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        eprintln!("SOURCE SMOKE FAIL: timed out");
+        std::process::exit(1);
+    })
+    .detach();
+}
+
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    let first = args.next();
+    let smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-source"));
+    let installation = if smoke { args.next() } else { first }.map(PathBuf::from);
+    if smoke && installation.is_none() {
+        eprintln!("Usage: wow-export-app --smoke-source <installation>");
+        std::process::exit(2);
+    }
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
-        .run(|cx: &mut App| {
+        .run(move |cx: &mut App| {
             cx.bind_keys([
                 KeyBinding::new("ctrl-o", OpenInstallation, None),
                 KeyBinding::new("escape", CancelLoad, None),
@@ -249,7 +298,18 @@ fn main() {
                     window_min_size: Some(size(px(660.), px(420.))),
                     ..Default::default()
                 },
-                |window, cx| cx.new(|cx| SourceView::new(window, cx)),
+                move |window, cx| {
+                    cx.new(|cx| {
+                        let mut view = SourceView::new(window, cx);
+                        if let Some(path) = installation {
+                            view.load_installation(Some(path), cx);
+                        }
+                        if smoke {
+                            verify_source(window, cx);
+                        }
+                        view
+                    })
+                },
             )
             .detach_and_log_err(cx);
             cx.activate(true);

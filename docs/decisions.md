@@ -8,7 +8,7 @@
 | ADR-002 | Accepted | 模块隔离、先无界面测试，逐步建立 Cargo workspace；保持旧 JS 对照，功能等价后才清理 |
 | ADR-003 | Accepted | 导出格式及配置向后兼容；破坏性或新格式用版本化契约 |
 | ADR-004 | Accepted | GPUI / gpui_platform 0.3.0，Cargo.lock 固定依赖；Windows 调试构建与启动已验证，无额外 patch |
-| ADR-005 | Proposed | 3D 渲染后端及 GPU/图像互操作路线；M1 比较离屏渲染与 GPUI 支持接口 |
+| ADR-005 | Accepted（显示接口） | 独立 BGRA 帧经 GPUI RenderImage 显示，透视投影、旋转、resize 和旧图释放请求已验证。真正模型 GPU 后端在 M4 对照实际硬件选择，不提前引入重型依赖。 |
 | ADR-006 | Proposed | 异步执行器、缓存持久化与空间配额策略；M2 实测后选定 |
 | ADR-007 | Accepted | 先用合成 fixture + 合规本地对照，禁止提交受保护游戏文件或密钥 |
 | ADR-008 | Proposed | UE 坐标转换与高度 metadata sidecar，先保持原格式、通过地图样本验证 |

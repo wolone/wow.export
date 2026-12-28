@@ -5,7 +5,7 @@
 | 阶段 | 任务 | 退出条件 | 状态 |
 | --- | --- | --- | --- |
 | M0 | 文档、分支、规范 | docs 索引、契约、风险、AGENTS.md 落地 | 已完成（文档与分支） |
-| M1 | Cargo workspace + GPUI 最小程序 + 3D 可行性原型 | Windows debug/release 启动、有中文输入和 DPI 检查；图像/渲染原型结论、依赖锁定、CI/core 测试可用 | 进行中（debug 构建及窗口启动通过） |
+| M1 | Cargo workspace + GPUI 最小程序 + 3D 可行性原型 | Windows debug/release 启动、有中文输入和 DPI 检查；图像/渲染原型结论、依赖锁定、CI/core 测试可用 | 进行中（debug、源加载、3D 窗口 smoke 通过；release 构建中） |
 | M2 | 资源读取与列表 | 本地 CASC build/root/encoding/index/BLTE 与 listfile；远程 CDN 和缓存逐项接入；同一 FDID 原始 SHA-256 对照，进度/取消/错误可用 | 未开始 |
 | M3 | BLP/原始/纹理导出闭环 | 搜索 → 预览 → PNG/RAW；像素对照、覆盖/共享/失败机制检查 | 未开始 |
 | M4 | 模型解析及导出 | M2/WMO mesh、贴图、几何、骨骼/动画分任务；OBJ/glTF/GLB/STL；实际 Blender/UE 导入、基本模型预览 | 未开始 |
@@ -18,9 +18,9 @@
 - [ ] 确认 Windows MSVC、SDK、GPU；跑官方 GPUI 示例，记录确切 Rust 和 GPUI 版本/依赖 patch。
 - [x] 初始化最小 Cargo workspace（app/core；其他 crate 在需要时建立），rust-toolchain.toml、Cargo.lock 和 .gitignore。
 - [x] GPUI 应用窗口、源选择导航、后台 manifest 读取、可取消任务状态和错误提示；配置按实际需求后续加入。
-- [ ] 3D 原型：在 GPUI 窗口展示独立渲染结果、resize/输入/帧耗时/资源释放，选择后端并记录 ADR。
+- [x] 3D 原型：独立 CPU 透视三角形生成 BGRA 帧并传入 GPUI；真实窗口自动旋转、resize、重绘通过，已测 CPU 投影耗时并请求释放旧图，见 ADR-005。最终 3D GPU 后端待 M4。
 - [ ] Rust 独立 CI 已新增；本地 fmt/check/clippy/test、两个合成测试及 debug build 已通过，release smoke test 待执行。
-- [ ] 初步验收见 [development.md](development.md)；完整 3D、DPI、中文输入及 release 验收尚未完成。
+- [ ] 验收见 [development.md](development.md)。源加载/3D 原型已实际通过；release 构建和启动验收待完成。原生目录对话框、不同 DPI 设置及文本输入法交互仍待专项验收（M2 增加搜索输入后验证）。
 
 ## 风险与依赖顺序
 
@@ -32,4 +32,4 @@
 
 ## 本阶段验收
 
-M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立构建，不修改原有 JS 业务代码。已核实分支 rust 与 main 的基线一致、文档文件均存在、索引链接有效；未执行 Rust 构建与测试（workspace 尚未创建）。用户如选择新的优先事项，更新任务表与相关设计记录。
+M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立构建，不修改原有 JS 业务代码。已核实分支 rust 与 main 的基线一致、文档文件均存在、索引链接有效；M0 阶段未执行 Rust 构建与测试（当时 workspace 尚未创建）。用户如选择新的优先事项，更新任务表与相关设计记录。

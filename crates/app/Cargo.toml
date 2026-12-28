@@ -9,3 +9,6 @@ license.workspace = true
 gpui = { version = "=0.3.0", default-features = false, features = ["windows-manifest"] }
 gpui_platform = { version = "=0.3.0", default-features = false }
 wow-export-core = { path = "../core" }
+
+[dev-dependencies]
+image = { version = "=0.25.10", default-features = false }
