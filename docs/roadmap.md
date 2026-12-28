@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | M0 | 文档、分支、规范 | docs 索引、契约、风险、AGENTS.md 落地 | 已完成（文档与分支） |
 | M1 | Cargo workspace + GPUI 最小程序 + 3D 可行性原型 | Windows debug/release 启动、有中文输入和 DPI 检查；图像/渲染原型结论、依赖锁定、CI/core 测试可用 | 进行中（debug、源加载、3D 窗口 smoke 通过；release 构建中） |
-| M2 | 资源读取与列表 | 本地 CASC build/root/encoding/index/BLTE 与 listfile；远程 CDN 和缓存逐项接入；同一 FDID 原始 SHA-256 对照，进度/取消/错误可用 | 未开始 |
+| M2 | 资源读取与列表 | 本地 CASC build/root/encoding/index/BLTE 与 listfile；远程 CDN 和缓存逐项接入；同一 FDID 原始 SHA-256 对照，进度/取消/错误可用 | 进行中（BLTE N/Z 解码与校验通过） |
 | M3 | BLP/原始/纹理导出闭环 | 搜索 → 预览 → PNG/RAW；像素对照、覆盖/共享/失败机制检查 | 未开始 |
 | M4 | 模型解析及导出 | M2/WMO mesh、贴图、几何、骨骼/动画分任务；OBJ/glTF/GLB/STL；实际 Blender/UE 导入、基本模型预览 | 未开始 |
 | M5 | 地图与场景 | WDT/ADT、地形/遮罩/高度图、摆放 CSV、液体等；相邻瓦片和旋转验证；地图预览基本可用 | 未开始 |
@@ -33,3 +33,9 @@
 ## 本阶段验收
 
 M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立构建，不修改原有 JS 业务代码。已核实分支 rust 与 main 的基线一致、文档文件均存在、索引链接有效；M0 阶段未执行 Rust 构建与测试（当时 workspace 尚未创建）。用户如选择新的优先事项，更新任务表与相关设计记录。
+
+## M2 初步进展
+
+- 新建 storage crate，仅在需要时拆分。BLTE 单块与多块 N/Z 解码、编码键和非零块 MD5、压缩/解压长度与输出上限已实现；复用 flate2 1.2.0 和 md5 0.8.0。
+- 两项合成测试与 storage Clippy 均通过；E 加密及 F 递归明确返回 Unsupported，不伪造数据。
+- 本地 journal index、build config、encoding/root 表、远程 CDN、listfile 及同源真实样本仍待完成。

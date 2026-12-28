@@ -1,0 +1,10 @@
+[package]
+name = "wow-export-storage"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+flate2 = "=1.2.0"
+md5 = "=0.8.0"
