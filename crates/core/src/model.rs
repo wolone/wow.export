@@ -1,5 +1,7 @@
 //! Bounded static mesh data shared by the M2 and WMO readers.
 use std::io;
+mod rig;
+pub use rig::{Bone, Channel, Clip, Rig, TrackPath};
 
 const MAX_VERTICES: usize = 2_000_000;
 const MAX_INDICES: usize = 6_000_000;
@@ -33,6 +35,7 @@ pub struct Primitive {
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
     pub primitives: Vec<Primitive>,
+    pub rig: Rig,
 }
 
 impl Mesh {
@@ -51,6 +54,8 @@ pub struct M2 {
     pub texture_ids: Vec<u32>,
     texture_lookup: Vec<u16>,
     material_flags: Vec<(u16, u16)>,
+    pub skeleton_id: Option<u32>,
+    pub rig: Rig,
 }
 
 impl M2 {
@@ -108,6 +113,11 @@ impl M2 {
             texture_ids,
             texture_lookup,
             material_flags,
+            skeleton_id: get(&chunks, b"SKID")
+                .filter(|bytes| bytes.len() == 4)
+                .map(|bytes| u32_at(bytes, 0))
+                .filter(|&id| id != 0),
+            rig: Rig::parse(body, 44, body, 28)?,
         })
     }
 
@@ -200,6 +210,7 @@ impl M2 {
         }
         Ok(Mesh {
             vertices: self.vertices.clone(),
+            rig: self.rig.clone(),
             primitives,
         })
     }
@@ -258,6 +269,7 @@ impl Wmo {
         let mut combined = Mesh {
             vertices: Vec::new(),
             primitives: Vec::new(),
+            rig: Rig::default(),
         };
         let mut total_indices = 0usize;
         for (index, &id) in self.group_ids.iter().enumerate() {
@@ -303,6 +315,7 @@ impl Wmo {
             return Ok(Mesh {
                 vertices: Vec::new(),
                 primitives: Vec::new(),
+                rig: Rig::default(),
             });
         }
         let (positions, tail) = required(&inner, b"TVOM")?.as_chunks::<12>();
@@ -392,6 +405,7 @@ impl Wmo {
         Ok(Mesh {
             vertices,
             primitives,
+            rig: Rig::default(),
         })
     }
 }

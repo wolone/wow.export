@@ -1,5 +1,5 @@
 //! Static geometry writers. Mesh coordinates already match the original exporter.
-use crate::model::{Mesh, Primitive};
+use crate::model::{Mesh, Primitive, Rig, TrackPath};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -148,6 +148,7 @@ impl Gltf {
         buffer_uri: Option<&str>,
     ) -> io::Result<Self> {
         validate(mesh)?;
+        let skinned = !mesh.rig.bones.is_empty();
         let mut binary = Vec::new();
         let mut min = [f32::INFINITY; 3];
         let mut max = [f32::NEG_INFINITY; 3];
@@ -166,9 +167,32 @@ impl Gltf {
             {
                 binary.extend(value.to_le_bytes());
             }
+            if skinned {
+                let sum: u32 = vertex.weights.iter().map(|&weight| u32::from(weight)).sum();
+                let mut joints = vertex.joints;
+                let mut weights = [0f32; 4];
+                for i in 0..4 {
+                    if vertex.weights[i] == 0 {
+                        joints[i] = 0;
+                    } else if usize::from(joints[i]) >= mesh.rig.bones.len() {
+                        return Err(io::Error::other("vertex joint outside M2 skeleton"));
+                    }
+                    if sum > 0 {
+                        weights[i] = f32::from(vertex.weights[i]) / sum as f32;
+                    }
+                }
+                if sum == 0 {
+                    joints[0] = 0;
+                    weights[0] = 1.;
+                }
+                binary.extend(joints);
+                for value in weights {
+                    binary.extend(value.to_le_bytes());
+                }
+            }
         }
         let mut views = vec![
-            json!({"buffer":0,"byteOffset":0,"byteLength":binary.len(),"byteStride":40,"target":34962}),
+            json!({"buffer":0,"byteOffset":0,"byteLength":binary.len(),"byteStride":if skinned {60}else{40},"target":34962}),
         ];
         let count = mesh.vertices.len();
         let mut accessors = vec![
@@ -177,6 +201,13 @@ impl Gltf {
             json!({"bufferView":0,"byteOffset":24,"componentType":5126,"count":count,"type":"VEC2"}),
             json!({"bufferView":0,"byteOffset":32,"componentType":5126,"count":count,"type":"VEC2"}),
         ];
+        let mut attributes = json!({"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"TEXCOORD_1":3});
+        if skinned {
+            accessors.push(json!({"bufferView":0,"byteOffset":40,"componentType":5121,"count":count,"type":"VEC4"}));
+            accessors.push(json!({"bufferView":0,"byteOffset":44,"componentType":5126,"count":count,"type":"VEC4"}));
+            attributes["JOINTS_0"] = json!(4);
+            attributes["WEIGHTS_0"] = json!(5);
+        }
         let mut primitives = Vec::new();
         let mut materials = Vec::new();
         let mut images = Vec::new();
@@ -221,8 +252,18 @@ impl Gltf {
                 material["alphaMode"] = json!(if blend == 1 { "MASK" } else { "BLEND" });
             }
             materials.push(material);
-            primitives.push(json!({"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"TEXCOORD_1":3},"indices":accessor,"material":index,"extras":{"name":primitive.name}}));
+            primitives.push(json!({"attributes":attributes,"indices":accessor,"material":index,"extras":{"name":primitive.name}}));
         }
+        let rig_json = if skinned {
+            Some(append_rig(
+                &mesh.rig,
+                &mut binary,
+                &mut views,
+                &mut accessors,
+            )?)
+        } else {
+            None
+        };
         let mut buffer = json!({"byteLength":binary.len()});
         if let Some(uri) = buffer_uri {
             buffer["uri"] = json!(uri);
@@ -233,6 +274,9 @@ impl Gltf {
             "meshes":[{"primitives":primitives}], "materials":materials,
             "buffers":[buffer], "bufferViews":views, "accessors":accessors
         });
+        if let Some(Value::Object(rig_json)) = rig_json {
+            document.as_object_mut().unwrap().extend(rig_json);
+        }
         if !images.is_empty() {
             document["images"] = json!(images);
             document["textures"] = json!(texture_refs);
@@ -260,6 +304,111 @@ impl Gltf {
         writer.write_all(&self.binary)?;
         Ok(())
     }
+}
+
+/// Emit the rest-pose joint hierarchy, inverse bind matrices, and supported local clips.
+fn append_rig(
+    rig: &Rig,
+    binary: &mut Vec<u8>,
+    views: &mut Vec<Value>,
+    accessors: &mut Vec<Value>,
+) -> io::Result<Value> {
+    let mut nodes = vec![json!({"mesh":0,"skin":0})];
+    let mut scene = vec![0usize];
+    let mut children = vec![Vec::new(); rig.bones.len()];
+    for (i, bone) in rig.bones.iter().enumerate() {
+        if let Some(parent) = bone.parent {
+            children[parent].push(i + 1);
+        } else {
+            scene.push(i + 1);
+        }
+    }
+    let view = views.len();
+    let offset = binary.len();
+    for (i, bone) in rig.bones.iter().enumerate() {
+        let translation = rig.local_pivot(i);
+        if translation.iter().any(|value| !value.is_finite()) {
+            return Err(io::Error::other("invalid bone translation"));
+        }
+        let mut node = json!({"name":format!("bone_{i}"),"translation":translation});
+        if !children[i].is_empty() {
+            node["children"] = json!(children[i]);
+        }
+        nodes.push(node);
+        let [x, y, z] = bone.pivot;
+        for value in [
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., -x, -y, -z, 1.,
+        ] {
+            binary.extend(value.to_le_bytes());
+        }
+    }
+    views.push(json!({"buffer":0,"byteOffset":offset,"byteLength":binary.len()-offset}));
+    let inverse_bind = accessors.len();
+    accessors.push(
+        json!({"bufferView":view,"componentType":5126,"count":rig.bones.len(),"type":"MAT4"}),
+    );
+    let joints: Vec<_> = (1..=rig.bones.len()).collect();
+    let mut skin = json!({"joints":joints,"inverseBindMatrices":inverse_bind});
+    if scene.len() == 2 {
+        skin["skeleton"] = json!(scene[1]);
+    }
+    let mut animations = Vec::new();
+    for clip in &rig.clips {
+        let mut samplers = Vec::new();
+        let mut channels = Vec::new();
+        for channel in &clip.channels {
+            if channel.times.is_empty() || channel.times.len() != channel.values.len() {
+                continue;
+            }
+            let times: Vec<_> = channel
+                .times
+                .iter()
+                .map(|&time| time as f32 / 1000.)
+                .collect();
+            if times.windows(2).any(|pair| pair[0] >= pair[1]) {
+                continue;
+            }
+            let offset = binary.len();
+            for time in &times {
+                binary.extend(time.to_le_bytes());
+            }
+            let view = views.len();
+            views.push(json!({"buffer":0,"byteOffset":offset,"byteLength":binary.len()-offset}));
+            let input = accessors.len();
+            accessors.push(json!({"bufferView":view,"componentType":5126,"type":"SCALAR","count":times.len(),"min":[times[0]],"max":[times[times.len()-1]]}));
+            let offset = binary.len();
+            let components = channel.path.components();
+            let pivot = rig.local_pivot(channel.bone);
+            for value in &channel.values {
+                for (i, &value) in value[..components].iter().enumerate() {
+                    let value = if channel.path == TrackPath::Translation {
+                        value + pivot[i]
+                    } else {
+                        value
+                    };
+                    if !value.is_finite() {
+                        return Err(io::Error::other("non-finite animation output"));
+                    }
+                    binary.extend(value.to_le_bytes());
+                }
+            }
+            let view = views.len();
+            views.push(json!({"buffer":0,"byteOffset":offset,"byteLength":binary.len()-offset}));
+            let output = accessors.len();
+            accessors.push(json!({"bufferView":view,"componentType":5126,"type":if components==4 {"VEC4"}else{"VEC3"},"count":times.len()}));
+            let sampler = samplers.len();
+            samplers.push(json!({"input":input,"output":output,"interpolation":if channel.step{"STEP"}else{"LINEAR"}}));
+            channels.push(json!({"sampler":sampler,"target":{"node":channel.bone+1,"path":channel.path.name()}}));
+        }
+        if !channels.is_empty() {
+            animations.push(json!({"name":format!("animation_{}_{}",clip.id,clip.variation),"samplers":samplers,"channels":channels,"extras":{"durationMs":clip.duration_ms}}));
+        }
+    }
+    let mut result = json!({"nodes":nodes,"scenes":[{"nodes":scene}],"skins":[skin]});
+    if !animations.is_empty() {
+        result["animations"] = json!(animations);
+    }
+    Ok(result)
 }
 
 fn align(data: &mut Vec<u8>, value: u8) {
@@ -298,6 +447,7 @@ mod tests {
             .collect();
         Mesh {
             vertices,
+            rig: Default::default(),
             primitives: vec![Primitive {
                 name: "triangle".into(),
                 indices: vec![0, 1, 2],

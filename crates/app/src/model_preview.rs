@@ -2,7 +2,7 @@
 use gpui::RenderImage;
 use image::{Frame, Rgba, RgbaImage};
 use std::{io, sync::Arc};
-use wow_export_core::model::{M2, Mesh, Wmo};
+use wow_export_core::model::{M2, Mesh, Rig, Wmo};
 
 const SIDE: u32 = 256;
 const MAX_TRIANGLES: usize = 30_000;
@@ -22,7 +22,10 @@ impl ModelPreview {
         mut read: impl FnMut(u32) -> io::Result<Vec<u8>>,
     ) -> io::Result<Self> {
         let mesh = if bytes.starts_with(b"MD21") {
-            let model = M2::parse(bytes)?;
+            let mut model = M2::parse(bytes)?;
+            if let Some(id) = model.skeleton_id {
+                model.rig = load_skeleton(id, &mut read)?;
+            }
             model.mesh(&read(model.skin_ids[0])?)?
         } else {
             Wmo::parse(bytes)?.mesh(read)?
@@ -41,6 +44,49 @@ impl ModelPreview {
             limited,
         }
     }
+}
+
+fn load_skeleton(
+    mut id: u32,
+    read: &mut impl FnMut(u32) -> io::Result<Vec<u8>>,
+) -> io::Result<Rig> {
+    let mut chain = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    loop {
+        if chain.len() >= 16 || !seen.insert(id) {
+            return Err(io::Error::other("cyclic or excessive skeleton chain"));
+        }
+        let rig = Rig::from_skel(&read(id)?)?;
+        let parent = rig.parent_skeleton;
+        chain.push(rig);
+        match parent {
+            Some(parent) => id = parent,
+            None => break,
+        }
+    }
+    let mut rig = chain.pop().expect("read skeleton");
+    for child in chain.into_iter().rev() {
+        rig.unsupported_tracks += child.unsupported_tracks;
+        for child_clip in child.clips {
+            if let Some(parent) = rig
+                .clips
+                .iter_mut()
+                .find(|clip| clip.id == child_clip.id && clip.variation == child_clip.variation)
+            {
+                for channel in child_clip
+                    .channels
+                    .into_iter()
+                    .filter(|channel| channel.bone < rig.bones.len())
+                {
+                    parent
+                        .channels
+                        .retain(|old| old.bone != channel.bone || old.path != channel.path);
+                    parent.channels.push(channel);
+                }
+            }
+        }
+    }
+    Ok(rig)
 }
 
 fn rasterize(mesh: &Mesh, yaw: i32, zoom: f32) -> (RgbaImage, bool) {
@@ -179,6 +225,7 @@ mod tests {
             .collect();
         let mesh = Mesh {
             vertices,
+            rig: Default::default(),
             primitives: vec![Primitive {
                 name: "triangle".into(),
                 indices: vec![0, 1, 2],
