@@ -142,31 +142,35 @@ impl LocalCasc {
             .join(&key_hex[2..4])
             .join(&key_hex);
         let bytes = read_limited(&path, MAX_CONFIG_BYTES)?;
-        verify_md5(&bytes, key)?;
-        let text = std::str::from_utf8(&bytes).map_err(|_| invalid("config is not UTF-8"))?;
-        let mut lines = text.lines();
-        if !lines
-            .next()
-            .is_some_and(|line| line.trim().starts_with("# "))
-        {
-            return Err(invalid("invalid CDN config header"));
-        }
-        let mut result = HashMap::new();
-        for line in lines
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        {
-            let (name, value) = line
-                .split_once('=')
-                .ok_or_else(|| invalid("invalid CDN config field"))?;
-            let name = name.trim();
-            if name.is_empty() || name.contains(char::is_whitespace) {
-                return Err(invalid("invalid CDN config field name"));
-            }
-            result.insert(name.to_owned(), value.trim().to_owned());
-        }
-        Ok(result)
+        parse_config(&bytes, key)
     }
+}
+
+pub(crate) fn parse_config(bytes: &[u8], key: Key) -> io::Result<HashMap<String, String>> {
+    verify_md5(bytes, key)?;
+    let text = std::str::from_utf8(bytes).map_err(|_| invalid("config is not UTF-8"))?;
+    let mut lines = text.lines();
+    if !lines
+        .next()
+        .is_some_and(|line| line.trim().starts_with("# "))
+    {
+        return Err(invalid("invalid CDN config header"));
+    }
+    let mut result = HashMap::new();
+    for line in lines
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    {
+        let (name, value) = line
+            .split_once('=')
+            .ok_or_else(|| invalid("invalid CDN config field"))?;
+        let name = name.trim();
+        if name.is_empty() || name.contains(char::is_whitespace) {
+            return Err(invalid("invalid CDN config field name"));
+        }
+        result.insert(name.to_owned(), value.trim().to_owned());
+    }
+    Ok(result)
 }
 
 /// Parse a 32-character hexadecimal content or encoding key without using

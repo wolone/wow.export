@@ -1,4 +1,4 @@
-//! End-to-end local content resolution for a selected CASC build.
+//! End-to-end content resolution for a selected CASC build.
 
 use crate::{
     invalid,
@@ -8,10 +8,12 @@ use crate::{
 };
 use std::{collections::HashMap, io, path::Path};
 
+pub(crate) type EncodingTable = HashMap<Key, EncodingEntry>;
+
 /// Loaded local build: archive indexes, encoding and root tables.
 pub struct LocalBuild {
     storage: LocalCasc,
-    encoding: HashMap<Key, EncodingEntry>,
+    encoding: EncodingTable,
     root: RootTable,
 }
 
@@ -26,37 +28,12 @@ impl LocalBuild {
     ) -> io::Result<Self> {
         let storage = LocalCasc::open(installation, max_entries)?;
         let config = storage.read_config(build_key)?;
-        let mut encoding_keys = config
-            .get("encoding")
-            .ok_or_else(|| invalid("build config missing encoding field"))?
-            .split_ascii_whitespace();
-        let encoding_content = parse_key(
-            encoding_keys
-                .next()
-                .ok_or_else(|| invalid("missing encoding content key"))?,
-        )?;
-        let encoding_key = parse_key(
-            encoding_keys
-                .next()
-                .ok_or_else(|| invalid("missing encoding storage key"))?,
-        )?;
-        let encoding_data = storage.read(encoding_key, max_metadata_size, max_metadata_size)?;
-        verify_md5(&encoding_data, encoding_content)?;
-        let encoding = parse_encoding(&encoding_data, max_entries)?;
-
-        let root_content = parse_key(
-            config
-                .get("root")
-                .ok_or_else(|| invalid("build config missing root field"))?,
-        )?;
-        let root_data = read_content(
-            &storage,
-            &encoding,
-            root_content,
+        let (encoding, root) = load_tables(
+            &config,
+            max_entries,
             max_metadata_size,
-            max_metadata_size,
+            |key, encoded, decoded| storage.read(key, encoded, decoded),
         )?;
-        let root = parse_root(&root_data, max_entries)?;
         Ok(Self {
             storage,
             encoding,
@@ -69,8 +46,7 @@ impl LocalBuild {
         self.root.file_ids(locale)
     }
 
-    /// Follow FileDataID → content key → encoding key → archive → BLTE bytes.
-    /// Validate both the encoded container and decoded content checksums.
+    /// Follow FileDataID to verified content bytes.
     pub fn read_file(
         &self,
         file_data_id: u32,
@@ -78,28 +54,70 @@ impl LocalBuild {
         max_encoded_size: usize,
         max_decoded_size: usize,
     ) -> io::Result<Vec<u8>> {
-        let content = self.root.content_key(file_data_id, locale).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                "FileDataID has no root entry for locale",
-            )
-        })?;
+        let content = content_for_locale(&self.root, file_data_id, locale)?;
         read_content(
-            &self.storage,
             &self.encoding,
             content,
             max_encoded_size,
             max_decoded_size,
+            |key, encoded, decoded| self.storage.read(key, encoded, decoded),
         )
     }
 }
 
-fn read_content(
-    storage: &LocalCasc,
-    encoding: &HashMap<Key, EncodingEntry>,
+pub(crate) fn load_tables(
+    config: &HashMap<String, String>,
+    max_entries: usize,
+    max_metadata_size: usize,
+    mut read_encoded: impl FnMut(Key, usize, usize) -> io::Result<Vec<u8>>,
+) -> io::Result<(EncodingTable, RootTable)> {
+    let mut keys = config
+        .get("encoding")
+        .ok_or_else(|| invalid("build config missing encoding field"))?
+        .split_ascii_whitespace();
+    let encoding_content = parse_key(
+        keys.next()
+            .ok_or_else(|| invalid("missing encoding content key"))?,
+    )?;
+    let encoding_key = parse_key(
+        keys.next()
+            .ok_or_else(|| invalid("missing encoding storage key"))?,
+    )?;
+    let encoding_data = read_encoded(encoding_key, max_metadata_size, max_metadata_size)?;
+    verify_md5(&encoding_data, encoding_content)?;
+    let encoding = parse_encoding(&encoding_data, max_entries)?;
+
+    let root_content = parse_key(
+        config
+            .get("root")
+            .ok_or_else(|| invalid("build config missing root field"))?,
+    )?;
+    let root_data = read_content(
+        &encoding,
+        root_content,
+        max_metadata_size,
+        max_metadata_size,
+        read_encoded,
+    )?;
+    let root = parse_root(&root_data, max_entries)?;
+    Ok((encoding, root))
+}
+
+pub(crate) fn content_for_locale(root: &RootTable, id: u32, locale: u32) -> io::Result<Key> {
+    root.content_key(id, locale).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "FileDataID has no root entry for locale",
+        )
+    })
+}
+
+pub(crate) fn read_content(
+    encoding: &EncodingTable,
     content: Key,
     max_encoded_size: usize,
     max_decoded_size: usize,
+    mut read_encoded: impl FnMut(Key, usize, usize) -> io::Result<Vec<u8>>,
 ) -> io::Result<Vec<u8>> {
     let entry = encoding.get(&content).ok_or_else(|| {
         io::Error::new(io::ErrorKind::NotFound, "content key has no encoding entry")
@@ -111,7 +129,7 @@ fn read_content(
     }
     let mut last_error = None;
     for &key in &entry.encoding_keys {
-        match storage.read(key, max_encoded_size, size).and_then(|bytes| {
+        match read_encoded(key, max_encoded_size, size).and_then(|bytes| {
             if bytes.len() != size {
                 return Err(invalid("decoded content size differs from encoding table"));
             }

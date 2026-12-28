@@ -1,12 +1,18 @@
 //! CDN discovery, bounded HTTP transfers and remote archive indexes.
 
 use crate::{
-    invalid,
-    local::{Key, parse_key},
+    build::{EncodingTable, content_for_locale, load_tables, read_content},
+    decode_blte, invalid,
+    local::{Key, format_key, parse_config, parse_key, read_limited},
+    tables::RootTable,
+    verify_md5,
 };
 use std::{
     collections::HashMap,
-    io::{self, Read},
+    fs,
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 use ureq::{
@@ -57,6 +63,7 @@ fn https_agent() -> Agent {
         .https_only(true)
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(45)))
+        .timeout_per_read(Some(Duration::from_secs(10)))
         .tls_config(
             TlsConfig::builder()
                 .provider(TlsProvider::NativeTls)
@@ -284,10 +291,371 @@ fn get_bytes(
     Ok(bytes)
 }
 
+const MAX_ARCHIVE_INDEX_BYTES: usize = 64 * 1024 * 1024;
+
+/// Content-addressed, bounded, best-effort disk cache.
+pub struct CdnCache {
+    directory: PathBuf,
+    max_bytes: u64,
+}
+
+impl CdnCache {
+    /// Create or open a dedicated cache directory with a storage quota.
+    pub fn open(directory: &Path, max_bytes: u64) -> io::Result<Self> {
+        fs::create_dir_all(directory)?;
+        Ok(Self {
+            directory: directory.to_owned(),
+            max_bytes,
+        })
+    }
+
+    fn path(&self, kind: &str, key: Key) -> PathBuf {
+        self.directory.join(format!("{kind}-{}", format_key(&key)))
+    }
+
+    fn get(&self, kind: &str, key: Key, limit: usize) -> Option<Vec<u8>> {
+        let mut file = read_limited(&self.path(kind, key), limit.checked_add(16)?).ok()?;
+        let digest: Key = file.get(..16)?.try_into().ok()?;
+        verify_md5(file.get(16..)?, digest).ok()?;
+        file.drain(..16);
+        Some(file)
+    }
+
+    fn put(&self, kind: &str, key: Key, bytes: &[u8]) -> io::Result<()> {
+        let path = self.path(kind, key);
+        if path.exists() {
+            return Ok(());
+        }
+        // ponytail: quota checked on insertion, with no eviction of user files.
+        // Add indexed LRU accounting only if real-world profiling justifies it.
+        let used = fs::read_dir(&self.directory)?.try_fold(0u64, |sum, entry| {
+            let meta = entry?.metadata()?;
+            Ok::<_, io::Error>(sum.saturating_add(if meta.is_file() { meta.len() } else { 0 }))
+        })?;
+        if used.saturating_add(bytes.len() as u64).saturating_add(16) > self.max_bytes {
+            return Ok(());
+        }
+        let mut file = match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        // A partially written cache entry is rejected by its stored checksum.
+        file.write_all(&md5::compute(bytes).0)?;
+        file.write_all(bytes)?;
+        Ok(())
+    }
+}
+
+struct RemoteStore {
+    agent: Agent,
+    bases: Vec<String>,
+    archives: Vec<Key>,
+    next_archive: usize,
+    locations: HashMap<Key, (Key, ArchiveRange)>,
+    max_entries: usize,
+    cache: Option<CdnCache>,
+}
+
+impl RemoteStore {
+    fn fetch(
+        &self,
+        relative: &str,
+        range: Option<ArchiveRange>,
+        limit: usize,
+        cancel: &AtomicBool,
+    ) -> io::Result<Vec<u8>> {
+        let mut last_error = None;
+        let mut not_found = false;
+        for base in &self.bases {
+            check_cancel(cancel)?;
+            match get_bytes(&self.agent, &format!("{base}{relative}"), range, limit) {
+                Ok(bytes) => {
+                    check_cancel(cancel)?;
+                    return Ok(bytes);
+                }
+                Err(error) => {
+                    not_found |= error.kind() == io::ErrorKind::NotFound;
+                    last_error = Some(error);
+                }
+            }
+        }
+        if not_found {
+            Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "CDN object not found at available hosts",
+            ))
+        } else {
+            Err(last_error.unwrap_or_else(|| invalid("no CDN hosts configured")))
+        }
+    }
+
+    fn cached(&self, kind: &str, key: Key, limit: usize) -> Option<Vec<u8>> {
+        self.cache.as_ref()?.get(kind, key, limit)
+    }
+
+    fn remember(&self, kind: &str, key: Key, bytes: &[u8]) {
+        if let Some(cache) = &self.cache
+            && let Err(error) = cache.put(kind, key, bytes)
+        {
+            eprintln!("CDN cache write skipped: {error}");
+        }
+    }
+
+    fn config(&self, key: Key, cancel: &AtomicBool) -> io::Result<HashMap<String, String>> {
+        check_cancel(cancel)?;
+        if let Some(bytes) = self.cached("config", key, MAX_DESCRIPTOR_BYTES)
+            && let Ok(config) = parse_config(&bytes, key)
+        {
+            return Ok(config);
+        }
+        let bytes = self.fetch(&key_path("config", key), None, MAX_DESCRIPTOR_BYTES, cancel)?;
+        let config = parse_config(&bytes, key)?;
+        self.remember("config", key, &bytes);
+        Ok(config)
+    }
+
+    fn locate(&mut self, key: Key, cancel: &AtomicBool) -> io::Result<(Key, ArchiveRange)> {
+        if let Some(location) = self.locations.get(&key) {
+            return Ok(*location);
+        }
+        // ponytail: lazily scan archive indexes in order while caching them.
+        // Introduce concurrent prefetch only when measured latency warrants it.
+        while let Some(&archive) = self.archives.get(self.next_archive) {
+            check_cancel(cancel)?;
+            let remaining = self.max_entries.saturating_sub(self.locations.len());
+            let parsed = self
+                .cached("index", archive, MAX_ARCHIVE_INDEX_BYTES)
+                .and_then(|bytes| parse_archive_index(&bytes, remaining).ok());
+            let index = match parsed {
+                Some(index) => index,
+                None => {
+                    let bytes = self.fetch(
+                        &format!("{}.index", key_path("data", archive)),
+                        None,
+                        MAX_ARCHIVE_INDEX_BYTES,
+                        cancel,
+                    )?;
+                    let index = parse_archive_index(&bytes, remaining)?;
+                    self.remember("index", archive, &bytes);
+                    index
+                }
+            };
+            self.next_archive += 1;
+            for (entry_key, range) in index {
+                self.locations.entry(entry_key).or_insert((archive, range));
+            }
+            if let Some(location) = self.locations.get(&key) {
+                return Ok(*location);
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "encoding key not found in CDN archives",
+        ))
+    }
+
+    fn read(
+        &mut self,
+        key: Key,
+        max_encoded: usize,
+        max_decoded: usize,
+        cancel: &AtomicBool,
+    ) -> io::Result<Vec<u8>> {
+        check_cancel(cancel)?;
+        if let Some(bytes) = self.cached("data", key, max_encoded) {
+            match decode_blte(&bytes, key, max_decoded) {
+                Ok(decoded) => return Ok(decoded),
+                Err(error) if error.kind() == io::ErrorKind::Unsupported => return Err(error),
+                Err(_) => {}
+            }
+        }
+        let bytes = if let Some(&(archive, range)) = self.locations.get(&key) {
+            self.fetch(&key_path("data", archive), Some(range), max_encoded, cancel)?
+        } else {
+            match self.fetch(&key_path("data", key), None, max_encoded, cancel) {
+                Ok(bytes) => bytes,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    let (archive, range) = self.locate(key, cancel)?;
+                    self.fetch(&key_path("data", archive), Some(range), max_encoded, cancel)?
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        let decoded = decode_blte(&bytes, key, max_decoded)?;
+        self.remember("data", key, &bytes);
+        Ok(decoded)
+    }
+}
+
+fn key_path(kind: &str, key: Key) -> String {
+    let hex = format_key(&key);
+    format!("{kind}/{}/{}/{hex}", &hex[..2], &hex[2..4])
+}
+
+fn check_cancel(cancel: &AtomicBool) -> io::Result<()> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "CDN task cancelled",
+        ));
+    }
+    Ok(())
+}
+
+/// Remote CASC build loaded through its validated HTTPS CDN selection.
+pub struct RemoteBuild {
+    storage: RemoteStore,
+    encoding: EncodingTable,
+    root: RootTable,
+}
+
+impl RemoteBuild {
+    /// Load build tables without fetching unrelated game resources.
+    /// The cancellation flag is checked between bounded requests and indexes.
+    pub fn open(
+        selection: RemoteSelection,
+        cache: Option<CdnCache>,
+        max_entries: usize,
+        max_metadata_size: usize,
+        cancel: &AtomicBool,
+    ) -> io::Result<Self> {
+        let mut storage = RemoteStore {
+            agent: https_agent(),
+            bases: selection.bases,
+            archives: Vec::new(),
+            next_archive: 0,
+            locations: HashMap::new(),
+            max_entries,
+            cache,
+        };
+        let config = storage.config(selection.build_key, cancel)?;
+        let cdn = storage.config(selection.cdn_key, cancel)?;
+        if let Some(archives) = cdn.get("archives") {
+            for hex in archives.split_ascii_whitespace() {
+                if storage.archives.len() >= 16_384 {
+                    return Err(invalid("CDN archive list exceeds limit"));
+                }
+                storage.archives.push(parse_key(hex)?);
+            }
+        }
+        let (encoding, root) = load_tables(
+            &config,
+            max_entries,
+            max_metadata_size,
+            |key, encoded, decoded| storage.read(key, encoded, decoded, cancel),
+        )?;
+        Ok(Self {
+            storage,
+            encoding,
+            root,
+        })
+    }
+
+    /// IDs available in the requested locale, independent of download state.
+    pub fn file_ids(&self, locale: u32) -> Vec<u32> {
+        self.root.file_ids(locale)
+    }
+
+    /// Resolve and verify one requested asset, fetching a precise range when archived.
+    pub fn read_file(
+        &mut self,
+        id: u32,
+        locale: u32,
+        max_encoded: usize,
+        max_decoded: usize,
+        cancel: &AtomicBool,
+    ) -> io::Result<Vec<u8>> {
+        check_cancel(cancel)?;
+        let content = content_for_locale(&self.root, id, locale)?;
+        read_content(
+            &self.encoding,
+            content,
+            max_encoded,
+            max_decoded,
+            |key, encoded, decoded| self.storage.read(key, encoded, decoded, cancel),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn archived_download_and_cache_are_verified() -> io::Result<()> {
+        let path = std::env::temp_dir().join(format!("wow-export-cdn-{}", std::process::id()));
+        fs::create_dir(&path)?;
+        let result = (|| -> io::Result<()> {
+            let encoded = b"BLTE\0\0\0\0Nsynthetic remote";
+            let key = md5::compute(encoded).0;
+            let archive = [7; 16];
+            let mut index = key.to_vec();
+            index.extend((encoded.len() as u32).to_be_bytes());
+            index.extend(5u32.to_be_bytes());
+            index.extend(1u32.to_le_bytes());
+            index.extend([0; 8]);
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+            let base = format!("http://{}/", listener.local_addr()?);
+            let index_response = [
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    index.len()
+                )
+                .into_bytes(),
+                index,
+            ]
+            .concat();
+            let range_response = [format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 5-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", encoded.len()+4, encoded.len()+5, encoded.len()).into_bytes(), encoded.to_vec()].concat();
+            let server = std::thread::spawn(move || -> io::Result<()> {
+                for response in [
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_vec(),
+                    index_response,
+                    range_response,
+                ] {
+                    let (mut stream, _) = listener.accept()?;
+                    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+                    let mut request = [0; 4096];
+                    let _ = stream.read(&mut request)?;
+                    stream.write_all(&response)?;
+                }
+                Ok(())
+            });
+            let mut store = RemoteStore {
+                agent: Agent::config_builder()
+                    .timeout_global(Some(Duration::from_secs(3)))
+                    .http_status_as_error(false)
+                    .proxy(None)
+                    .build()
+                    .new_agent(),
+                bases: vec![base],
+                archives: vec![archive],
+                next_archive: 0,
+                locations: HashMap::new(),
+                max_entries: 2,
+                cache: Some(CdnCache::open(&path, 4096)?),
+            };
+            let cancel = AtomicBool::new(false);
+            assert_eq!(store.read(key, 1024, 1024, &cancel)?, b"synthetic remote");
+            server.join().expect("synthetic CDN server")?;
+            // The server has closed. A second read can only succeed from cache.
+            assert_eq!(store.read(key, 1024, 1024, &cancel)?, b"synthetic remote");
+            cancel.store(true, Ordering::Relaxed);
+            assert_eq!(
+                store.read(key, 1024, 1024, &cancel).unwrap_err().kind(),
+                io::ErrorKind::Interrupted
+            );
+            Ok(())
+        })();
+        fs::remove_dir_all(path)?;
+        result
+    }
 
     #[test]
     fn metadata_and_padded_archive_indexes_are_bounded() {
