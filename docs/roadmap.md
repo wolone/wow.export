@@ -38,4 +38,4 @@ M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立
 
 - 新建 storage crate，仅在需要时拆分。BLTE 单块与多块 N/Z 解码、编码键和非零块 MD5、压缩/解压长度与输出上限已实现；复用 flate2 1.2.0 和 md5 0.8.0。
 - 两项合成测试与 storage Clippy 均通过；E 加密及 F 递归明确返回 Unsupported，不伪造数据。
-- 本地 journal index、build config、encoding/root 表、远程 CDN、listfile 及同源真实样本仍待完成。
+- 本地 journal index、build config 与 data.XXX 按完整 encoding key 读取已完成，合成归档回环与 storage Clippy 通过（累计 3 项测试）。encoding/root 表、远程 CDN、listfile 及真实样本仍待完成。

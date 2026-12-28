@@ -1,5 +1,7 @@
 //! Bounded readers for World of Warcraft resource archives.
 
+pub mod local;
+
 use flate2::read::ZlibDecoder;
 use std::io::{self, Read};
 
