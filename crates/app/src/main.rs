@@ -1,7 +1,7 @@
 mod assets;
 mod sources;
 
-use assets::{Asset, ExportFormat, Texture};
+use assets::{Asset, ExportFormat, ExportOptions, Texture};
 
 use gpui::{
     App, Bounds, Context, FocusHandle, KeyBinding, KeyDownEvent, ObjectFit, PathPromptOptions,
@@ -11,6 +11,7 @@ use gpui::{
 use gpui_platform::application;
 use sources::{ActiveBuild, PRODUCTS, REGIONS};
 use std::{
+    collections::BTreeSet,
     path::PathBuf,
     sync::{
         Arc,
@@ -68,6 +69,10 @@ struct SourceView {
     inspected: Option<Asset>,
     retired_images: Vec<Arc<RenderImage>>,
     export_status: Option<String>,
+    selected: BTreeSet<u32>,
+    batch_status: Option<String>,
+    batch_running: bool,
+    overwrite: bool,
 }
 
 impl SourceView {
@@ -98,6 +103,10 @@ impl SourceView {
             inspected: None,
             retired_images: Vec::new(),
             export_status: None,
+            selected: BTreeSet::new(),
+            batch_status: None,
+            batch_running: false,
+            overwrite: false,
         }
     }
 
@@ -155,6 +164,8 @@ impl SourceView {
                         view.clear_filter();
                         view.page = 0;
                         view.clear_inspection();
+                        view.selected.clear();
+                        view.batch_status = None;
                         view.error = None;
                     }
                     Ok(None) => {}
@@ -261,6 +272,8 @@ impl SourceView {
                         view.clear_filter();
                         view.page = 0;
                         view.clear_inspection();
+                        view.selected.clear();
+                        view.batch_status = None;
                     }
                     Err(error) => view.error = Some(error.to_string()),
                 }
@@ -303,6 +316,8 @@ impl SourceView {
                         view.resource_ids = Arc::new(ids);
                         view.clear_filter();
                         view.clear_inspection();
+                        view.selected.clear();
+                        view.batch_status = None;
                         view.listfile = None;
                     }
                     Err(error) => view.error = Some(error.to_string()),
@@ -361,6 +376,8 @@ impl SourceView {
                         view.resource_ids = Arc::new(ids);
                         view.clear_filter();
                         view.clear_inspection();
+                        view.selected.clear();
+                        view.batch_status = None;
                     }
                     Err(error) => view.error = Some(error.to_string()),
                 }
@@ -471,6 +488,12 @@ impl SourceView {
         let bytes = asset.bytes.clone();
         let name = self.listfile.as_ref().and_then(|list| list.name(asset.id));
         let suggested = format.filename(asset.id, name);
+        let options = ExportOptions {
+            format,
+            level,
+            mask,
+            overwrite: self.overwrite,
+        };
         let receiver = path.is_none().then(|| {
             let directory = std::env::var_os("USERPROFILE")
                 .map(PathBuf::from)
@@ -497,7 +520,7 @@ impl SourceView {
             let result = match picked {
                 Ok(Some(path)) => {
                     cx.background_spawn(async move {
-                        assets::export(&path, &bytes, format, level, mask, &token)
+                        assets::export(&path, &bytes, options, &token)
                             .map(|()| Some(path))
                             .map_err(|error| error.to_string())
                     })
@@ -522,7 +545,220 @@ impl SourceView {
         }));
     }
 
+    fn export_batch(
+        &mut self,
+        format: ExportFormat,
+        directory: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.loading || self.selected.is_empty() {
+            return;
+        }
+        let Some(build) = self.active_build.clone() else {
+            return;
+        };
+        let items = self
+            .selected
+            .iter()
+            .map(|&id| {
+                let name = self.listfile.as_ref().and_then(|list| list.name(id));
+                (id, format.filename(id, name))
+            })
+            .collect();
+        let options = ExportOptions {
+            format,
+            level: 0,
+            mask: 15,
+            overwrite: self.overwrite,
+        };
+        let receiver = directory.is_none().then(|| {
+            cx.prompt_for_paths(PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Select export directory".into()),
+            })
+        });
+        let locale = self.locale;
+        let token = Arc::new(AtomicBool::new(false));
+        self.cancel_token = Some(token.clone());
+        self.loading = true;
+        self.batch_running = true;
+        self.error = None;
+        self.batch_status = Some("Exporting selected resources...".into());
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let picked = match receiver {
+                Some(receiver) => match receiver.await {
+                    Ok(Ok(Some(paths))) => Ok(paths.into_iter().next()),
+                    Ok(Ok(None)) => Ok(None),
+                    Ok(Err(error)) => Err(error.to_string()),
+                    Err(error) => Err(error.to_string()),
+                },
+                None => Ok(directory),
+            };
+            let result = match picked {
+                Ok(Some(path)) => Ok(Some(
+                    cx.background_spawn(async move {
+                        assets::batch(&path, items, options, &token, |id| {
+                            build.read_file(id, locale, &token)
+                        })
+                    })
+                    .await,
+                )),
+                Ok(None) => Ok(None),
+                Err(error) => Err(error),
+            };
+            this.update(cx, |view, cx| {
+                view.loading = false;
+                view.batch_running = false;
+                view.cancel_token = None;
+                match result {
+                    Ok(Some(report)) => {
+                        view.selected = report.retry.into_iter().collect();
+                        view.batch_status = Some(format!(
+                            "Exported {} | Failed {} | Cancelled {}{}",
+                            report.written,
+                            report.failed,
+                            report.cancelled,
+                            report
+                                .first_failure
+                                .map_or(String::new(), |error| format!(" | {error}"))
+                        ));
+                    }
+                    Ok(None) => {
+                        view.batch_status = Some("No directory selected; nothing exported".into())
+                    }
+                    Err(error) => {
+                        view.batch_status = None;
+                        view.error = Some(error);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn batch_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .child(format!("{} selected", self.selected.len())),
+                    )
+                    .child(
+                        div()
+                            .id("select-page")
+                            .role(Role::Button)
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgb(0x343c46))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                if view.loading {
+                                    return;
+                                }
+                                let page = view
+                                    .display_ids()
+                                    .iter()
+                                    .skip(view.page * PAGE_SIZE)
+                                    .take(PAGE_SIZE)
+                                    .copied()
+                                    .collect::<Vec<_>>();
+                                view.selected.extend(page);
+                                cx.notify();
+                            }))
+                            .child("Select page"),
+                    )
+                    .child(
+                        div()
+                            .id("clear-selection")
+                            .role(Role::Button)
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgb(0x343c46))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                if !view.loading {
+                                    view.selected.clear();
+                                    cx.notify();
+                                }
+                            }))
+                            .child("Clear selection"),
+                    )
+                    .children(
+                        [
+                            (ExportFormat::Raw, "Batch RAW"),
+                            (ExportFormat::Png, "Batch PNG"),
+                            (ExportFormat::Webp, "Batch WebP"),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, (format, label))| {
+                            div()
+                                .id(("batch-format", i))
+                                .role(Role::Button)
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .bg(rgb(if self.selected.is_empty() {
+                                    0x343c46
+                                } else {
+                                    0x315e86
+                                }))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.export_batch(format, None, cx)
+                                }))
+                                .child(label)
+                        }),
+                    )
+                    .child(
+                        div()
+                            .id("overwrite")
+                            .role(Role::Button)
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgb(if self.overwrite { 0x9d4827 } else { 0x343c46 }))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                if !view.loading {
+                                    view.overwrite = !view.overwrite;
+                                    cx.notify();
+                                }
+                            }))
+                            .child(if self.overwrite {
+                                "Overwrite ON"
+                            } else {
+                                "No overwrite"
+                            }),
+                    ),
+            )
+            .when_some(self.batch_status.as_ref(), |panel, status| {
+                panel.child(div().text_sm().child(status.clone()))
+            })
+    }
+
     fn return_to_builds(&mut self, cx: &mut Context<Self>) {
+        if self.batch_running {
+            self.cancel(cx);
+            return;
+        }
+        self.selected.clear();
+        self.batch_status = None;
         self.cancel(cx);
         self.active_build = None;
         self.remote_summary = None;
@@ -985,6 +1221,7 @@ impl SourceView {
                             .child("Clear"),
                     ),
             )
+            .child(self.batch_panel(cx))
             .when_some(self.inspected.as_ref(), |panel, asset| {
                 panel.child(self.asset_panel(asset, cx))
             })
@@ -1045,6 +1282,9 @@ impl SourceView {
                             .map(|id| {
                                 div()
                                     .id(("resource", id as usize))
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
                                     .role(Role::Button)
                                     .py_2()
                                     .px_3()
@@ -1055,6 +1295,35 @@ impl SourceView {
                                     .on_click(cx.listener(move |view, _, _, cx| {
                                         view.inspect_resource(id, cx)
                                     }))
+                                    .child(
+                                        div()
+                                            .id(("select-resource", id as usize))
+                                            .role(Role::Button)
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(rgb(if self.selected.contains(&id) {
+                                                0x315e86
+                                            } else {
+                                                0x343c46
+                                            }))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |view, _, _, cx| {
+                                                cx.stop_propagation();
+                                                if view.loading {
+                                                    return;
+                                                }
+                                                if !view.selected.remove(&id) {
+                                                    view.selected.insert(id);
+                                                }
+                                                cx.notify();
+                                            }))
+                                            .child(if self.selected.contains(&id) {
+                                                "[x]"
+                                            } else {
+                                                "[ ]"
+                                            }),
+                                    )
                                     .child(format!(
                                         "{} [{id}]  ·  Inspect",
                                         self.listfile
@@ -1068,6 +1337,14 @@ impl SourceView {
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
+        if self.batch_running {
+            if let Some(token) = &self.cancel_token {
+                token.store(true, Ordering::Relaxed);
+            }
+            self.batch_status = Some("Cancelling after current resource...".into());
+            cx.notify();
+            return;
+        }
         if let Some(token) = self.cancel_token.take() {
             token.store(true, Ordering::Relaxed);
         }
@@ -1379,14 +1656,34 @@ fn verify_source(
                                 assert_eq!(image.as_raw(), &[11,0,0,255]);
                                 view.export_asset(ExportFormat::Webp, Some(path.join("texture.webp")), _cx);
                             }
-                            _ => {
+                            4 => {
                                 let image = image::open(path.join("texture.webp")).unwrap().to_rgba8();
                                 assert_eq!(image.as_raw(), &[11,0,0,255]);
-                                println!("TEXTURE SMOKE PASS: mip/channel preview and RAW/PNG/WebP export verified");
+                                view.selected.insert(asset.id);
+                                view.export_batch(ExportFormat::Png, Some(path.to_path_buf()), _cx);
+                            }
+                            5 => {
+                                let image = image::open(path.join("file_42.png")).unwrap().to_rgba8();
+                                assert_eq!(image.as_raw(), &[3,2,1,4,7,6,5,8]);
+                                assert!(view.selected.is_empty());
+                                view.selected.insert(asset.id);
+                                view.export_batch(ExportFormat::Png, Some(path.to_path_buf()), _cx);
+                            }
+                            6 => {
+                                assert!(view.selected.contains(&42));
+                                assert!(view.batch_status.as_deref().unwrap().contains("Failed 1"));
+                                view.overwrite = true;
+                                view.export_batch(ExportFormat::Png, Some(path.to_path_buf()), _cx);
+                            }
+                            _ => {
+                                assert!(view.selected.is_empty());
+                                assert!(view.batch_status.as_deref().unwrap().contains("Exported 1"));
+                                view.overwrite = false;
+                                println!("TEXTURE SMOKE PASS: mip/channel preview, RAW/PNG/WebP, batch retry and overwrite verified");
                             }
                         }
                         texture_step += 1;
-                        if texture_step <= 4 { return false; }
+                        if texture_step <= 7 { return false; }
                     }
                     println!(
                         "BUILD SMOKE PASS: {} resources, inspected {:?}, listfile filter {:?}",

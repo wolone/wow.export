@@ -97,15 +97,27 @@ impl ExportFormat {
     }
 }
 
-/// Write only a complete, non-overwriting output in the chosen directory.
+#[derive(Clone, Copy)]
+pub struct ExportOptions {
+    pub format: ExportFormat,
+    pub level: usize,
+    pub mask: u8,
+    pub overwrite: bool,
+}
+
+/// Write only a complete output; replacement is opt-in.
 pub fn export(
     path: &Path,
     bytes: &[u8],
-    format: ExportFormat,
-    level: usize,
-    mask: u8,
+    options: ExportOptions,
     cancel: &AtomicBool,
 ) -> io::Result<()> {
+    let ExportOptions {
+        format,
+        level,
+        mask,
+        overwrite,
+    } = options;
     let check = || {
         if cancel.load(Ordering::Relaxed) {
             Err(io::Error::new(
@@ -136,8 +148,57 @@ pub fn export(
     }
     file.as_file().sync_all()?;
     check()?;
-    file.persist_noclobber(path).map_err(|error| error.error)?;
+    if overwrite {
+        file.persist(path)
+    } else {
+        file.persist_noclobber(path)
+    }
+    .map_err(|error| error.error)?;
     Ok(())
+}
+
+#[derive(Default)]
+pub struct BatchReport {
+    pub written: usize,
+    pub failed: usize,
+    pub cancelled: usize,
+    pub retry: Vec<u32>,
+    pub first_failure: Option<String>,
+}
+
+/// Process one resource at a time and retain unsuccessful IDs for an explicit retry.
+pub fn batch(
+    directory: &Path,
+    items: Vec<(u32, String)>,
+    options: ExportOptions,
+    cancel: &AtomicBool,
+    mut read: impl FnMut(u32) -> io::Result<Vec<u8>>,
+) -> BatchReport {
+    let mut report = BatchReport::default();
+    for (id, name) in items {
+        if cancel.load(Ordering::Relaxed) {
+            report.cancelled += 1;
+            report.retry.push(id);
+            continue;
+        }
+        let result =
+            read(id).and_then(|bytes| export(&directory.join(name), &bytes, options, cancel));
+        match result {
+            Ok(()) => report.written += 1,
+            Err(error) => {
+                report.retry.push(id);
+                if cancel.load(Ordering::Relaxed) {
+                    report.cancelled += 1;
+                } else {
+                    report.failed += 1;
+                    if report.first_failure.is_none() {
+                        report.first_failure = Some(format!("FileDataID {id}: {error}"));
+                    }
+                }
+            }
+        }
+    }
+    report
 }
 
 #[cfg(test)]
@@ -149,29 +210,45 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let output = directory.path().join("file_42.bin");
         let cancel = AtomicBool::new(false);
-        export(&output, b"raw data", ExportFormat::Raw, 0, 15, &cancel).unwrap();
+        let raw = ExportOptions {
+            format: ExportFormat::Raw,
+            level: 0,
+            mask: 15,
+            overwrite: false,
+        };
+        export(&output, b"raw data", raw, &cancel).unwrap();
         assert_eq!(std::fs::read(&output).unwrap(), b"raw data");
-        assert!(export(&output, b"changed", ExportFormat::Raw, 0, 15, &cancel).is_err());
+        assert!(export(&output, b"changed", raw, &cancel).is_err());
         assert_eq!(std::fs::read(&output).unwrap(), b"raw data");
         assert!(
             export(
                 &directory.path().join("invalid.png"),
                 b"invalid",
-                ExportFormat::Png,
-                0,
-                15,
+                ExportOptions {
+                    format: ExportFormat::Png,
+                    ..raw
+                },
                 &cancel
             )
             .is_err()
         );
+        export(
+            &output,
+            b"replaced",
+            ExportOptions {
+                overwrite: true,
+                ..raw
+            },
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), b"replaced");
         cancel.store(true, Ordering::Relaxed);
         assert!(
             export(
                 &directory.path().join("cancel.bin"),
                 b"cancel",
-                ExportFormat::Raw,
-                0,
-                15,
+                raw,
                 &cancel
             )
             .is_err()
@@ -185,5 +262,49 @@ mod tests {
             ExportFormat::Raw.filename(42, Some("evil.a:b")),
             "file_42.bin"
         );
+    }
+    #[test]
+    fn batch_continues_after_failure_and_preserves_retry_ids() {
+        let directory = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        let options = ExportOptions {
+            format: ExportFormat::Raw,
+            level: 0,
+            mask: 15,
+            overwrite: false,
+        };
+        let report = batch(
+            directory.path(),
+            vec![
+                (1, "file_1.bin".into()),
+                (2, "file_2.bin".into()),
+                (3, "file_3.bin".into()),
+            ],
+            options,
+            &cancel,
+            |id| {
+                if id == 2 {
+                    Err(io::Error::other("synthetic read failure"))
+                } else {
+                    Ok(vec![id as u8])
+                }
+            },
+        );
+        assert_eq!((report.written, report.failed, report.cancelled), (2, 1, 0));
+        assert_eq!(report.retry, [2]);
+        assert_eq!(
+            std::fs::read(directory.path().join("file_3.bin")).unwrap(),
+            [3]
+        );
+        cancel.store(true, Ordering::Relaxed);
+        let report = batch(
+            directory.path(),
+            vec![(2, "file_2.bin".into())],
+            options,
+            &cancel,
+            |_| panic!("cancelled read"),
+        );
+        assert_eq!((report.written, report.failed, report.cancelled), (0, 0, 1));
+        assert_eq!(report.retry, [2]);
     }
 }

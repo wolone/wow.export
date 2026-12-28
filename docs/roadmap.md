@@ -7,8 +7,8 @@
 | M0 | 文档、分支、规范 | docs 索引、契约、风险、AGENTS.md 落地 | 已完成（文档与分支） |
 | M1 | Cargo workspace + GPUI 最小程序 + 3D 可行性原型 | Windows debug/release 启动、源加载、图像原型旋转/resize、依赖锁定、CI/core 测试可用 | 已完成（基础 smoke 验收通过；IME/多 DPI 专项随实际控件测试） |
 | M2 | 资源读取与列表 | 本地 CASC build/root/encoding/index/BLTE 与 listfile；远程 CDN 和缓存逐项接入；同一 FDID 原始 SHA-256 对照，进度/取消/错误可用 | 基础完成（合成本地/CDN/加密端到端通过；真实客户端 SHA-256 对照待样本） |
-| M3 | BLP/原始/纹理导出闭环 | 搜索 → 预览 → PNG/RAW；像素对照、覆盖/共享/失败机制检查 | 进行中 |
-| M4 | 模型解析及导出 | M2/WMO mesh、贴图、几何、骨骼/动画分任务；OBJ/glTF/GLB/STL；实际 Blender/UE 导入、基本模型预览 | 未开始 |
+| M3 | BLP/原始/纹理导出闭环 | 搜索 → 预览 → PNG/RAW；像素对照、覆盖/共享/失败机制检查 | 基础完成（合成像素/字节和批量重试通过；真实样本及部分旧选项待补） |
+| M4 | 模型解析及导出 | M2/WMO mesh、贴图、几何、骨骼/动画分任务；OBJ/glTF/GLB/STL；实际 Blender/UE 导入、基本模型预览 | 进行中 |
 | M5 | 地图与场景 | WDT/ADT、地形/遮罩/高度图、摆放 CSV、液体等；相邻瓦片和旋转验证；地图预览基本可用 | 未开始 |
 | M6 | 剩余功能与旧版本 | MPQ/legacy 模型、角色/NPC/物品/装饰、DB2、音视频/字体/文本/安装清单等全矩阵；已知不等价差异明确列出 | 未开始 |
 | M7 | 打包与迁移 | Windows 可安装/可移植软件、配置导入、发布说明及许可；旧功能清单逐项通过，关键性能基线对比；回滚方案 | 未开始 |
@@ -46,3 +46,5 @@ M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立
 
 - BLP2 核心支持 BGRA、调色板 alpha 0/1/4/8、BC1/BC2/BC3（DXT1/3/5）、mip 和 RGBA 通道 mask；16M 像素限制、严格范围/长度检查。复用无额外依赖的 bcdec_rs 0.2.1（image DDS 解码不保留 BC1 alpha），复用现有 image 0.25.10 输出 PNG/WebP 无损。4-bit alpha 正确扩展至 0–255，修正旧 JS 的奇数索引/低精度问题；BC 插值舍入可与旧实现有 1 值差异，真实样本对照待补验。
 - GPUI 实际资源预览、mip/通道选择、原生保存对话框与临时文件原子不覆盖输出；RAW 不改变原始字节。全 workspace 21 项测试、check/Clippy 通过，实际窗口合成 CASC 读取并切换 mip/通道、RAW/PNG/WebP 逐字节/像素验证通过。批量、显式覆盖、取消恢复继续实施。
+
+- GPUI 多选和分页选择，逐文件批量 RAW/PNG/WebP（默认 mip0/RGBA），显式覆盖开关默认关闭；同目录临时文件写完再落盘。失败不中断其他文件，取消后未完成 ID 保留，成功 ID 移出选择；真实窗口批量 PNG 与源像素一致，故意冲突失败后保留 ID，开启覆盖重试通过。22 项 workspace 测试、fmt/check/Clippy 通过。真实 WoW BLP 样本、原生对话框手动验证、旧版质量可调 WebP、BLP 元数据 sidecar/剪贴板及目录层级保留列入后续等价性清单；M3 基础验收完成，继续 M4。
