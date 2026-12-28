@@ -1,6 +1,7 @@
 //! Bounded readers for World of Warcraft resource archives.
 
 pub mod build;
+pub mod listfile;
 pub mod local;
 pub mod tables;
 

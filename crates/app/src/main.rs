@@ -1,11 +1,15 @@
 use gpui::{
-    App, Bounds, Context, FocusHandle, KeyBinding, PathPromptOptions, QuitMode, Role,
+    App, Bounds, Context, FocusHandle, KeyBinding, KeyDownEvent, PathPromptOptions, QuitMode, Role,
     TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, rgb, size,
 };
 use gpui_platform::application;
 use std::{path::PathBuf, sync::Arc};
 use wow_export_core::{BuildInfo, read_build_info};
-use wow_export_storage::{build::LocalBuild, local::parse_key};
+use wow_export_storage::{
+    build::LocalBuild,
+    listfile::{Listfile, filter_ids},
+    local::parse_key,
+};
 
 const PAGE_SIZE: usize = 80;
 const LOCALES: [(u32, &str); 13] = [
@@ -28,6 +32,7 @@ actions!(wow_export, [OpenInstallation, CancelLoad]);
 
 struct SourceView {
     focus: FocusHandle,
+    search_focus: FocusHandle,
     installation: Option<PathBuf>,
     builds: Vec<BuildInfo>,
     error: Option<String>,
@@ -35,7 +40,10 @@ struct SourceView {
     task: Option<gpui::Task<()>>,
     local_build: Option<Arc<LocalBuild>>,
     locale: u32,
-    resource_ids: Vec<u32>,
+    resource_ids: Arc<Vec<u32>>,
+    listfile: Option<Arc<Listfile>>,
+    search_query: String,
+    filtered_ids: Option<Vec<u32>>,
     page: usize,
     inspected: Option<(u32, usize)>,
 }
@@ -46,6 +54,7 @@ impl SourceView {
         window.focus(&focus, cx);
         Self {
             focus,
+            search_focus: cx.focus_handle(),
             installation: None,
             builds: Vec::new(),
             error: None,
@@ -53,7 +62,10 @@ impl SourceView {
             task: None,
             local_build: None,
             locale: 2,
-            resource_ids: Vec::new(),
+            resource_ids: Arc::new(Vec::new()),
+            listfile: None,
+            search_query: String::new(),
+            filtered_ids: None,
             page: 0,
             inspected: None,
         }
@@ -106,7 +118,9 @@ impl SourceView {
                         view.installation = Some(path);
                         view.builds = builds;
                         view.local_build = None;
-                        view.resource_ids.clear();
+                        view.resource_ids = Arc::new(Vec::new());
+                        view.listfile = None;
+                        view.clear_filter();
                         view.page = 0;
                         view.inspected = None;
                         view.error = None;
@@ -155,7 +169,8 @@ impl SourceView {
                 match result {
                     Ok((build, ids)) => {
                         view.local_build = Some(build);
-                        view.resource_ids = ids;
+                        view.resource_ids = Arc::new(ids);
+                        view.clear_filter();
                         view.page = 0;
                         view.inspected = None;
                     }
@@ -184,7 +199,8 @@ impl SourceView {
             this.update(cx, |view, cx| {
                 view.loading = false;
                 view.locale = locale;
-                view.resource_ids = ids;
+                view.resource_ids = Arc::new(ids);
+                view.clear_filter();
                 view.page = 0;
                 view.inspected = None;
                 cx.notify();
@@ -227,15 +243,147 @@ impl SourceView {
     fn return_to_builds(&mut self, cx: &mut Context<Self>) {
         self.cancel(cx);
         self.local_build = None;
-        self.resource_ids.clear();
+        self.resource_ids = Arc::new(Vec::new());
+        self.clear_filter();
         self.inspected = None;
         self.error = None;
         self.page = 0;
         cx.notify();
     }
 
-    fn resource_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let pages = self.resource_ids.len().div_ceil(PAGE_SIZE).max(1);
+    fn display_ids(&self) -> &[u32] {
+        self.filtered_ids
+            .as_deref()
+            .unwrap_or(self.resource_ids.as_slice())
+    }
+
+    fn clear_filter(&mut self) {
+        self.search_query.clear();
+        self.filtered_ids = None;
+        self.page = 0;
+    }
+
+    fn load_listfile(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        let receiver = path.is_none().then(|| {
+            cx.prompt_for_paths(PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some("Open FileDataID;path text listfile".into()),
+            })
+        });
+        self.loading = true;
+        self.error = None;
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let picked = match receiver {
+                Some(receiver) => match receiver.await {
+                    Ok(Ok(Some(paths))) => Ok(paths.into_iter().next()),
+                    Ok(Ok(None)) => Ok(None),
+                    Ok(Err(error)) => Err(error.to_string()),
+                    Err(error) => Err(error.to_string()),
+                },
+                None => Ok(path),
+            };
+            let result = match picked {
+                Ok(Some(path)) => {
+                    cx.background_spawn(async move {
+                        Listfile::read(&path, 256 * 1024 * 1024, 4_000_000)
+                            .map(|listfile| Some(Arc::new(listfile)))
+                            .map_err(|error| error.to_string())
+                    })
+                    .await
+                }
+                Ok(None) => Ok(None),
+                Err(error) => Err(error),
+            };
+            this.update(cx, |view, cx| {
+                view.loading = false;
+                match result {
+                    Ok(Some(listfile)) => {
+                        view.listfile = Some(listfile);
+                        view.clear_filter();
+                    }
+                    Ok(None) => {}
+                    Err(error) => view.error = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn apply_filter(&mut self, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        if self.search_query.trim().is_empty() {
+            self.clear_filter();
+            cx.notify();
+            return;
+        }
+        let ids = self.resource_ids.clone();
+        let listfile = self.listfile.clone();
+        let query = self.search_query.clone();
+        self.loading = true;
+        self.error = None;
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let filtered = cx
+                .background_spawn(async move { filter_ids(&ids, listfile.as_deref(), &query) })
+                .await;
+            this.update(cx, |view, cx| {
+                view.loading = false;
+                view.filtered_ids = Some(filtered);
+                view.page = 0;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn search_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "enter" => {
+                self.apply_filter(cx);
+                return;
+            }
+            "escape" => {
+                window.focus(&self.focus, cx);
+                return;
+            }
+            "backspace" => {
+                self.search_query.pop();
+            }
+            "v" if event.keystroke.modifiers.control => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    self.append_search(&text);
+                }
+            }
+            _ if event.keystroke.modifiers.control => {}
+            _ => {
+                if let Some(text) = &event.keystroke.key_char {
+                    self.append_search(text);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn append_search(&mut self, text: &str) {
+        let remaining = 256usize.saturating_sub(self.search_query.chars().count());
+        self.search_query.extend(
+            text.chars()
+                .filter(|character| !character.is_control())
+                .take(remaining),
+        );
+    }
+
+    fn resource_panel(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pages = self.display_ids().len().div_ceil(PAGE_SIZE).max(1);
         div()
             .flex_1()
             .min_h_0()
@@ -259,7 +407,11 @@ impl SourceView {
                             .on_click(cx.listener(|view, _, _, cx| view.return_to_builds(cx)))
                             .child("Back to builds"),
                     )
-                    .child(format!("{} FileDataIDs", self.resource_ids.len())),
+                    .child(format!(
+                        "{} / {} FileDataIDs",
+                        self.display_ids().len(),
+                        self.resource_ids.len()
+                    )),
             )
             .child(
                 div()
@@ -284,6 +436,99 @@ impl SourceView {
                             )
                             .child(name)
                     })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .id("import-listfile")
+                            .role(Role::Button)
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgb(0x315e86))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|view, _, _, cx| view.load_listfile(None, cx)))
+                            .child("Import listfile"),
+                    )
+                    .child(div().text_sm().text_color(rgb(0x9caab8)).child(
+                        self.listfile.as_ref().map_or_else(
+                            || "No names loaded".to_owned(),
+                            |listfile| {
+                                format!(
+                                    "{} names · {} skipped",
+                                    listfile.count(),
+                                    listfile.skipped()
+                                )
+                            },
+                        ),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .id("resource-search")
+                            .role(Role::TextInput)
+                            .aria_label("Filter by FileDataID or path")
+                            .track_focus(&self.search_focus)
+                            .flex_1()
+                            .min_w_0()
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(if self.search_focus.is_focused(window) {
+                                0x79b4eb
+                            } else {
+                                0x465460
+                            }))
+                            .bg(rgb(0x222a34))
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                window.focus(&view.search_focus, cx)
+                            }))
+                            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                                view.search_key(event, window, cx)
+                            }))
+                            .child(if self.search_query.is_empty() {
+                                "Type/paste ID or path, press Enter".to_owned()
+                            } else {
+                                self.search_query.clone()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id("search-apply")
+                            .role(Role::Button)
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .bg(rgb(0x315e86))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|view, _, _, cx| view.apply_filter(cx)))
+                            .child("Search"),
+                    )
+                    .child(
+                        div()
+                            .id("search-clear")
+                            .role(Role::Button)
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .bg(rgb(0x343c46))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.clear_filter();
+                                cx.notify();
+                            }))
+                            .child("Clear"),
+                    ),
             )
             .when_some(self.inspected, |panel, (id, bytes)| {
                 panel.child(
@@ -324,7 +569,7 @@ impl SourceView {
                             .bg(rgb(0x343c46))
                             .cursor_pointer()
                             .on_click(cx.listener(|view, _, _, cx| {
-                                if view.page + 1 < view.resource_ids.len().div_ceil(PAGE_SIZE) {
+                                if view.page + 1 < view.display_ids().len().div_ceil(PAGE_SIZE) {
                                     view.page += 1;
                                 }
                                 cx.notify();
@@ -342,7 +587,7 @@ impl SourceView {
                     .flex_col()
                     .gap_1()
                     .children(
-                        self.resource_ids
+                        self.display_ids()
                             .iter()
                             .skip(self.page * PAGE_SIZE)
                             .take(PAGE_SIZE)
@@ -360,7 +605,13 @@ impl SourceView {
                                     .on_click(cx.listener(move |view, _, _, cx| {
                                         view.inspect_resource(id, cx)
                                     }))
-                                    .child(format!("FileDataID {id}  ·  Inspect"))
+                                    .child(format!(
+                                        "{} [{id}]  ·  Inspect",
+                                        self.listfile
+                                            .as_ref()
+                                            .and_then(|list| list.name(id))
+                                            .unwrap_or("Unnamed")
+                                    ))
                             }),
                     ),
             )
@@ -375,7 +626,7 @@ impl SourceView {
 }
 
 impl Render for SourceView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = if self.loading {
             "Reading source or resource metadata…"
         } else if self.local_build.is_some() {
@@ -524,7 +775,7 @@ impl Render for SourceView {
                         )
                     })
                     .when(self.local_build.is_some(), |panel| {
-                        panel.child(self.resource_panel(cx))
+                        panel.child(self.resource_panel(window, cx))
                     }),
             )
     }
@@ -534,6 +785,8 @@ fn verify_source(window: &mut Window, cx: &mut Context<SourceView>, verify_build
     cx.spawn_in(window, async move |this, cx| {
         let mut started_build = false;
         let mut started_inspect = false;
+        let mut attempted_listfile = false;
+        let mut attempted_search = false;
         for _ in 0..30 {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(1))
@@ -556,9 +809,33 @@ fn verify_source(window: &mut Window, cx: &mut Context<SourceView>, verify_build
                         eprintln!("BUILD SMOKE FAIL: {:?}", view.error);
                         std::process::exit(1);
                     }
+                    if !attempted_listfile {
+                        attempted_listfile = true;
+                        if let Some(path) = view
+                            .installation
+                            .as_ref()
+                            .map(|path| path.join("listfile.csv"))
+                            .filter(|path| path.is_file())
+                        {
+                            view.load_listfile(Some(path), _cx);
+                            return false;
+                        }
+                    }
+                    if view.listfile.is_some() && !attempted_search {
+                        attempted_search = true;
+                        view.search_query = "synthetic/asset".to_owned();
+                        view.apply_filter(_cx);
+                        return false;
+                    }
+                    if attempted_search && view.display_ids() != [42] {
+                        eprintln!(
+                            "BUILD SMOKE FAIL: listfile filter did not resolve synthetic asset"
+                        );
+                        std::process::exit(1);
+                    }
                     if !started_inspect {
                         started_inspect = true;
-                        view.inspect_resource(view.resource_ids[0], _cx);
+                        view.inspect_resource(view.display_ids()[0], _cx);
                         return false;
                     }
                     if view.inspected.is_none() {
@@ -566,9 +843,10 @@ fn verify_source(window: &mut Window, cx: &mut Context<SourceView>, verify_build
                         std::process::exit(1);
                     }
                     println!(
-                        "BUILD SMOKE PASS: {} resources, inspected {:?}",
+                        "BUILD SMOKE PASS: {} resources, inspected {:?}, listfile filter {:?}",
                         view.resource_ids.len(),
-                        view.inspected
+                        view.inspected,
+                        view.filtered_ids
                     );
                 } else {
                     println!("SOURCE SMOKE PASS: {} builds loaded", view.builds.len());

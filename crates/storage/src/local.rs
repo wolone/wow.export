@@ -192,7 +192,7 @@ pub(crate) fn format_key(key: &Key) -> String {
     key.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn read_limited(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+pub(crate) fn read_limited(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     File::open(path)?
         .take((limit as u64).saturating_add(1))
