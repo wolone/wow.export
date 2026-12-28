@@ -524,8 +524,26 @@ impl RemoteBuild {
         max_metadata_size: usize,
         cancel: &AtomicBool,
     ) -> io::Result<Self> {
+        Self::open_with_agent(
+            https_agent(),
+            selection,
+            cache,
+            max_entries,
+            max_metadata_size,
+            cancel,
+        )
+    }
+
+    fn open_with_agent(
+        agent: Agent,
+        selection: RemoteSelection,
+        cache: Option<CdnCache>,
+        max_entries: usize,
+        max_metadata_size: usize,
+        cancel: &AtomicBool,
+    ) -> io::Result<Self> {
         let mut storage = RemoteStore {
-            agent: https_agent(),
+            agent,
             bases: selection.bases,
             archives: Vec::new(),
             next_archive: 0,
@@ -586,6 +604,74 @@ impl RemoteBuild {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn remote_build_reads_verified_content_from_synthetic_cdn() -> io::Result<()> {
+        let fixture = crate::build::tests::synthetic_fixture();
+        let cdn_config = b"# CDN Configuration\narchives = \n";
+        let cdn_key = md5::compute(cdn_config).0;
+        let mut responses = HashMap::new();
+        responses.insert(
+            format!("/{}", key_path("config", fixture.build_key)),
+            fixture.config.into_bytes(),
+        );
+        responses.insert(
+            format!("/{}", key_path("config", cdn_key)),
+            cdn_config.to_vec(),
+        );
+        for (key, bytes) in fixture.objects {
+            responses.insert(format!("/{}", key_path("data", key)), bytes);
+        }
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+        let base = format!("http://{}/", listener.local_addr()?);
+        let server = std::thread::spawn(move || -> io::Result<()> {
+            for _ in 0..5 {
+                let (mut stream, _) = listener.accept()?;
+                stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+                let mut request = [0; 4096];
+                let size = stream.read(&mut request)?;
+                let text = String::from_utf8_lossy(&request[..size]);
+                let path = text
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_ascii_whitespace().nth(1))
+                    .ok_or_else(|| invalid("missing synthetic HTTP request path"))?;
+                let body = responses
+                    .get(path)
+                    .ok_or_else(|| invalid("unexpected synthetic CDN resource"))?;
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )?;
+                stream.write_all(body)?;
+            }
+            Ok(())
+        });
+        let agent = Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(3)))
+            .http_status_as_error(false)
+            .proxy(None)
+            .build()
+            .new_agent();
+        let cancel = AtomicBool::new(false);
+        let selection = RemoteSelection {
+            product: "wow".into(),
+            region: "us".into(),
+            version: "synthetic".into(),
+            build_key: fixture.build_key,
+            cdn_key,
+            bases: vec![base],
+        };
+        let mut build = RemoteBuild::open_with_agent(agent, selection, None, 10, 4096, &cancel)?;
+        assert_eq!(build.file_ids(2), [42]);
+        assert_eq!(
+            build.read_file(42, 2, 1024, 1024, &cancel)?,
+            fixture.payload
+        );
+        server.join().expect("synthetic CDN")?;
+        Ok(())
+    }
 
     #[test]
     fn archived_download_and_cache_are_verified() -> io::Result<()> {

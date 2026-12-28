@@ -144,7 +144,7 @@ pub(crate) fn read_content(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::local::format_key;
     use std::fs;
@@ -152,6 +152,64 @@ mod tests {
     fn encode(bytes: &[u8]) -> (Key, Vec<u8>) {
         let container = [b"BLTE\0\0\0\0N".as_slice(), bytes].concat();
         (md5::compute(&container).0, container)
+    }
+
+    pub(crate) struct SyntheticFixture {
+        pub(crate) build_key: Key,
+        pub(crate) config: String,
+        pub(crate) objects: [(Key, Vec<u8>); 3],
+        pub(crate) payload: &'static [u8],
+    }
+
+    pub(crate) fn synthetic_fixture() -> SyntheticFixture {
+        let payload = b"synthetic asset bytes";
+        let payload_content = md5::compute(payload).0;
+        let (payload_key, payload_encoded) = encode(payload);
+        let mut root = 1u32.to_le_bytes().to_vec();
+        root.extend(0u32.to_le_bytes()); // content flags
+        root.extend(2u32.to_le_bytes()); // enUS
+        root.extend(42i32.to_le_bytes()); // FileDataID delta
+        root.extend(payload_content);
+        root.extend([0; 8]); // name hash
+        let root_content = md5::compute(&root).0;
+        let (root_key, root_encoded) = encode(&root);
+
+        let mut encoding = vec![b'E', b'N', 1, 16, 16, 0, 1, 0, 1];
+        encoding.extend(1u32.to_be_bytes());
+        encoding.extend(0u32.to_be_bytes());
+        encoding.push(0);
+        encoding.extend(0u32.to_be_bytes());
+        encoding.extend([0; 32]);
+        let page_start = encoding.len();
+        for (content, size, key) in [
+            (payload_content, payload.len(), payload_key),
+            (root_content, root.len(), root_key),
+        ] {
+            encoding.push(1);
+            encoding.extend((size as u64).to_be_bytes()[3..].iter());
+            encoding.extend(content);
+            encoding.extend(key);
+        }
+        encoding.resize(page_start + 1024, 0);
+        let encoding_content = md5::compute(&encoding).0;
+        let (encoding_key, encoding_encoded) = encode(&encoding);
+        let config = format!(
+            "# Build Configuration\nencoding = {} {}\nroot = {}\n",
+            format_key(&encoding_content),
+            format_key(&encoding_key),
+            format_key(&root_content)
+        );
+        let build_key = md5::compute(config.as_bytes()).0;
+        SyntheticFixture {
+            build_key,
+            config,
+            objects: [
+                (payload_key, payload_encoded),
+                (root_key, root_encoded),
+                (encoding_key, encoding_encoded),
+            ],
+            payload,
+        }
     }
 
     #[test]
@@ -162,44 +220,12 @@ mod tests {
         let result = (|| -> io::Result<()> {
             let archive_dir = root_dir.join("Data/data");
             fs::create_dir_all(&archive_dir)?;
-            let payload = b"synthetic asset bytes";
-            let payload_content = md5::compute(payload).0;
-            let (payload_key, payload_encoded) = encode(payload);
-            let mut root = 1u32.to_le_bytes().to_vec();
-            root.extend(0u32.to_le_bytes()); // content flags
-            root.extend(2u32.to_le_bytes()); // enUS
-            root.extend(42i32.to_le_bytes()); // FileDataID delta
-            root.extend(payload_content);
-            root.extend([0; 8]); // name hash
-            let root_content = md5::compute(&root).0;
-            let (root_key, root_encoded) = encode(&root);
-
-            let mut encoding = vec![b'E', b'N', 1, 16, 16, 0, 1, 0, 1];
-            encoding.extend(1u32.to_be_bytes());
-            encoding.extend(0u32.to_be_bytes());
-            encoding.push(0);
-            encoding.extend(0u32.to_be_bytes());
-            encoding.extend([0; 32]);
-            let page_start = encoding.len();
-            for (content, size, key) in [
-                (payload_content, payload.len(), payload_key),
-                (root_content, root.len(), root_key),
-            ] {
-                encoding.push(1);
-                encoding.extend((size as u64).to_be_bytes()[3..].iter());
-                encoding.extend(content);
-                encoding.extend(key);
-            }
-            encoding.resize(page_start + 1024, 0);
-            let encoding_content = md5::compute(&encoding).0;
-            let (encoding_key, encoding_encoded) = encode(&encoding);
-            let config = format!(
-                "# Build Configuration\nencoding = {} {}\nroot = {}\n",
-                format_key(&encoding_content),
-                format_key(&encoding_key),
-                format_key(&root_content)
-            );
-            let build_key = md5::compute(config.as_bytes()).0;
+            let SyntheticFixture {
+                build_key,
+                config,
+                objects,
+                payload,
+            } = synthetic_fixture();
             let build_hex = format_key(&build_key);
             let config_dir = root_dir
                 .join("Data/config")
@@ -211,11 +237,7 @@ mod tests {
             let mut index = vec![0; 24];
             index[16..20].copy_from_slice(&(3 * 18u32).to_le_bytes());
             let mut archive = Vec::new();
-            for (key, container) in [
-                (payload_key, payload_encoded),
-                (root_key, root_encoded),
-                (encoding_key, encoding_encoded),
-            ] {
+            for (key, container) in objects {
                 index.extend(&key[..9]);
                 index.push(0); // data.000
                 index.extend((archive.len() as u32).to_be_bytes());
