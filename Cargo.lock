@@ -5832,6 +5832,7 @@ version = "0.1.0"
 dependencies = [
  "bcdec_rs",
  "image",
+ "serde_json",
 ]
 
 [[package]]

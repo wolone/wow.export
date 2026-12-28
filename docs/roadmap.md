@@ -52,3 +52,5 @@ M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立
 ## M4 开发进展
 
 - 现代 M2 MD21/SFID/TXID + SKIN 静态网格解析，双重索引、geoset、UV1/2、顶点权重/关节原始数据及材质层解析；WMO V17 MOHD/GFID/MOMT + MOGP 子块、MOBA（含扩展材质 ID），逐组读取后合并索引。坐标与旧实现一致 (x,z,-y)；全部范围、数组长度、有限浮点及聚合预算校验。4 项新合成模型测试，全 workspace 26 项测试、fmt/check/Clippy 通过。后续实现实际预览、文件导出及动画/骨骼。
+
+- 静态 M2/WMO 真实 GPUI 预览已接入，CPU 有界深度缓冲绘制、旋转/缩放、较大模型采样提示；当前机器 Intel HD 3000 下先以 GPUI 图像通道运行，不宣称完整 GPU 材质/动画渲染。支持 OBJ/MTL、二进制 STL、glTF 外部缓冲及 GLB 内嵌 PNG，保留材质层元数据；可用纹理提取、缺失纹理计数、原子提交及显式覆盖。29 项 workspace 测试、真实窗口 6 资源合成 CASC（M2/SKIN/BLP/WMO 两组）旋转/缩放和所有导出通过。Khronos glTF Validator 2.0.0-dev.3.10 验证 M2 glTF/GLB 与 WMO GLB 均 0 error、0 warning（未使用 UV 信息提示）；本机未安装 Blender/UE，实际导入待补验。下一步骨骼与动画。

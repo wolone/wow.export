@@ -1,4 +1,5 @@
 //! Resource inspection, texture preview, and safe single-file export.
+use crate::model_preview::ModelPreview;
 use gpui::RenderImage;
 use image::Frame;
 use std::{
@@ -15,14 +16,23 @@ pub struct Asset {
     pub id: u32,
     pub bytes: Arc<Vec<u8>>,
     pub texture: Option<Texture>,
+    pub model: Option<ModelPreview>,
     pub preview_error: Option<String>,
 }
 
 impl Asset {
-    pub fn inspect(id: u32, bytes: Vec<u8>) -> Self {
+    pub fn inspect(id: u32, bytes: Vec<u8>, read: impl FnMut(u32) -> io::Result<Vec<u8>>) -> Self {
         let (texture, preview_error) = if bytes.starts_with(b"BLP2") {
             match Texture::decode(&bytes, 0, 15) {
                 Ok(texture) => (Some(texture), None),
+                Err(error) => (None, Some(error.to_string())),
+            }
+        } else {
+            (None, None)
+        };
+        let (model, model_error) = if bytes.starts_with(b"MD21") || bytes.starts_with(b"REVM") {
+            match ModelPreview::load(&bytes, read) {
+                Ok(model) => (Some(model), None),
                 Err(error) => (None, Some(error.to_string())),
             }
         } else {
@@ -32,7 +42,8 @@ impl Asset {
             id,
             bytes: Arc::new(bytes),
             texture,
-            preview_error,
+            model,
+            preview_error: preview_error.or(model_error),
         }
     }
 }
@@ -118,6 +129,29 @@ pub fn export(
         mask,
         overwrite,
     } = options;
+    write_atomic(path, overwrite, cancel, |file| {
+        match format {
+            ExportFormat::Raw => file.write_all(bytes)?,
+            ExportFormat::Png | ExportFormat::Webp => {
+                let rgba = Blp::parse(bytes)?.decode(level, mask)?;
+                match format {
+                    ExportFormat::Png => write_png(&rgba, file),
+                    ExportFormat::Webp => write_webp(&rgba, file),
+                    ExportFormat::Raw => unreachable!(),
+                }
+                .map_err(io::Error::other)?;
+            }
+        }
+        Ok(())
+    })
+}
+
+pub fn write_atomic(
+    path: &Path,
+    overwrite: bool,
+    cancel: &AtomicBool,
+    write: impl FnOnce(&mut std::fs::File) -> io::Result<()>,
+) -> io::Result<()> {
     let check = || {
         if cancel.load(Ordering::Relaxed) {
             Err(io::Error::new(
@@ -134,18 +168,7 @@ pub fn export(
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let mut file = tempfile::NamedTempFile::new_in(directory)?;
-    match format {
-        ExportFormat::Raw => file.write_all(bytes)?,
-        ExportFormat::Png | ExportFormat::Webp => {
-            let rgba = Blp::parse(bytes)?.decode(level, mask)?;
-            match format {
-                ExportFormat::Png => write_png(&rgba, &mut file),
-                ExportFormat::Webp => write_webp(&rgba, &mut file),
-                ExportFormat::Raw => unreachable!(),
-            }
-            .map_err(io::Error::other)?;
-        }
-    }
+    write(file.as_file_mut())?;
     file.as_file().sync_all()?;
     check()?;
     if overwrite {

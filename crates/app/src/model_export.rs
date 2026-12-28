@@ -1,0 +1,142 @@
+//! Export selected static meshes and their available diffuse textures.
+use crate::assets::write_atomic;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+};
+use wow_export_core::{
+    blp::{Blp, write_png},
+    mesh_export::{Gltf, write_mtl, write_obj, write_stl},
+    model::Mesh,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelFormat {
+    Obj,
+    Gltf,
+    Glb,
+    Stl,
+}
+
+impl ModelFormat {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Obj => "obj",
+            Self::Gltf => "gltf",
+            Self::Glb => "glb",
+            Self::Stl => "stl",
+        }
+    }
+}
+
+pub struct ModelReport {
+    pub path: PathBuf,
+    pub missing_textures: usize,
+}
+
+fn sidecar(path: &Path, bytes: &[u8], overwrite: bool, cancel: &AtomicBool) -> io::Result<()> {
+    if !overwrite
+        && path
+            .metadata()
+            .is_ok_and(|metadata| metadata.len() == bytes.len() as u64)
+        && std::fs::read(path).is_ok_and(|existing| existing == bytes)
+    {
+        return Ok(());
+    }
+    write_atomic(path, overwrite, cancel, |file| file.write_all(bytes))
+}
+
+pub fn export_model(
+    directory: &Path,
+    id: u32,
+    mesh: &Mesh,
+    format: ModelFormat,
+    overwrite: bool,
+    cancel: &AtomicBool,
+    mut read: impl FnMut(u32) -> io::Result<Vec<u8>>,
+) -> io::Result<ModelReport> {
+    let stem = format!("file_{id}");
+    let path = directory.join(format!("{stem}.{}", format.extension()));
+    if !overwrite && path.exists() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "model file already exists",
+        ));
+    }
+    let mut textures = BTreeMap::new();
+    let mut missing_textures = 0;
+    if format != ModelFormat::Stl {
+        let ids: BTreeSet<_> = mesh
+            .primitives
+            .iter()
+            .flat_map(|primitive| &primitive.materials)
+            .flat_map(|layer| &layer.texture_ids)
+            .copied()
+            .filter(|&id| id != 0)
+            .collect();
+        let mut total = 0usize;
+        for (index, id) in ids.into_iter().enumerate() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "model export cancelled",
+                ));
+            }
+            if index >= 512 || total >= 128 * 1024 * 1024 {
+                missing_textures += 1;
+                continue;
+            }
+            let result = read(id).and_then(|bytes| {
+                let image = Blp::parse(&bytes)?.decode(0, 15)?;
+                let mut png = Vec::new();
+                write_png(&image, &mut png).map_err(io::Error::other)?;
+                Ok(png)
+            });
+            match result {
+                Ok(png) if total + png.len() <= 128 * 1024 * 1024 => {
+                    total += png.len();
+                    textures.insert(id, png);
+                }
+                _ => missing_textures += 1,
+            }
+        }
+    }
+    if matches!(format, ModelFormat::Obj | ModelFormat::Gltf) {
+        for (&id, png) in &textures {
+            sidecar(
+                &directory.join(format!("texture_{id}.png")),
+                png,
+                overwrite,
+                cancel,
+            )?;
+        }
+    }
+    match format {
+        ModelFormat::Obj => {
+            let mtl = format!("{stem}.mtl");
+            let mut bytes = Vec::new();
+            write_mtl(mesh, &textures, &mut bytes)?;
+            sidecar(&directory.join(&mtl), &bytes, overwrite, cancel)?;
+            write_atomic(&path, overwrite, cancel, |file| {
+                write_obj(mesh, Some(&mtl), file)
+            })?;
+        }
+        ModelFormat::Gltf => {
+            let bin = format!("{stem}.bin");
+            let gltf = Gltf::build(mesh, &textures, Some(&bin))?;
+            sidecar(&directory.join(bin), &gltf.binary, overwrite, cancel)?;
+            write_atomic(&path, overwrite, cancel, |file| file.write_all(&gltf.json))?;
+        }
+        ModelFormat::Glb => {
+            let gltf = Gltf::build(mesh, &textures, None)?;
+            write_atomic(&path, overwrite, cancel, |file| gltf.write_glb(file))?;
+        }
+        ModelFormat::Stl => write_atomic(&path, overwrite, cancel, |file| write_stl(mesh, file))?,
+    }
+    Ok(ModelReport {
+        path,
+        missing_textures,
+    })
+}

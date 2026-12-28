@@ -1,7 +1,11 @@
 mod assets;
+mod model_export;
+mod model_preview;
 mod sources;
 
 use assets::{Asset, ExportFormat, ExportOptions, Texture};
+use model_export::ModelFormat;
+use model_preview::ModelPreview;
 
 use gpui::{
     App, Bounds, Context, FocusHandle, KeyBinding, KeyDownEvent, ObjectFit, PathPromptOptions,
@@ -403,9 +407,9 @@ impl SourceView {
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    build
-                        .read_file(id, locale, &token)
-                        .map(|bytes| Asset::inspect(id, bytes))
+                    build.read_file(id, locale, &token).map(|bytes| {
+                        Asset::inspect(id, bytes, |child| build.read_file(child, locale, &token))
+                    })
                 })
                 .await;
             this.update(cx, |view, cx| {
@@ -425,8 +429,13 @@ impl SourceView {
     }
 
     fn clear_inspection(&mut self) {
-        if let Some(texture) = self.inspected.take().and_then(|asset| asset.texture) {
-            self.retired_images.push(texture.image);
+        if let Some(asset) = self.inspected.take() {
+            if let Some(texture) = asset.texture {
+                self.retired_images.push(texture.image);
+            }
+            if let Some(model) = asset.model {
+                self.retired_images.push(model.image);
+            }
         }
         self.export_status = None;
     }
@@ -464,6 +473,195 @@ impl SourceView {
             })
             .ok();
         }));
+    }
+
+    fn change_model(&mut self, yaw: i32, zoom: f32, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        let Some(asset) = &self.inspected else {
+            return;
+        };
+        let Some(model) = &asset.model else {
+            return;
+        };
+        let mesh = model.mesh.clone();
+        let id = asset.id;
+        self.loading = true;
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let model = cx
+                .background_spawn(async move { ModelPreview::new(mesh, yaw, zoom) })
+                .await;
+            this.update(cx, |view, cx| {
+                view.loading = false;
+                if let Some(asset) = view.inspected.as_mut().filter(|asset| asset.id == id)
+                    && let Some(old) = asset.model.replace(model)
+                {
+                    view.retired_images.push(old.image);
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn export_model(
+        &mut self,
+        format: ModelFormat,
+        directory: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.loading {
+            return;
+        }
+        let Some(asset) = &self.inspected else {
+            return;
+        };
+        let Some(model) = &asset.model else {
+            return;
+        };
+        let Some(build) = self.active_build.clone() else {
+            return;
+        };
+        let mesh = model.mesh.clone();
+        let id = asset.id;
+        let locale = self.locale;
+        let overwrite = self.overwrite;
+        let token = Arc::new(AtomicBool::new(false));
+        self.cancel_token = Some(token.clone());
+        let receiver = directory.is_none().then(|| {
+            cx.prompt_for_paths(PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Select model export directory".into()),
+            })
+        });
+        self.loading = true;
+        self.export_status = None;
+        self.error = None;
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let picked = match receiver {
+                Some(receiver) => match receiver.await {
+                    Ok(Ok(Some(paths))) => Ok(paths.into_iter().next()),
+                    Ok(Ok(None)) => Ok(None),
+                    Ok(Err(error)) => Err(error.to_string()),
+                    Err(error) => Err(error.to_string()),
+                },
+                None => Ok(directory),
+            };
+            let result = match picked {
+                Ok(Some(path)) => {
+                    cx.background_spawn(async move {
+                        model_export::export_model(
+                            &path,
+                            id,
+                            &mesh,
+                            format,
+                            overwrite,
+                            &token,
+                            |id| build.read_file(id, locale, &token),
+                        )
+                        .map(Some)
+                        .map_err(|error| error.to_string())
+                    })
+                    .await
+                }
+                Ok(None) => Ok(None),
+                Err(error) => Err(error),
+            };
+            this.update(cx, |view, cx| {
+                view.loading = false;
+                view.cancel_token = None;
+                match result {
+                    Ok(Some(report)) => {
+                        view.export_status = Some(format!(
+                            "Exported {} | Missing textures: {}",
+                            report.path.display(),
+                            report.missing_textures
+                        ))
+                    }
+                    Ok(None) => {}
+                    Err(error) => view.error = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn model_controls(&self, model: &ModelPreview, cx: &mut Context<Self>) -> impl IntoElement {
+        let (yaw, zoom) = (model.yaw, model.zoom);
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().text_sm().child(format!(
+                "Static mesh | {} vertices | {} triangles | {} groups{}",
+                model.mesh.vertices.len(),
+                model.mesh.triangle_count(),
+                model.mesh.primitives.len(),
+                if model.limited {
+                    " | Bounded preview"
+                } else {
+                    ""
+                }
+            )))
+            .child(
+                div().flex().flex_wrap().gap_1().children(
+                    [
+                        ("Rotate -", yaw - 15, zoom),
+                        ("Rotate +", yaw + 15, zoom),
+                        ("Zoom -", yaw, zoom / 1.25),
+                        ("Zoom +", yaw, zoom * 1.25),
+                        ("Reset", 0, 1.),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (label, yaw, zoom))| {
+                        div()
+                            .id(("model-camera", i))
+                            .role(Role::Button)
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgb(0x343c46))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.change_model(yaw.rem_euclid(360), zoom, cx)
+                            }))
+                            .child(label)
+                    }),
+                ),
+            )
+            .child(
+                div().flex().flex_wrap().gap_1().children(
+                    [
+                        (ModelFormat::Obj, "OBJ/MTL"),
+                        (ModelFormat::Gltf, "glTF"),
+                        (ModelFormat::Glb, "GLB"),
+                        (ModelFormat::Stl, "STL"),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (format, label))| {
+                        div()
+                            .id(("model-export", i))
+                            .role(Role::Button)
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgb(0x315e86))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.export_model(format, None, cx)
+                            }))
+                            .child(label)
+                    }),
+                ),
+            )
     }
 
     fn export_asset(
@@ -930,6 +1128,15 @@ impl SourceView {
             .p_2()
             .rounded_md()
             .bg(rgb(0x222a34))
+            .when_some(asset.model.as_ref(), |panel, model| {
+                panel.child(
+                    img(model.image.clone())
+                        .w(px(184.))
+                        .h(px(184.))
+                        .object_fit(ObjectFit::Contain)
+                        .bg(rgb(0x111820)),
+                )
+            })
             .when_some(asset.texture.as_ref(), |panel, texture| {
                 panel.child(
                     img(texture.image.clone())
@@ -975,6 +1182,9 @@ impl SourceView {
                                     ))
                             }),
                     )
+                    .when_some(asset.model.as_ref(), |panel, model| {
+                        panel.child(self.model_controls(model, cx))
+                    })
                     .when_some(asset.texture.as_ref(), |panel, texture| {
                         let (level, mask, mips) = (texture.level, texture.mask, texture.mips);
                         panel
@@ -1552,6 +1762,7 @@ fn verify_source(
     cx: &mut Context<SourceView>,
     verify_build: bool,
     verify_texture: bool,
+    model_output: Option<PathBuf>,
 ) {
     cx.spawn_in(window, async move |this, cx| {
         let mut started_build = false;
@@ -1560,6 +1771,7 @@ fn verify_source(
         let mut attempted_listfile = false;
         let mut attempted_search = false;
         let mut texture_step = 0;
+        let mut model_step = 0;
         let output = verify_texture.then(|| tempfile::tempdir().expect("smoke output directory"));
         for _ in 0..30 {
             cx.background_executor()
@@ -1685,6 +1897,51 @@ fn verify_source(
                         texture_step += 1;
                         if texture_step <= 7 { return false; }
                     }
+                    if let Some(path) = model_output.as_ref() {
+                        let asset = view.inspected.as_ref().expect("inspected model");
+                        let model = asset.model.as_ref().expect("decoded model preview");
+                        match model_step {
+                            0 => {
+                                assert_eq!((model.mesh.vertices.len(),model.mesh.triangle_count()),(3,1));
+                                view.change_model(45,1.25,_cx);
+                            }
+                            1 => {
+                                assert_eq!((model.yaw,model.zoom),(45,1.25));
+                                view.export_model(ModelFormat::Obj,Some(path.clone()),_cx);
+                            }
+                            2 => {
+                                assert!(std::fs::read_to_string(path.join("file_42.obj")).unwrap().contains("f 1/1/1 2/2/2 3/3/3"));
+                                assert!(std::fs::read_to_string(path.join("file_42.mtl")).unwrap().contains("texture_44.png"));
+                                assert_eq!(image::open(path.join("texture_44.png")).unwrap().to_rgba8().as_raw(),&[230,20,10,255]);
+                                view.export_model(ModelFormat::Gltf,Some(path.clone()),_cx);
+                            }
+                            3 => {
+                                assert!(path.join("file_42.gltf").is_file() && path.join("file_42.bin").is_file());
+                                view.export_model(ModelFormat::Glb,Some(path.clone()),_cx);
+                            }
+                            4 => {
+                                assert_eq!(&std::fs::read(path.join("file_42.glb")).unwrap()[..4],b"glTF");
+                                view.export_model(ModelFormat::Stl,Some(path.clone()),_cx);
+                            }
+                            5 => {
+                                assert_eq!(std::fs::read(path.join("file_42.stl")).unwrap().len(),134);
+                                view.inspect_resource(45,_cx);
+                            }
+                            6 => {
+                                assert_eq!(asset.id,45);
+                                assert_eq!((model.mesh.vertices.len(),model.mesh.triangle_count()),(6,2));
+                                view.export_model(ModelFormat::Glb,Some(path.clone()),_cx);
+                            }
+                            _ => {
+                                assert_eq!(&std::fs::read(path.join("file_45.glb")).unwrap()[..4],b"glTF");
+                                assert!(view.export_status.as_deref().unwrap().contains("Missing textures: 0"));
+                                println!("MODEL SMOKE PASS: M2 and WMO preview, rotate/zoom, OBJ/MTL, glTF, GLB, STL and texture output");
+                            }
+                        }
+                        model_step += 1;
+                        if model_step <= 7 { return false; }
+                    }
+
                     println!(
                         "BUILD SMOKE PASS: {} resources, inspected {:?}, listfile filter {:?}",
                         view.resource_ids.len(),
@@ -1717,10 +1974,21 @@ fn main() {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
     let texture_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-texture"));
-    let build_smoke =
-        texture_smoke || first.as_deref() == Some(std::ffi::OsStr::new("--smoke-build"));
+    let model_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-model"));
+    let build_smoke = model_smoke
+        || texture_smoke
+        || first.as_deref() == Some(std::ffi::OsStr::new("--smoke-build"));
     let smoke = build_smoke || first.as_deref() == Some(std::ffi::OsStr::new("--smoke-source"));
     let installation = if smoke { args.next() } else { first }.map(PathBuf::from);
+    let model_output = if model_smoke {
+        args.next().map(PathBuf::from)
+    } else {
+        None
+    };
+    if model_smoke && model_output.as_ref().is_none_or(|path| !path.is_dir()) {
+        eprintln!("Usage: wow-export-app --smoke-model <installation> <existing-empty-output-dir>");
+        std::process::exit(2);
+    }
     if smoke && installation.is_none() {
         eprintln!("Usage: wow-export-app --smoke-source <installation>");
         std::process::exit(2);
@@ -1750,7 +2018,7 @@ fn main() {
                             view.load_installation(Some(path), cx);
                         }
                         if smoke {
-                            verify_source(window, cx, build_smoke, texture_smoke);
+                            verify_source(window, cx, build_smoke, texture_smoke, model_output);
                         }
                         view
                     })
