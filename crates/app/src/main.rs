@@ -3,8 +3,26 @@ use gpui::{
     TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, rgb, size,
 };
 use gpui_platform::application;
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 use wow_export_core::{BuildInfo, read_build_info};
+use wow_export_storage::{build::LocalBuild, local::parse_key};
+
+const PAGE_SIZE: usize = 80;
+const LOCALES: [(u32, &str); 13] = [
+    (0x2, "enUS"),
+    (0x4, "koKR"),
+    (0x10, "frFR"),
+    (0x20, "deDE"),
+    (0x40, "zhCN"),
+    (0x80, "esES"),
+    (0x100, "zhTW"),
+    (0x200, "enGB"),
+    (0x1000, "esMX"),
+    (0x2000, "ruRU"),
+    (0x4000, "ptBR"),
+    (0x8000, "itIT"),
+    (0x10000, "ptPT"),
+];
 
 actions!(wow_export, [OpenInstallation, CancelLoad]);
 
@@ -15,6 +33,11 @@ struct SourceView {
     error: Option<String>,
     loading: bool,
     task: Option<gpui::Task<()>>,
+    local_build: Option<Arc<LocalBuild>>,
+    locale: u32,
+    resource_ids: Vec<u32>,
+    page: usize,
+    inspected: Option<(u32, usize)>,
 }
 
 impl SourceView {
@@ -28,6 +51,11 @@ impl SourceView {
             error: None,
             loading: false,
             task: None,
+            local_build: None,
+            locale: 2,
+            resource_ids: Vec::new(),
+            page: 0,
+            inspected: None,
         }
     }
 
@@ -77,6 +105,10 @@ impl SourceView {
                     Ok(Some((path, builds))) => {
                         view.installation = Some(path);
                         view.builds = builds;
+                        view.local_build = None;
+                        view.resource_ids.clear();
+                        view.page = 0;
+                        view.inspected = None;
                         view.error = None;
                     }
                     Ok(None) => {}
@@ -86,6 +118,252 @@ impl SourceView {
             })
             .ok();
         }));
+    }
+
+    fn load_build(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        let Some(path) = self.installation.clone() else {
+            return;
+        };
+        let Some(key) = self
+            .builds
+            .get(index)
+            .and_then(|build| build.build_key.clone())
+        else {
+            self.error = Some("Selected build has no Build Key in .build.info".into());
+            cx.notify();
+            return;
+        };
+        self.loading = true;
+        self.error = None;
+        let locale = self.locale;
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let key = parse_key(&key)?;
+                    let build =
+                        Arc::new(LocalBuild::open(&path, key, 4_000_000, 256 * 1024 * 1024)?);
+                    let ids = build.file_ids(locale);
+                    Ok::<_, std::io::Error>((build, ids))
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                view.loading = false;
+                match result {
+                    Ok((build, ids)) => {
+                        view.local_build = Some(build);
+                        view.resource_ids = ids;
+                        view.page = 0;
+                        view.inspected = None;
+                    }
+                    Err(error) => view.error = Some(error.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn select_locale(&mut self, locale: u32, cx: &mut Context<Self>) {
+        if self.loading || self.locale == locale {
+            return;
+        }
+        let Some(build) = self.local_build.clone() else {
+            return;
+        };
+        self.loading = true;
+        self.error = None;
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let ids = cx
+                .background_spawn(async move { build.file_ids(locale) })
+                .await;
+            this.update(cx, |view, cx| {
+                view.loading = false;
+                view.locale = locale;
+                view.resource_ids = ids;
+                view.page = 0;
+                view.inspected = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn inspect_resource(&mut self, id: u32, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        let Some(build) = self.local_build.clone() else {
+            return;
+        };
+        let locale = self.locale;
+        self.loading = true;
+        self.error = None;
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    build
+                        .read_file(id, locale, 128 * 1024 * 1024, 128 * 1024 * 1024)
+                        .map(|bytes| bytes.len())
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                view.loading = false;
+                match result {
+                    Ok(size) => view.inspected = Some((id, size)),
+                    Err(error) => view.error = Some(error.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn return_to_builds(&mut self, cx: &mut Context<Self>) {
+        self.cancel(cx);
+        self.local_build = None;
+        self.resource_ids.clear();
+        self.inspected = None;
+        self.error = None;
+        self.page = 0;
+        cx.notify();
+    }
+
+    fn resource_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let pages = self.resource_ids.len().div_ceil(PAGE_SIZE).max(1);
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .id("back-builds")
+                            .role(Role::Button)
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .bg(rgb(0x343c46))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|view, _, _, cx| view.return_to_builds(cx)))
+                            .child("Back to builds"),
+                    )
+                    .child(format!("{} FileDataIDs", self.resource_ids.len())),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(LOCALES.into_iter().map(|(mask, name)| {
+                        div()
+                            .id(("locale", mask as usize))
+                            .role(Role::Button)
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgb(if self.locale == mask {
+                                0x315e86
+                            } else {
+                                0x343c46
+                            }))
+                            .cursor_pointer()
+                            .on_click(
+                                cx.listener(move |view, _, _, cx| view.select_locale(mask, cx)),
+                            )
+                            .child(name)
+                    })),
+            )
+            .when_some(self.inspected, |panel, (id, bytes)| {
+                panel.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0x7dc9a2))
+                        .child(format!("Verified FileDataID {id} · {bytes} decoded bytes")),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("previous-page")
+                            .role(Role::Button)
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgb(0x343c46))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.page = view.page.saturating_sub(1);
+                                cx.notify();
+                            }))
+                            .child("Previous"),
+                    )
+                    .child(format!("Page {} / {pages}", self.page + 1))
+                    .child(
+                        div()
+                            .id("next-page")
+                            .role(Role::Button)
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgb(0x343c46))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                if view.page + 1 < view.resource_ids.len().div_ceil(PAGE_SIZE) {
+                                    view.page += 1;
+                                }
+                                cx.notify();
+                            }))
+                            .child("Next"),
+                    ),
+            )
+            .child(
+                div()
+                    .id("resource-list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(
+                        self.resource_ids
+                            .iter()
+                            .skip(self.page * PAGE_SIZE)
+                            .take(PAGE_SIZE)
+                            .copied()
+                            .map(|id| {
+                                div()
+                                    .id(("resource", id as usize))
+                                    .role(Role::Button)
+                                    .py_2()
+                                    .px_3()
+                                    .rounded_md()
+                                    .bg(rgb(0x222a34))
+                                    .hover(|style| style.bg(rgb(0x315e86)))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.inspect_resource(id, cx)
+                                    }))
+                                    .child(format!("FileDataID {id}  ·  Inspect"))
+                            }),
+                    ),
+            )
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
@@ -99,9 +377,11 @@ impl SourceView {
 impl Render for SourceView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = if self.loading {
-            "Reading installation metadata…"
+            "Reading source or resource metadata…"
+        } else if self.local_build.is_some() {
+            "Local CASC resource catalog loaded"
         } else if self.installation.is_some() {
-            "Build metadata loaded · Archives not loaded"
+            "Build metadata loaded · Choose a build to read archives"
         } else {
             "Select an installation to begin"
         };
@@ -216,32 +496,45 @@ impl Render for SourceView {
                                 .child(error.clone()),
                         )
                     })
-                    .child(
-                        div()
-                            .id("build-list")
-                            .flex_1()
-                            .overflow_y_scroll()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .children(self.builds.iter().map(|build| {
-                                div()
-                                    .p_3()
-                                    .rounded_md()
-                                    .bg(rgb(0x222a34))
-                                    .flex()
-                                    .gap_4()
-                                    .child(build.product.clone())
-                                    .child(build.version.clone())
-                            })),
-                    ),
+                    .when(self.local_build.is_none(), |panel| {
+                        panel.child(
+                            div()
+                                .id("build-list")
+                                .flex_1()
+                                .overflow_y_scroll()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .children(self.builds.iter().enumerate().map(|(index, build)| {
+                                    div()
+                                        .id(("build", index))
+                                        .role(Role::Button)
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |view, _, _, cx| {
+                                            view.load_build(index, cx)
+                                        }))
+                                        .p_3()
+                                        .rounded_md()
+                                        .bg(rgb(0x222a34))
+                                        .flex()
+                                        .gap_4()
+                                        .child(build.product.clone())
+                                        .child(build.version.clone())
+                                })),
+                        )
+                    })
+                    .when(self.local_build.is_some(), |panel| {
+                        panel.child(self.resource_panel(cx))
+                    }),
             )
     }
 }
 
-fn verify_source(window: &mut Window, cx: &mut Context<SourceView>) {
+fn verify_source(window: &mut Window, cx: &mut Context<SourceView>, verify_build: bool) {
     cx.spawn_in(window, async move |this, cx| {
-        for _ in 0..10 {
+        let mut started_build = false;
+        let mut started_inspect = false;
+        for _ in 0..30 {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(1))
                 .await;
@@ -253,7 +546,33 @@ fn verify_source(window: &mut Window, cx: &mut Context<SourceView>) {
                     eprintln!("SOURCE SMOKE FAIL: {:?}", view.error);
                     std::process::exit(1);
                 }
-                println!("SOURCE SMOKE PASS: {} builds loaded", view.builds.len());
+                if verify_build {
+                    if !started_build {
+                        started_build = true;
+                        view.load_build(0, _cx);
+                        return false;
+                    }
+                    if view.local_build.is_none() || view.resource_ids.is_empty() {
+                        eprintln!("BUILD SMOKE FAIL: {:?}", view.error);
+                        std::process::exit(1);
+                    }
+                    if !started_inspect {
+                        started_inspect = true;
+                        view.inspect_resource(view.resource_ids[0], _cx);
+                        return false;
+                    }
+                    if view.inspected.is_none() {
+                        eprintln!("BUILD SMOKE FAIL: {:?}", view.error);
+                        std::process::exit(1);
+                    }
+                    println!(
+                        "BUILD SMOKE PASS: {} resources, inspected {:?}",
+                        view.resource_ids.len(),
+                        view.inspected
+                    );
+                } else {
+                    println!("SOURCE SMOKE PASS: {} builds loaded", view.builds.len());
+                }
                 window.remove_window();
                 true
             }) {
@@ -274,7 +593,8 @@ fn verify_source(window: &mut Window, cx: &mut Context<SourceView>) {
 fn main() {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
-    let smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-source"));
+    let build_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-build"));
+    let smoke = build_smoke || first.as_deref() == Some(std::ffi::OsStr::new("--smoke-source"));
     let installation = if smoke { args.next() } else { first }.map(PathBuf::from);
     if smoke && installation.is_none() {
         eprintln!("Usage: wow-export-app --smoke-source <installation>");
@@ -305,7 +625,7 @@ fn main() {
                             view.load_installation(Some(path), cx);
                         }
                         if smoke {
-                            verify_source(window, cx);
+                            verify_source(window, cx, build_smoke);
                         }
                         view
                     })

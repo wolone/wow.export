@@ -77,3 +77,7 @@ M1 增加独立 Rust workflow（不破坏 .github/workflows 下旧构建）；Wi
 - `cargo build -p wow-export-app --release --offline --locked` 成功，首轮完整优化编译耗时 23m38s，增量复查 1.47s。
 - `target/release/wow-export-app.exe --smoke-source target/smoke-installation` 实际返回 SOURCE SMOKE PASS: 2 builds loaded，退出码 0；发布 exe 大小 12,940,288 bytes。
 - M1 基础目标达到，M2 已自动推进。未承诺真正 3D GPU 渲染或跨 DPI/中文 IME 普遍兼容；这些作为后续真实控件和模型的验收要求。
+
+### M2 本地读取窗口验收
+
+`cargo run -p wow-export-app --offline --locked -- --smoke-build target/smoke-casc` 使用仓库 target 下的可丢弃合成客户端。实际窗口 `BUILD SMOKE PASS: 1 resources, inspected Some((42, 21))`，退出码 0。支持从 .build.info 选择 Build Key，13 locale 筛选，80 条每页的 FileDataID 列表，点击资源后台读取并验证内容键；文件名与原始导出将在随后接入。实际客户端目录尚未取得，合成链路不等于真实版本兼容。

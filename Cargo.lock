@@ -5622,6 +5622,7 @@ dependencies = [
  "gpui_platform",
  "image",
  "wow-export-core",
+ "wow-export-storage",
 ]
 
 [[package]]

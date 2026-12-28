@@ -11,6 +11,10 @@ const MAX_BUILD_INFO_BYTES: u64 = 1024 * 1024;
 pub struct BuildInfo {
     pub product: String,
     pub version: String,
+    /// Optional full hexadecimal build configuration key.
+    pub build_key: Option<String>,
+    /// Optional full hexadecimal CDN configuration key.
+    pub cdn_key: Option<String>,
 }
 
 /// Read only the installation's .build.info, not the game archives.
@@ -43,6 +47,8 @@ pub fn parse_build_info(contents: &str) -> io::Result<Vec<BuildInfo>> {
     };
     let product = column("Product")?;
     let version = column("Version")?;
+    let build_key = fields.iter().position(|field| *field == "Build Key");
+    let cdn_key = fields.iter().position(|field| *field == "CDN Key");
 
     let mut builds = Vec::new();
     for line in lines.filter(|line| !line.trim().is_empty() && !line.starts_with('#')) {
@@ -56,6 +62,14 @@ pub fn parse_build_info(contents: &str) -> io::Result<Vec<BuildInfo>> {
         builds.push(BuildInfo {
             product: values[product].trim().to_owned(),
             version: values[version].trim().to_owned(),
+            build_key: build_key
+                .map(|index| values[index].trim())
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned),
+            cdn_key: cdn_key
+                .map(|index| values[index].trim())
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned),
         });
     }
     if builds.is_empty() {
@@ -80,13 +94,26 @@ mod tests {
             [
                 BuildInfo {
                     product: "wow".into(),
-                    version: "11.2.0.12345".into()
+                    version: "11.2.0.12345".into(),
+                    build_key: None,
+                    cdn_key: None
                 },
                 BuildInfo {
                     product: "wow_classic".into(),
-                    version: "4.4.2.12345".into()
+                    version: "4.4.2.12345".into(),
+                    build_key: None,
+                    cdn_key: None
                 },
             ],
+        );
+        let with_keys = parse_build_info("Product|Version|Build Key!HEX:16|CDN Key!HEX:16\nwow|1.0|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").unwrap();
+        assert_eq!(
+            with_keys[0].build_key.as_deref(),
+            Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        );
+        assert_eq!(
+            with_keys[0].cdn_key.as_deref(),
+            Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
         );
         for malformed in [
             "",
