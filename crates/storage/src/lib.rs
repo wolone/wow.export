@@ -3,6 +3,7 @@
 pub mod build;
 pub mod listfile;
 pub mod local;
+pub mod remote;
 pub mod tables;
 
 use flate2::read::ZlibDecoder;
