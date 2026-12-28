@@ -18,6 +18,7 @@ use wow_export_storage::{
     build::LocalBuild,
     listfile::{Listfile, filter_ids},
     local::parse_key,
+    tact::TactKeys,
 };
 
 const PAGE_SIZE: usize = 80;
@@ -53,6 +54,7 @@ struct SourceView {
     remote_product: &'static str,
     remote_region: &'static str,
     remote_summary: Option<String>,
+    tact_keys: Option<Arc<TactKeys>>,
     locale: u32,
     resource_ids: Arc<Vec<u32>>,
     listfile: Option<Arc<Listfile>>,
@@ -80,6 +82,7 @@ impl SourceView {
             remote_product: "wow",
             remote_region: "us",
             remote_summary: None,
+            tact_keys: None,
             locale: 2,
             resource_ids: Arc::new(Vec::new()),
             listfile: None,
@@ -155,6 +158,56 @@ impl SourceView {
         }));
     }
 
+    fn load_tact_keys(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        let receiver = path.is_none().then(|| {
+            cx.prompt_for_paths(PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some("Import local TACT keys".into()),
+            })
+        });
+        self.loading = true;
+        self.error = None;
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let picked = match receiver {
+                Some(receiver) => match receiver.await {
+                    Ok(Ok(Some(paths))) => Ok(paths.into_iter().next()),
+                    Ok(Ok(None)) => Ok(None),
+                    Ok(Err(error)) => Err(error.to_string()),
+                    Err(error) => Err(error.to_string()),
+                },
+                None => Ok(path),
+            };
+            let result = match picked {
+                Ok(Some(path)) => {
+                    cx.background_spawn(async move {
+                        TactKeys::read(&path)
+                            .map(|keys| Some(Arc::new(keys)))
+                            .map_err(|error| error.to_string())
+                    })
+                    .await
+                }
+                Ok(None) => Ok(None),
+                Err(error) => Err(error),
+            };
+            this.update(cx, |view, cx| {
+                view.loading = false;
+                match result {
+                    Ok(Some(keys)) => view.tact_keys = Some(keys),
+                    Ok(None) => {}
+                    Err(error) => view.error = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
     fn load_build(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.loading {
             return;
@@ -174,16 +227,18 @@ impl SourceView {
         self.loading = true;
         self.error = None;
         let locale = self.locale;
+        let keys = self.tact_keys.clone();
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
                     let key = parse_key(&key)?;
-                    let build = ActiveBuild::Local(Arc::new(LocalBuild::open(
+                    let build = ActiveBuild::Local(Arc::new(LocalBuild::open_with_keys(
                         &path,
                         key,
                         4_000_000,
                         256 * 1024 * 1024,
+                        keys,
                     )?));
                     let ids = build.file_ids(locale)?;
                     Ok::<_, std::io::Error>((build, ids))
@@ -213,6 +268,7 @@ impl SourceView {
         }
         let product = self.remote_product;
         let region = self.remote_region;
+        let keys = self.tact_keys.clone();
         let locale = self.locale;
         let token = Arc::new(AtomicBool::new(false));
         self.cancel_token = Some(token.clone());
@@ -222,7 +278,7 @@ impl SourceView {
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    let (build, summary) = ActiveBuild::remote(product, region, &token)?;
+                    let (build, summary) = ActiveBuild::remote(product, region, &token, keys)?;
                     let ids = build.file_ids(locale)?;
                     Ok::<_, std::io::Error>((build, summary, ids))
                 })
@@ -864,7 +920,34 @@ impl Render for SourceView {
                         panel.child(div().text_sm().child(summary.clone()))
                     })
                     .when(self.active_build.is_none(), |panel| {
-                        panel.child(self.remote_panel(cx))
+                        panel
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .id("import-tact")
+                                            .role(Role::Button)
+                                            .px_3()
+                                            .py_2()
+                                            .rounded_md()
+                                            .bg(rgb(0x343c46))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|view, _, _, cx| {
+                                                view.load_tact_keys(None, cx)
+                                            }))
+                                            .child("Import TACT keys"),
+                                    )
+                                    .child(div().text_sm().child(
+                                        self.tact_keys.as_ref().map_or_else(
+                                            || "No local keys".to_owned(),
+                                            |keys| format!("{} local keys", keys.count()),
+                                        ),
+                                    )),
+                            )
+                            .child(self.remote_panel(cx))
                     })
                     .when_some(self.installation.as_ref(), |panel, path| {
                         panel.child(div().text_sm().child(path.display().to_string()))
@@ -915,6 +998,7 @@ impl Render for SourceView {
 fn verify_source(window: &mut Window, cx: &mut Context<SourceView>, verify_build: bool) {
     cx.spawn_in(window, async move |this, cx| {
         let mut started_build = false;
+        let mut attempted_keys = false;
         let mut started_inspect = false;
         let mut attempted_listfile = false;
         let mut attempted_search = false;
@@ -931,6 +1015,18 @@ fn verify_source(window: &mut Window, cx: &mut Context<SourceView>, verify_build
                     std::process::exit(1);
                 }
                 if verify_build {
+                    if !attempted_keys {
+                        attempted_keys = true;
+                        if let Some(path) = view
+                            .installation
+                            .as_ref()
+                            .map(|path| path.join("tact-keys.txt"))
+                            .filter(|path| path.is_file())
+                        {
+                            view.load_tact_keys(Some(path), _cx);
+                            return false;
+                        }
+                    }
                     if !started_build {
                         started_build = true;
                         view.load_build(0, _cx);

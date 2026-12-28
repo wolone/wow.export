@@ -4,9 +4,10 @@ use crate::{
     invalid,
     local::{Key, LocalCasc, parse_key},
     tables::{EncodingEntry, RootTable, parse_encoding, parse_root},
+    tact::TactKeys,
     verify_md5,
 };
-use std::{collections::HashMap, io, path::Path};
+use std::{collections::HashMap, io, path::Path, sync::Arc};
 
 pub(crate) type EncodingTable = HashMap<Key, EncodingEntry>;
 
@@ -26,7 +27,24 @@ impl LocalBuild {
         max_entries: usize,
         max_metadata_size: usize,
     ) -> io::Result<Self> {
-        let storage = LocalCasc::open(installation, max_entries)?;
+        Self::open_with_keys(
+            installation,
+            build_key,
+            max_entries,
+            max_metadata_size,
+            None,
+        )
+    }
+
+    /// Load a local build using explicitly imported TACT keys when needed.
+    pub fn open_with_keys(
+        installation: &Path,
+        build_key: Key,
+        max_entries: usize,
+        max_metadata_size: usize,
+        keys: Option<Arc<TactKeys>>,
+    ) -> io::Result<Self> {
+        let storage = LocalCasc::open(installation, max_entries)?.with_keys(keys);
         let config = storage.read_config(build_key)?;
         let (encoding, root) = load_tables(
             &config,

@@ -10,6 +10,7 @@ use std::{
 use wow_export_storage::{
     build::LocalBuild,
     remote::{CdnCache, RemoteBuild, RemoteSelection},
+    tact::TactKeys,
 };
 
 pub const REGIONS: [&str; 5] = ["us", "eu", "cn", "kr", "tw"];
@@ -35,7 +36,12 @@ pub enum ActiveBuild {
 }
 
 impl ActiveBuild {
-    pub fn remote(product: &str, region: &str, cancel: &AtomicBool) -> io::Result<(Self, String)> {
+    pub fn remote(
+        product: &str,
+        region: &str,
+        cancel: &AtomicBool,
+        keys: Option<Arc<TactKeys>>,
+    ) -> io::Result<(Self, String)> {
         let selection = RemoteSelection::discover(product, region)?;
         if cancel.load(Ordering::Relaxed) {
             return Err(io::Error::new(
@@ -53,7 +59,14 @@ impl ActiveBuild {
                 .join("casc");
             CdnCache::open(&dir, 2 * 1024 * 1024 * 1024).ok()
         });
-        let build = RemoteBuild::open(selection, cache, 4_000_000, 256 * 1024 * 1024, cancel)?;
+        let build = RemoteBuild::open_with_keys(
+            selection,
+            cache,
+            4_000_000,
+            256 * 1024 * 1024,
+            cancel,
+            keys,
+        )?;
         Ok((Self::Remote(Arc::new(Mutex::new(build))), summary))
     }
 

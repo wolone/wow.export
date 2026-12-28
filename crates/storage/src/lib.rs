@@ -5,9 +5,11 @@ pub mod listfile;
 pub mod local;
 pub mod remote;
 pub mod tables;
+pub mod tact;
 
 use flate2::read::ZlibDecoder;
 use std::io::{self, Read};
+use tact::TactKeys;
 
 /// Decode a BLTE file, checking the encoding key, optional chunk hashes and
 /// decoded sizes. The caller supplies a ceiling on total decoded bytes.
@@ -15,6 +17,25 @@ pub fn decode_blte(
     input: &[u8],
     encoding_key: [u8; 16],
     max_decoded_size: usize,
+) -> io::Result<Vec<u8>> {
+    decode_blte_internal(input, encoding_key, max_decoded_size, None)
+}
+
+/// Decode encrypted BLTE using explicitly imported key material.
+pub fn decode_blte_with_keys(
+    input: &[u8],
+    encoding_key: [u8; 16],
+    max_decoded_size: usize,
+    keys: &TactKeys,
+) -> io::Result<Vec<u8>> {
+    decode_blte_internal(input, encoding_key, max_decoded_size, Some(keys))
+}
+
+pub(crate) fn decode_blte_internal(
+    input: &[u8],
+    encoding_key: [u8; 16],
+    max_decoded_size: usize,
+    keys: Option<&TactKeys>,
 ) -> io::Result<Vec<u8>> {
     if input.get(..4) != Some(b"BLTE") {
         return Err(invalid("invalid BLTE magic"));
@@ -27,7 +48,7 @@ pub fn decode_blte(
     let mut output = Vec::new();
     if header_size == 0 {
         verify_md5(input, encoding_key)?;
-        append_chunk(&input[8..], None, max_decoded_size, &mut output)?;
+        append_chunk(&input[8..], None, max_decoded_size, &mut output, 0, keys)?;
         return Ok(output);
     }
 
@@ -47,7 +68,7 @@ pub fn decode_blte(
     verify_md5(header, encoding_key)?;
 
     let mut offset = header_size;
-    for entry in header[12..].as_chunks::<24>().0 {
+    for (index, entry) in header[12..].as_chunks::<24>().0.iter().enumerate() {
         let compressed = be_size(&entry[..4])?;
         let decoded = be_size(&entry[4..8])?;
         let key: [u8; 16] = entry[8..24]
@@ -66,7 +87,14 @@ pub fn decode_blte(
         let remaining = max_decoded_size
             .checked_sub(output.len())
             .ok_or_else(|| invalid("BLTE output exceeds limit"))?;
-        append_chunk(block, Some(decoded), remaining, &mut output)?;
+        append_chunk(
+            block,
+            Some(decoded),
+            remaining,
+            &mut output,
+            index as u32,
+            keys,
+        )?;
         offset = end;
     }
     if offset != input.len() {
@@ -80,7 +108,22 @@ fn append_chunk(
     expected: Option<usize>,
     budget: usize,
     destination: &mut Vec<u8>,
+    chunk_index: u32,
+    keys: Option<&TactKeys>,
 ) -> io::Result<()> {
+    let decrypted;
+    let block = if let Some(payload) = block.strip_prefix(b"E") {
+        let keys = keys.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::Unsupported,
+                "encrypted BLTE requires imported TACT keys",
+            )
+        })?;
+        decrypted = keys.decrypt_chunk(payload, chunk_index)?;
+        decrypted.as_slice()
+    } else {
+        block
+    };
     let (&mode, payload) = block
         .split_first()
         .ok_or_else(|| invalid("empty BLTE chunk"))?;
@@ -104,7 +147,7 @@ fn append_chunk(
         b'E' => {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                "encrypted BLTE requires TACT key support",
+                "nested encrypted BLTE blocks are unsupported",
             ));
         }
         b'F' => {

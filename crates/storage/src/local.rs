@@ -1,11 +1,12 @@
 //! Local CASC journal indexes and archive reads, independent of UI.
 
-use crate::{decode_blte, invalid, verify_md5};
+use crate::{decode_blte_internal, invalid, tact::TactKeys, verify_md5};
 use std::{
     collections::HashMap,
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 /// Full 16-byte CASC content or encoding checksum.
@@ -26,6 +27,7 @@ struct Location {
 pub struct LocalCasc {
     data: PathBuf,
     indexes: HashMap<[u8; 9], Vec<Location>>,
+    keys: Option<Arc<TactKeys>>,
 }
 
 impl LocalCasc {
@@ -68,7 +70,16 @@ impl LocalCasc {
         if indexes.is_empty() {
             return Err(invalid("no usable entries in local CASC indexes"));
         }
-        Ok(Self { data, indexes })
+        Ok(Self {
+            data,
+            indexes,
+            keys: None,
+        })
+    }
+
+    pub(crate) fn with_keys(mut self, keys: Option<Arc<TactKeys>>) -> Self {
+        self.keys = keys;
+        self
     }
 
     /// Number of distinct key prefixes.
@@ -96,7 +107,9 @@ impl LocalCasc {
         for location in locations {
             let decoded = self
                 .read_location(*location, max_encoded_size)
-                .and_then(|bytes| decode_blte(&bytes, key, max_decoded_size));
+                .and_then(|bytes| {
+                    decode_blte_internal(&bytes, key, max_decoded_size, self.keys.as_deref())
+                });
             match decoded {
                 Ok(bytes) => return Ok(bytes),
                 Err(error) => last_error = Some(error),

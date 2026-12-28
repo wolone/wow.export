@@ -2,9 +2,10 @@
 
 use crate::{
     build::{EncodingTable, content_for_locale, load_tables, read_content},
-    decode_blte, invalid,
+    decode_blte_internal, invalid,
     local::{Key, format_key, parse_config, parse_key, read_limited},
     tables::RootTable,
+    tact::TactKeys,
     verify_md5,
 };
 use std::{
@@ -12,7 +13,10 @@ use std::{
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use ureq::{
@@ -359,6 +363,7 @@ struct RemoteStore {
     locations: HashMap<Key, (Key, ArchiveRange)>,
     max_entries: usize,
     cache: Option<CdnCache>,
+    keys: Option<Arc<TactKeys>>,
 }
 
 impl RemoteStore {
@@ -468,9 +473,16 @@ impl RemoteStore {
     ) -> io::Result<Vec<u8>> {
         check_cancel(cancel)?;
         if let Some(bytes) = self.cached("data", key, max_encoded) {
-            match decode_blte(&bytes, key, max_decoded) {
+            match decode_blte_internal(&bytes, key, max_decoded, self.keys.as_deref()) {
                 Ok(decoded) => return Ok(decoded),
-                Err(error) if error.kind() == io::ErrorKind::Unsupported => return Err(error),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::Unsupported | io::ErrorKind::NotFound
+                    ) =>
+                {
+                    return Err(error);
+                }
                 Err(_) => {}
             }
         }
@@ -486,7 +498,7 @@ impl RemoteStore {
                 Err(error) => return Err(error),
             }
         };
-        let decoded = decode_blte(&bytes, key, max_decoded)?;
+        let decoded = decode_blte_internal(&bytes, key, max_decoded, self.keys.as_deref())?;
         self.remember("data", key, &bytes);
         Ok(decoded)
     }
@@ -524,6 +536,25 @@ impl RemoteBuild {
         max_metadata_size: usize,
         cancel: &AtomicBool,
     ) -> io::Result<Self> {
+        Self::open_with_keys(
+            selection,
+            cache,
+            max_entries,
+            max_metadata_size,
+            cancel,
+            None,
+        )
+    }
+
+    /// Load remote metadata with an explicitly imported local TACT keyring.
+    pub fn open_with_keys(
+        selection: RemoteSelection,
+        cache: Option<CdnCache>,
+        max_entries: usize,
+        max_metadata_size: usize,
+        cancel: &AtomicBool,
+        keys: Option<Arc<TactKeys>>,
+    ) -> io::Result<Self> {
         Self::open_with_agent(
             https_agent(),
             selection,
@@ -531,6 +562,7 @@ impl RemoteBuild {
             max_entries,
             max_metadata_size,
             cancel,
+            keys,
         )
     }
 
@@ -541,6 +573,7 @@ impl RemoteBuild {
         max_entries: usize,
         max_metadata_size: usize,
         cancel: &AtomicBool,
+        keys: Option<Arc<TactKeys>>,
     ) -> io::Result<Self> {
         let mut storage = RemoteStore {
             agent,
@@ -550,6 +583,7 @@ impl RemoteBuild {
             locations: HashMap::new(),
             max_entries,
             cache,
+            keys,
         };
         let config = storage.config(selection.build_key, cancel)?;
         let cdn = storage.config(selection.cdn_key, cancel)?;
@@ -663,7 +697,8 @@ mod tests {
             cdn_key,
             bases: vec![base],
         };
-        let mut build = RemoteBuild::open_with_agent(agent, selection, None, 10, 4096, &cancel)?;
+        let mut build =
+            RemoteBuild::open_with_agent(agent, selection, None, 10, 4096, &cancel, None)?;
         assert_eq!(build.file_ids(2), [42]);
         assert_eq!(
             build.read_file(42, 2, 1024, 1024, &cancel)?,
@@ -726,6 +761,7 @@ mod tests {
                 locations: HashMap::new(),
                 max_entries: 2,
                 cache: Some(CdnCache::open(&path, 4096)?),
+                keys: None,
             };
             let cancel = AtomicBool::new(false);
             assert_eq!(store.read(key, 1024, 1024, &cancel)?, b"synthetic remote");

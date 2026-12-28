@@ -6,8 +6,8 @@
 | --- | --- | --- | --- |
 | M0 | 文档、分支、规范 | docs 索引、契约、风险、AGENTS.md 落地 | 已完成（文档与分支） |
 | M1 | Cargo workspace + GPUI 最小程序 + 3D 可行性原型 | Windows debug/release 启动、源加载、图像原型旋转/resize、依赖锁定、CI/core 测试可用 | 已完成（基础 smoke 验收通过；IME/多 DPI 专项随实际控件测试） |
-| M2 | 资源读取与列表 | 本地 CASC build/root/encoding/index/BLTE 与 listfile；远程 CDN 和缓存逐项接入；同一 FDID 原始 SHA-256 对照，进度/取消/错误可用 | 进行中（BLTE N/Z 解码与校验通过） |
-| M3 | BLP/原始/纹理导出闭环 | 搜索 → 预览 → PNG/RAW；像素对照、覆盖/共享/失败机制检查 | 未开始 |
+| M2 | 资源读取与列表 | 本地 CASC build/root/encoding/index/BLTE 与 listfile；远程 CDN 和缓存逐项接入；同一 FDID 原始 SHA-256 对照，进度/取消/错误可用 | 基础完成（合成本地/CDN/加密端到端通过；真实客户端 SHA-256 对照待样本） |
+| M3 | BLP/原始/纹理导出闭环 | 搜索 → 预览 → PNG/RAW；像素对照、覆盖/共享/失败机制检查 | 进行中 |
 | M4 | 模型解析及导出 | M2/WMO mesh、贴图、几何、骨骼/动画分任务；OBJ/glTF/GLB/STL；实际 Blender/UE 导入、基本模型预览 | 未开始 |
 | M5 | 地图与场景 | WDT/ADT、地形/遮罩/高度图、摆放 CSV、液体等；相邻瓦片和旋转验证；地图预览基本可用 | 未开始 |
 | M6 | 剩余功能与旧版本 | MPQ/legacy 模型、角色/NPC/物品/装饰、DB2、音视频/字体/文本/安装清单等全矩阵；已知不等价差异明确列出 | 未开始 |
@@ -39,3 +39,5 @@ M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立
 - 新建 storage crate，仅在需要时拆分。BLTE 单块与多块 N/Z 解码、编码键和非零块 MD5、压缩/解压长度与输出上限已实现；复用 flate2 1.2.0 和 md5 0.8.0。
 - 两项合成测试与 storage Clippy 均通过；E 加密及 F 递归明确返回 Unsupported，不伪造数据。
 - 本地 journal index、build config 与 data.XXX 按完整 encoding key 读取已完成，合成归档回环与 storage Clippy 通过（累计 3 项测试）。encoding 表内容键与多个编码键映射、TSFM v0/1/2 及 legacy root 解析已实现，按 locale/LowViolence 标志选择，累计 5 项 storage 测试通过。本地 build 串联完成：配置→encoding/root→FileDataID→归档→BLTE→内容 MD5，完整合成目录读取通过（累计 6 项 storage 测试），GPUI 现已接入 build 选择、13 语言、分页 FileDataID 列表及原始内容验证检查；真实窗口 Build Smoke 对合成目录加载 1 项资源并验证 FileDataID 42 的 21 字节内容。全 workspace 9 项测试及 Clippy 通过。已支持导入有界文本 listfile、路径/ID 查询、后台过滤、分页，真实窗口 smoke 筛出 FileDataID 42；全 workspace 10 项测试通过。远程 HTTPS 版本/CDN 描述符与归档索引解析、精确 Range 和下载上限已通过合成 HTTP 测试；公网 opt-in 只查询 wow/us 元数据，返回 12.1.7.71586 与 2 个 HTTPS 主机。远程 build 核心已串联与本地共用的 encoding/root 校验，支持按需归档索引、精确 Range、主机失败切换、可取消读取和配额限制的校验缓存。合成归档 Range/缓存回环通过（累计 10 项 storage 测试，另有公网描述符 opt-in 已通过）。远程 UI 已接入 5 区域/12 产品与本地同款资源列表、筛选、检查；支持独立 2GiB 配额缓存及 CDN 请求间取消。全 workspace 13 项测试（公网元数据单独 opt-in）和本地窗口回归通过。已支持原项目的二进制 listfile ID 索引与 7 种字符串桶目录导入；有界偏移校验，二进制合成列表真实窗口筛选通过。本地/远程共用合成 fixture 已通过完整远程 build 配置、encoding/root 和 FileDataID 内容验证（累计 12 项 storage 测试，另有公网元数据 opt-in）。TACT 及实际客户端内容对照仍待。
+
+- TACT E Salsa20：支持用户导入文本/JSON 密钥，16/32 字节密钥与原实现合成向量一致；本地/远程 BLTE 共享解密及完整性校验。缺密钥或无效密钥报错，不输出伪造的零填充内容。13 项 storage 测试通过（真实元数据 opt-in 单独通过），全 workspace 16 项测试、fmt/check/Clippy 通过；真实 GPUI 加密和普通合成 CASC 窗口均成功解析 FDID 42 的 21 字节内容并筛选 listfile。当前机器未找到实际 WoW 安装目录，真实客户端新旧 SHA-256 对照及大数据压力测试留待有样本时补验；M2 基础验收完成，继续 M3。
