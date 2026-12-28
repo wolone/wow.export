@@ -34,6 +34,7 @@ impl ModelFormat {
 pub struct ModelReport {
     pub path: PathBuf,
     pub missing_textures: usize,
+    pub missing_animation_tracks: usize,
 }
 
 fn sidecar(path: &Path, bytes: &[u8], overwrite: bool, cancel: &AtomicBool) -> io::Result<()> {
@@ -113,6 +114,20 @@ pub fn export_model(
             )?;
         }
     }
+    let mut missing_animation_tracks = 0;
+    let rig = if matches!(format, ModelFormat::Gltf | ModelFormat::Glb) {
+        let mut rig = mesh.rig.clone();
+        missing_animation_tracks = rig.unsupported_tracks + rig.resolve_external(&mut read);
+        if cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "model export cancelled",
+            ));
+        }
+        Some(rig)
+    } else {
+        None
+    };
     match format {
         ModelFormat::Obj => {
             let mtl = format!("{stem}.mtl");
@@ -125,12 +140,12 @@ pub fn export_model(
         }
         ModelFormat::Gltf => {
             let bin = format!("{stem}.bin");
-            let gltf = Gltf::build(mesh, &textures, Some(&bin))?;
+            let gltf = Gltf::build_with_rig(mesh, rig.as_ref().unwrap(), &textures, Some(&bin))?;
             sidecar(&directory.join(bin), &gltf.binary, overwrite, cancel)?;
             write_atomic(&path, overwrite, cancel, |file| file.write_all(&gltf.json))?;
         }
         ModelFormat::Glb => {
-            let gltf = Gltf::build(mesh, &textures, None)?;
+            let gltf = Gltf::build_with_rig(mesh, rig.as_ref().unwrap(), &textures, None)?;
             write_atomic(&path, overwrite, cancel, |file| gltf.write_glb(file))?;
         }
         ModelFormat::Stl => write_atomic(&path, overwrite, cancel, |file| write_stl(mesh, file))?,
@@ -138,5 +153,6 @@ pub fn export_model(
     Ok(ModelReport {
         path,
         missing_textures,
+        missing_animation_tracks,
     })
 }

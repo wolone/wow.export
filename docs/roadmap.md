@@ -8,8 +8,8 @@
 | M1 | Cargo workspace + GPUI 最小程序 + 3D 可行性原型 | Windows debug/release 启动、源加载、图像原型旋转/resize、依赖锁定、CI/core 测试可用 | 已完成（基础 smoke 验收通过；IME/多 DPI 专项随实际控件测试） |
 | M2 | 资源读取与列表 | 本地 CASC build/root/encoding/index/BLTE 与 listfile；远程 CDN 和缓存逐项接入；同一 FDID 原始 SHA-256 对照，进度/取消/错误可用 | 基础完成（合成本地/CDN/加密端到端通过；真实客户端 SHA-256 对照待样本） |
 | M3 | BLP/原始/纹理导出闭环 | 搜索 → 预览 → PNG/RAW；像素对照、覆盖/共享/失败机制检查 | 基础完成（合成像素/字节和批量重试通过；真实样本及部分旧选项待补） |
-| M4 | 模型解析及导出 | M2/WMO mesh、贴图、几何、骨骼/动画分任务；OBJ/glTF/GLB/STL；实际 Blender/UE 导入、基本模型预览 | 进行中 |
-| M5 | 地图与场景 | WDT/ADT、地形/遮罩/高度图、摆放 CSV、液体等；相邻瓦片和旋转验证；地图预览基本可用 | 未开始 |
+| M4 | 模型解析及导出 | M2/WMO mesh、贴图、几何、骨骼/动画分任务；OBJ/glTF/GLB/STL；实际 Blender/UE 导入、基本模型预览 | 基础完成（网格、骨骼、动画、四格式合成闭环通过；完整材质/真实导入待补） |
+| M5 | 地图与场景 | WDT/ADT、地形/遮罩/高度图、摆放 CSV、液体等；相邻瓦片和旋转验证；地图预览基本可用 | 进行中 |
 | M6 | 剩余功能与旧版本 | MPQ/legacy 模型、角色/NPC/物品/装饰、DB2、音视频/字体/文本/安装清单等全矩阵；已知不等价差异明确列出 | 未开始 |
 | M7 | 打包与迁移 | Windows 可安装/可移植软件、配置导入、发布说明及许可；旧功能清单逐项通过，关键性能基线对比；回滚方案 | 未开始 |
 
@@ -56,3 +56,5 @@ M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立
 - 静态 M2/WMO 真实 GPUI 预览已接入，CPU 有界深度缓冲绘制、旋转/缩放、较大模型采样提示；当前机器 Intel HD 3000 下先以 GPUI 图像通道运行，不宣称完整 GPU 材质/动画渲染。支持 OBJ/MTL、二进制 STL、glTF 外部缓冲及 GLB 内嵌 PNG，保留材质层元数据；可用纹理提取、缺失纹理计数、原子提交及显式覆盖。29 项 workspace 测试、真实窗口 6 资源合成 CASC（M2/SKIN/BLP/WMO 两组）旋转/缩放和所有导出通过。Khronos glTF Validator 2.0.0-dev.3.10 验证 M2 glTF/GLB 与 WMO GLB 均 0 error、0 warning（未使用 UV 信息提示）；本机未安装 Blender/UE，实际导入待补验。下一步骨骼与动画。
 
 - M2 内嵌骨骼和 SKEL/SKPD 父链解析、骨骼父子结构与枢轴校验、内部 STEP/LINEAR 平移/旋转/缩放轨道；glTF/GLB JOINTS_0/WEIGHTS_0、逆绑定矩阵、关节节点和动画通道。合成单骨骼双关键帧、真实窗口全格式导出、官方 Khronos 校验 glTF/GLB 零错误零警告；30 项 workspace 测试及 check/Clippy 通过。外部 AFID/ANIM、全局序列/样条、动画预览仍继续实现。
+
+- AFID 外部动画 raw/AFM2/AFSB 按需读取并归并 SKEL 子轨道，glTF/GLB 使用实际解析后的骨骼动画；缺失或不支持轨道计数。复用已有 euclid 0.22.14 完成有界 CPU 骨骼变换与播放/暂停/绑定姿势，真实 GPUI 内嵌动画和外部 AFID 两个合成窗口均通过，外部动画 glTF/GLB 经 Khronos 官方校验 0 error/0 warning。33 项 workspace 测试、check/Clippy 通过。M4 基础验收完成；全球序列/样条/alias、完整版 shader/纹理预览、geoset 选择/附件/doodad、Blender/UE 实际导入与真实数据留作等价性补验，不删除旧应用。继续 M5。

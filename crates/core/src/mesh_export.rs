@@ -147,8 +147,17 @@ impl Gltf {
         textures: &BTreeMap<u32, Vec<u8>>,
         buffer_uri: Option<&str>,
     ) -> io::Result<Self> {
+        Self::build_with_rig(mesh, &mesh.rig, textures, buffer_uri)
+    }
+
+    pub fn build_with_rig(
+        mesh: &Mesh,
+        rig: &Rig,
+        textures: &BTreeMap<u32, Vec<u8>>,
+        buffer_uri: Option<&str>,
+    ) -> io::Result<Self> {
         validate(mesh)?;
-        let skinned = !mesh.rig.bones.is_empty();
+        let skinned = !rig.bones.is_empty();
         let mut binary = Vec::new();
         let mut min = [f32::INFINITY; 3];
         let mut max = [f32::NEG_INFINITY; 3];
@@ -174,7 +183,7 @@ impl Gltf {
                 for i in 0..4 {
                     if vertex.weights[i] == 0 {
                         joints[i] = 0;
-                    } else if usize::from(joints[i]) >= mesh.rig.bones.len() {
+                    } else if usize::from(joints[i]) >= rig.bones.len() {
                         return Err(io::Error::other("vertex joint outside M2 skeleton"));
                     }
                     if sum > 0 {
@@ -255,12 +264,7 @@ impl Gltf {
             primitives.push(json!({"attributes":attributes,"indices":accessor,"material":index,"extras":{"name":primitive.name}}));
         }
         let rig_json = if skinned {
-            Some(append_rig(
-                &mesh.rig,
-                &mut binary,
-                &mut views,
-                &mut accessors,
-            )?)
+            Some(append_rig(rig, &mut binary, &mut views, &mut accessors)?)
         } else {
             None
         };
@@ -517,6 +521,36 @@ mod tests {
             String::from_utf8(mtl)
                 .unwrap()
                 .contains("map_Kd texture_42.png")
+        );
+    }
+    #[test]
+    fn provided_rig_overrides_mesh_rig_for_lazy_animation_export() {
+        use crate::model::{Bone, Channel, Clip};
+        let mut mesh = triangle();
+        mesh.rig.bones.push(Bone {
+            parent: None,
+            pivot: [0.; 3],
+        });
+        let mut resolved = mesh.rig.clone();
+        resolved.clips.push(Clip {
+            id: 1,
+            variation: 0,
+            duration_ms: 1000,
+            flags: 0,
+            channels: vec![Channel {
+                bone: 0,
+                path: TrackPath::Translation,
+                step: false,
+                times: vec![0, 1000],
+                values: vec![[0.; 4], [1., 0., 0., 0.]],
+            }],
+        });
+        let gltf = Gltf::build_with_rig(&mesh, &resolved, &BTreeMap::new(), None).unwrap();
+        let json: Value = serde_json::from_slice(&gltf.json).unwrap();
+        assert_eq!(json["skins"][0]["joints"], json!([1]));
+        assert_eq!(
+            json["animations"][0]["channels"][0]["target"]["path"],
+            "translation"
         );
     }
 }

@@ -107,6 +107,8 @@ impl M2 {
             .iter()
             .map(|data| (u16_at(data, 0), u16_at(data, 2)))
             .collect();
+        let mut rig = Rig::parse(body, 44, body, 28)?;
+        rig.bind_afids(get(&chunks, b"AFID"))?;
         Ok(Self {
             vertices,
             skin_ids: all_skins,
@@ -117,7 +119,7 @@ impl M2 {
                 .filter(|bytes| bytes.len() == 4)
                 .map(|bytes| u32_at(bytes, 0))
                 .filter(|&id| id != 0),
-            rig: Rig::parse(body, 44, body, 28)?,
+            rig,
         })
     }
 

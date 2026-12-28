@@ -1,6 +1,7 @@
 mod assets;
 mod model_export;
 mod model_preview;
+mod pose;
 mod sources;
 
 use assets::{Asset, ExportFormat, ExportOptions, Texture};
@@ -76,6 +77,8 @@ struct SourceView {
     selected: BTreeSet<u32>,
     batch_status: Option<String>,
     batch_running: bool,
+    animation_playing: bool,
+    animation_task: Option<gpui::Task<()>>,
     overwrite: bool,
 }
 
@@ -110,6 +113,8 @@ impl SourceView {
             selected: BTreeSet::new(),
             batch_status: None,
             batch_running: false,
+            animation_playing: false,
+            animation_task: None,
             overwrite: false,
         }
     }
@@ -429,6 +434,7 @@ impl SourceView {
     }
 
     fn clear_inspection(&mut self) {
+        self.stop_animation();
         if let Some(asset) = self.inspected.take() {
             if let Some(texture) = asset.texture {
                 self.retired_images.push(texture.image);
@@ -475,7 +481,196 @@ impl SourceView {
         }));
     }
 
+    fn stop_animation(&mut self) {
+        self.animation_playing = false;
+        self.animation_task = None;
+    }
+
     fn change_model(&mut self, yaw: i32, zoom: f32, cx: &mut Context<Self>) {
+        let pose = self
+            .inspected
+            .as_ref()
+            .and_then(|asset| asset.model.as_ref())
+            .and_then(|model| model.pose);
+        self.render_model(yaw, zoom, pose, cx);
+    }
+
+    fn preview_pose(&mut self, pose: Option<(usize, u32)>, cx: &mut Context<Self>) {
+        let Some(model) = self
+            .inspected
+            .as_ref()
+            .and_then(|asset| asset.model.as_ref())
+        else {
+            return;
+        };
+        self.render_model(model.yaw, model.zoom, pose, cx);
+    }
+
+    fn next_clip(&mut self, cx: &mut Context<Self>) {
+        let Some(model) = self
+            .inspected
+            .as_ref()
+            .and_then(|asset| asset.model.as_ref())
+        else {
+            return;
+        };
+        let clips: Vec<_> = model
+            .mesh
+            .rig
+            .clips
+            .iter()
+            .enumerate()
+            .filter(|(_, clip)| !clip.channels.is_empty())
+            .map(|(i, _)| i)
+            .collect();
+        if clips.is_empty() {
+            return;
+        }
+        let next = model
+            .pose
+            .and_then(|(index, _)| clips.iter().position(|&i| i == index))
+            .map_or(0, |index| (index + 1) % clips.len());
+        self.preview_pose(Some((clips[next], 0)), cx);
+    }
+
+    fn load_preview_tracks(&mut self, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        let Some(asset) = &self.inspected else {
+            return;
+        };
+        let Some(model) = &asset.model else {
+            return;
+        };
+        if model.mesh.rig.pending_count() == 0 {
+            return;
+        }
+        let Some(build) = self.active_build.clone() else {
+            return;
+        };
+        let (id, locale, yaw, zoom) = (asset.id, self.locale, model.yaw, model.zoom);
+        let mesh = model.mesh.clone();
+        self.stop_animation();
+        self.loading = true;
+        let token = Arc::new(AtomicBool::new(false));
+        self.cancel_token = Some(token.clone());
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let (model, missing) = cx
+                .background_spawn(async move {
+                    let mut mesh = (*mesh).clone();
+                    let missing = mesh
+                        .rig
+                        .resolve_external(|id| build.read_file(id, locale, &token));
+                    mesh.rig.unsupported_tracks += missing;
+                    let pose = mesh
+                        .rig
+                        .clips
+                        .iter()
+                        .position(|clip| !clip.channels.is_empty())
+                        .map(|index| (index, 0));
+                    (
+                        ModelPreview::at_pose(Arc::new(mesh), yaw, zoom, pose),
+                        missing,
+                    )
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                view.loading = false;
+                view.cancel_token = None;
+                if let Some(asset) = view.inspected.as_mut().filter(|asset| asset.id == id) {
+                    if let Some(old) = asset.model.replace(model) {
+                        view.retired_images.push(old.image);
+                    }
+                    if missing > 0 {
+                        asset.preview_error =
+                            Some(format!("{missing} external animation tracks unavailable"));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn toggle_animation(&mut self, cx: &mut Context<Self>) {
+        if self.animation_playing {
+            self.stop_animation();
+            cx.notify();
+            return;
+        }
+        if self.loading {
+            return;
+        }
+        let Some(asset) = &self.inspected else {
+            return;
+        };
+        let Some(model) = &asset.model else {
+            return;
+        };
+        let Some((clip, time)) = model.pose.or_else(|| {
+            model
+                .mesh
+                .rig
+                .clips
+                .iter()
+                .position(|clip| !clip.channels.is_empty())
+                .map(|index| (index, 0))
+        }) else {
+            return;
+        };
+        let duration = model.mesh.rig.clips[clip].duration_ms.max(1);
+        let (yaw, zoom, id, mesh) = (model.yaw, model.zoom, asset.id, model.mesh.clone());
+        self.animation_playing = true;
+        cx.notify();
+        self.animation_task = Some(cx.spawn(async move |this, cx| {
+            let start = std::time::Instant::now();
+            loop {
+                let time = ((u64::from(time) + start.elapsed().as_millis() as u64)
+                    % u64::from(duration)) as u32;
+                let mesh = mesh.clone();
+                let model = cx
+                    .background_spawn(async move {
+                        ModelPreview::at_pose(mesh, yaw, zoom, Some((clip, time)))
+                    })
+                    .await;
+                let active = this
+                    .update(cx, |view, cx| {
+                        if !view.animation_playing || view.loading {
+                            view.animation_playing = false;
+                            cx.notify();
+                            return false;
+                        }
+                        let Some(asset) = view.inspected.as_mut().filter(|asset| asset.id == id)
+                        else {
+                            view.animation_playing = false;
+                            return false;
+                        };
+                        if let Some(old) = asset.model.replace(model) {
+                            view.retired_images.push(old.image);
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !active {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(100))
+                    .await;
+            }
+        }));
+    }
+
+    fn render_model(
+        &mut self,
+        yaw: i32,
+        zoom: f32,
+        pose: Option<(usize, u32)>,
+        cx: &mut Context<Self>,
+    ) {
         if self.loading {
             return;
         }
@@ -487,11 +682,12 @@ impl SourceView {
         };
         let mesh = model.mesh.clone();
         let id = asset.id;
+        self.stop_animation();
         self.loading = true;
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
             let model = cx
-                .background_spawn(async move { ModelPreview::new(mesh, yaw, zoom) })
+                .background_spawn(async move { ModelPreview::at_pose(mesh, yaw, zoom, pose) })
                 .await;
             this.update(cx, |view, cx| {
                 view.loading = false;
@@ -578,9 +774,9 @@ impl SourceView {
                 match result {
                     Ok(Some(report)) => {
                         view.export_status = Some(format!(
-                            "Exported {} | Missing textures: {}",
+                            "Exported {} | Missing textures: {} | Missing/unsupported animation tracks: {}",
                             report.path.display(),
-                            report.missing_textures
+                            report.missing_textures, report.missing_animation_tracks
                         ))
                     }
                     Ok(None) => {}
@@ -598,6 +794,79 @@ impl SourceView {
             .flex()
             .flex_col()
             .gap_1()
+            .child(div().text_sm().child(format!(
+                "{} joints | {} clips{}",
+                model.mesh.rig.bones.len(),
+                model.mesh.rig.clips.len(),
+                model.pose.map_or(String::new(), |(index, time)| format!(
+                    " | Clip {} @ {} ms",
+                    model.mesh.rig.clips[index].id, time
+                ))
+            )))
+            .when(!model.mesh.rig.clips.is_empty(), |panel| {
+                panel.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .child(
+                            div()
+                                .id("animation-next")
+                                .role(Role::Button)
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .bg(rgb(0x343c46))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|view, _, _, cx| view.next_clip(cx)))
+                                .child("Next clip"),
+                        )
+                        .child(
+                            div()
+                                .id("animation-play")
+                                .role(Role::Button)
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .bg(rgb(0x315e86))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|view, _, _, cx| view.toggle_animation(cx)))
+                                .child(if self.animation_playing {
+                                    "Pause"
+                                } else {
+                                    "Play"
+                                }),
+                        )
+                        .child(
+                            div()
+                                .id("animation-bind")
+                                .role(Role::Button)
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .bg(rgb(0x343c46))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|view, _, _, cx| view.preview_pose(None, cx)))
+                                .child("Bind pose"),
+                        )
+                        .when(model.mesh.rig.pending_count() > 0, |row| {
+                            row.child(
+                                div()
+                                    .id("animation-load")
+                                    .role(Role::Button)
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(rgb(0x315e86))
+                                    .cursor_pointer()
+                                    .on_click(
+                                        cx.listener(|view, _, _, cx| view.load_preview_tracks(cx)),
+                                    )
+                                    .child("Load AFID tracks"),
+                            )
+                        }),
+                )
+            })
             .child(div().text_sm().child(format!(
                 "Static mesh | {} vertices | {} triangles | {} groups{}",
                 model.mesh.vertices.len(),
@@ -1547,6 +1816,7 @@ impl SourceView {
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.stop_animation();
         if self.batch_running {
             if let Some(token) = &self.cancel_token {
                 token.store(true, Ordering::Relaxed);
@@ -1762,6 +2032,7 @@ fn verify_source(
     cx: &mut Context<SourceView>,
     verify_build: bool,
     verify_texture: bool,
+    verify_animation: bool,
     model_output: Option<PathBuf>,
 ) {
     cx.spawn_in(window, async move |this, cx| {
@@ -1772,6 +2043,7 @@ fn verify_source(
         let mut attempted_search = false;
         let mut texture_step = 0;
         let mut model_step = 0;
+        let mut animation_step=0;
         let output = verify_texture.then(|| tempfile::tempdir().expect("smoke output directory"));
         for _ in 0..30 {
             cx.background_executor()
@@ -1942,6 +2214,38 @@ fn verify_source(
                         if model_step <= 7 { return false; }
                     }
 
+                    if verify_animation {
+                        eprintln!("ANIMATION SMOKE step {animation_step}");
+                        let asset=view.inspected.as_ref().expect("animation asset");
+                        let model=asset.model.as_ref().expect("animation model");
+                        match animation_step {
+                            0 => {
+                                if model.mesh.rig.pending_count()>0 {view.load_preview_tracks(_cx);}
+                            }
+                            1 => {
+                                let clip=model.mesh.rig.clips.iter().position(|clip|!clip.channels.is_empty()).expect("animation clip");
+                                view.preview_pose(Some((clip,500)),_cx);
+                            }
+                            2 => {
+                                assert_eq!(model.pose.map(|(_,time)|time),Some(500));
+                                assert!(!model.limited);
+                                view.toggle_animation(_cx);
+                            }
+                            3 => {
+                                assert!(view.animation_playing);
+                                assert!(model.pose.is_some());
+                                view.stop_animation();
+                                view.preview_pose(None,_cx);
+                            }
+                            _ => {
+                                assert!(model.pose.is_none() && !view.animation_playing);
+                                println!("ANIMATION SMOKE PASS: real rig keys, pose, play/pause, bind pose");
+                            }
+                        }
+                        animation_step+=1;
+                        if animation_step<=4{return false;}
+                    }
+
                     println!(
                         "BUILD SMOKE PASS: {} resources, inspected {:?}, listfile filter {:?}",
                         view.resource_ids.len(),
@@ -1975,7 +2279,9 @@ fn main() {
     let first = args.next();
     let texture_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-texture"));
     let model_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-model"));
-    let build_smoke = model_smoke
+    let animation_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-animation"));
+    let build_smoke = animation_smoke
+        || model_smoke
         || texture_smoke
         || first.as_deref() == Some(std::ffi::OsStr::new("--smoke-build"));
     let smoke = build_smoke || first.as_deref() == Some(std::ffi::OsStr::new("--smoke-source"));
@@ -2018,7 +2324,14 @@ fn main() {
                             view.load_installation(Some(path), cx);
                         }
                         if smoke {
-                            verify_source(window, cx, build_smoke, texture_smoke, model_output);
+                            verify_source(
+                                window,
+                                cx,
+                                build_smoke,
+                                texture_smoke,
+                                animation_smoke,
+                                model_output,
+                            );
                         }
                         view
                     })

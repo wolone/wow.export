@@ -1,6 +1,6 @@
 //! M2 and standalone SKEL bone hierarchy and animation tracks.
 use super::{array, chunks, float, get, invalid, required, u16_at, u32_at, vector};
-use std::io;
+use std::{collections::BTreeMap, io};
 
 const MAX_BONES: usize = 4096;
 const MAX_CLIPS: usize = 4096;
@@ -53,12 +53,24 @@ pub struct Clip {
     pub channels: Vec<Channel>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct Pending {
+    clip: usize,
+    bone: usize,
+    path: TrackPath,
+    step: bool,
+    timestamps: [u8; 8],
+    values: [u8; 8],
+    file: Option<u32>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rig {
     pub bones: Vec<Bone>,
     pub clips: Vec<Clip>,
     pub parent_skeleton: Option<u32>,
     pub unsupported_tracks: usize,
+    pending: Vec<Pending>,
 }
 
 impl Rig {
@@ -85,6 +97,7 @@ impl Rig {
         let mut bones = Vec::new();
         let mut unsupported = 0usize;
         let mut total = 0usize;
+        let mut pending = Vec::new();
         for (bone_index, bone) in bone_data.iter().enumerate() {
             let parent = i16::from_le_bytes(bone[8..10].try_into().unwrap());
             let parent = match parent {
@@ -130,40 +143,24 @@ impl Rig {
                         unsupported += 1;
                         continue;
                     };
-                    if clip.flags & 0x20 == 0 {
-                        unsupported += 1;
-                        continue;
-                    }
                     total = total
                         .checked_add(count)
                         .filter(|&total| total <= MAX_KEYS)
                         .ok_or_else(|| invalid("M2 keyframe budget exceeded"))?;
-                    let timestamps = range(body, ts, 4)?.as_chunks::<4>().0;
-                    let raw = range(body, vs, path.stride())?;
-                    let mut channel = Channel {
+                    let track = Pending {
+                        clip: i,
                         bone: bone_index,
                         path,
                         step: interpolation == 0,
-                        times: Vec::with_capacity(count),
-                        values: Vec::with_capacity(count),
+                        timestamps: *ts,
+                        values: *vs,
+                        file: None,
                     };
-                    for (j, ts) in timestamps.iter().enumerate() {
-                        let t = u32::from_le_bytes(*ts);
-                        let v =
-                            decode_value(&raw[j * path.stride()..(j + 1) * path.stride()], path)?;
-                        if let Some(&previous) = channel.times.last() {
-                            if t < previous {
-                                return Err(invalid("M2 keyframes not ordered"));
-                            }
-                            if t == previous {
-                                *channel.values.last_mut().unwrap() = v;
-                                continue;
-                            }
-                        }
-                        channel.times.push(t);
-                        channel.values.push(v);
+                    if clip.flags & 0x20 == 0 {
+                        pending.push(track);
+                    } else {
+                        clip.channels.push(decode_channel(body, &track)?);
                     }
-                    clip.channels.push(channel);
                 }
             }
         }
@@ -184,6 +181,7 @@ impl Rig {
             clips,
             parent_skeleton: None,
             unsupported_tracks: unsupported,
+            pending,
         })
     }
 
@@ -195,6 +193,7 @@ impl Rig {
             return Err(invalid("truncated SKEL headers"));
         }
         let mut rig = Self::parse(bones, 0, sequences, 8)?;
+        rig.bind_afids(get(&chunks, b"AFID"))?;
         if let Some(parent) = get(&chunks, b"SKPD") {
             if parent.len() < 12 {
                 return Err(invalid("truncated SKPD"));
@@ -204,6 +203,112 @@ impl Rig {
         Ok(rig)
     }
 
+    pub(super) fn bind_afids(&mut self, bytes: Option<&[u8]>) -> io::Result<()> {
+        let (entries, tail) = bytes.unwrap_or(&[]).as_chunks::<8>();
+        if !tail.is_empty() || entries.len() > MAX_CLIPS * 4 {
+            return Err(invalid("invalid AFID table"));
+        }
+        let files: BTreeMap<_, _> = entries
+            .iter()
+            .map(|entry| ((u16_at(entry, 0), u16_at(entry, 2)), u32_at(entry, 4)))
+            .collect();
+        for pending in &mut self.pending {
+            let clip = &self.clips[pending.clip];
+            pending.file = files
+                .get(&(clip.id, clip.variation))
+                .copied()
+                .filter(|&id| id != 0);
+        }
+        Ok(())
+    }
+
+    /// Resolve each external AFID once, preferring the skeleton-bone chunk over AFM2.
+    /// Missing or malformed tracks are reported rather than replaced with invented keyframes.
+    pub fn resolve_external(&mut self, mut read: impl FnMut(u32) -> io::Result<Vec<u8>>) -> usize {
+        let mut missing = 0;
+        let mut files: BTreeMap<u32, Vec<Pending>> = BTreeMap::new();
+        for pending in std::mem::take(&mut self.pending) {
+            if let Some(file) = pending.file {
+                files.entry(file).or_default().push(pending);
+            } else {
+                missing += 1;
+            }
+        }
+        for (file, tracks) in files {
+            let Ok(bytes) = read(file) else {
+                missing += tracks.len();
+                continue;
+            };
+            let data = if bytes.starts_with(b"AFM2")
+                || bytes.starts_with(b"AFSB")
+                || bytes.starts_with(b"AFSA")
+            {
+                match chunks(&bytes) {
+                    Ok(chunks) => get(&chunks, b"AFSB").or_else(|| get(&chunks, b"AFM2")),
+                    Err(_) => None,
+                }
+            } else {
+                Some(bytes.as_slice())
+            };
+            let Some(data) = data else {
+                missing += tracks.len();
+                continue;
+            };
+            for track in tracks {
+                match decode_channel(data, &track) {
+                    Ok(channel) => {
+                        let clip = &mut self.clips[track.clip];
+                        clip.channels
+                            .retain(|old| old.bone != channel.bone || old.path != channel.path);
+                        clip.channels.push(channel);
+                    }
+                    Err(_) => missing += 1,
+                }
+            }
+        }
+        missing
+    }
+
+    /// Child skeletons override matching parent channels, but retain parent fallback keys.
+    pub fn merge_child(&mut self, child: Rig) {
+        self.unsupported_tracks += child.unsupported_tracks;
+        for (child_index, child_clip) in child.clips.into_iter().enumerate() {
+            let Some(index) = self.clips.iter().position(|clip| {
+                clip.id == child_clip.id && clip.variation == child_clip.variation
+            }) else {
+                continue;
+            };
+            for channel in child_clip
+                .channels
+                .into_iter()
+                .filter(|channel| channel.bone < self.bones.len())
+            {
+                self.clips[index]
+                    .channels
+                    .retain(|old| old.bone != channel.bone || old.path != channel.path);
+                self.pending.retain(|old| {
+                    old.clip != index || old.bone != channel.bone || old.path != channel.path
+                });
+                self.clips[index].channels.push(channel);
+            }
+            for mut pending in child
+                .pending
+                .iter()
+                .filter(|pending| pending.clip == child_index && pending.bone < self.bones.len())
+                .cloned()
+            {
+                pending.clip = index;
+                self.pending.retain(|old| {
+                    old.clip != index || old.bone != pending.bone || old.path != pending.path
+                });
+                self.pending.push(pending);
+            }
+        }
+    }
+
+    pub fn pending_count(&self) -> usize {
+        self.pending.len()
+    }
     pub fn local_pivot(&self, index: usize) -> [f32; 3] {
         let bone = &self.bones[index];
         let parent = bone
@@ -211,6 +316,36 @@ impl Rig {
             .map_or([0.; 3], |parent| self.bones[parent].pivot);
         std::array::from_fn(|i| bone.pivot[i] - parent[i])
     }
+}
+
+fn decode_channel(data: &[u8], track: &Pending) -> io::Result<Channel> {
+    let path = track.path;
+    let count = u32_at(&track.timestamps, 0) as usize;
+    let timestamps = range(data, &track.timestamps, 4)?.as_chunks::<4>().0;
+    let raw = range(data, &track.values, path.stride())?;
+    let mut channel = Channel {
+        bone: track.bone,
+        path,
+        step: track.step,
+        times: Vec::with_capacity(count),
+        values: Vec::with_capacity(count),
+    };
+    for (j, ts) in timestamps.iter().enumerate() {
+        let t = u32::from_le_bytes(*ts);
+        let v = decode_value(&raw[j * path.stride()..(j + 1) * path.stride()], path)?;
+        if let Some(&previous) = channel.times.last() {
+            if t < previous {
+                return Err(invalid("M2 keyframes not ordered"));
+            }
+            if t == previous {
+                *channel.values.last_mut().unwrap() = v;
+                continue;
+            }
+        }
+        channel.times.push(t);
+        channel.values.push(v);
+    }
+    Ok(channel)
 }
 
 fn descriptor_table<'a>(body: &'a [u8], descriptor: &[u8]) -> io::Result<&'a [[u8; 8]]> {
@@ -300,5 +435,62 @@ mod tests {
         assert_eq!(channel.times, [0, 1000]);
         assert_eq!(channel.values[1], [1., 3., -2., 0.]);
         assert_eq!(rig.local_pivot(0), [1., 3., -2.]);
+    }
+    #[test]
+    fn afid_resolves_external_afsb_and_reports_missing() {
+        let mut rig = Rig {
+            bones: vec![Bone {
+                parent: None,
+                pivot: [0.; 3],
+            }],
+            clips: vec![Clip {
+                id: 7,
+                variation: 2,
+                duration_ms: 1000,
+                flags: 0,
+                channels: Vec::new(),
+            }],
+            ..Rig::default()
+        };
+        let mut timestamps = [0; 8];
+        let mut values = [0; 8];
+        put32(&mut timestamps, 0, 2);
+        put32(&mut timestamps, 4, 0);
+        put32(&mut values, 0, 2);
+        put32(&mut values, 4, 8);
+        rig.pending.push(Pending {
+            clip: 0,
+            bone: 0,
+            path: TrackPath::Translation,
+            step: false,
+            timestamps,
+            values,
+            file: None,
+        });
+        let mut afid = [0; 8];
+        afid[..2].copy_from_slice(&7u16.to_le_bytes());
+        afid[2..4].copy_from_slice(&2u16.to_le_bytes());
+        put32(&mut afid, 4, 99);
+        rig.bind_afids(Some(&afid)).unwrap();
+        let mut missing = rig.clone();
+        assert_eq!(
+            missing.resolve_external(|_| Err(io::Error::other("missing"))),
+            1
+        );
+        let mut payload = vec![0; 32];
+        put32(&mut payload, 4, 1000);
+        put32(&mut payload, 20, 1f32.to_bits());
+        let mut chunk = b"AFSB".to_vec();
+        chunk.extend(32u32.to_le_bytes());
+        chunk.extend(payload);
+        assert_eq!(
+            rig.resolve_external(|id| {
+                assert_eq!(id, 99);
+                Ok(chunk.clone())
+            }),
+            0
+        );
+        assert_eq!(rig.clips[0].channels[0].times, [0, 1000]);
+        assert_eq!(rig.clips[0].channels[0].values[1], [1., 0., 0., 0.]);
     }
 }

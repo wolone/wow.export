@@ -12,3 +12,4 @@ tempfile = "=3.27.0"
 wow-export-core = { path = "../core" }
 wow-export-storage = { path = "../storage" }
 image = { version = "=0.25.10", default-features = false }
+euclid = "=0.22.14"

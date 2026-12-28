@@ -14,6 +14,7 @@ pub struct ModelPreview {
     pub yaw: i32,
     pub zoom: f32,
     pub limited: bool,
+    pub pose: Option<(usize, u32)>,
 }
 
 impl ModelPreview {
@@ -34,14 +35,20 @@ impl ModelPreview {
     }
 
     pub fn new(mesh: Arc<Mesh>, yaw: i32, zoom: f32) -> Self {
+        Self::at_pose(mesh, yaw, zoom, None)
+    }
+
+    pub fn at_pose(mesh: Arc<Mesh>, yaw: i32, zoom: f32, pose: Option<(usize, u32)>) -> Self {
         let zoom = zoom.clamp(0.5, 2.5);
-        let (frame, limited) = rasterize(&mesh, yaw, zoom);
+        let positions = pose.and_then(|(clip, time)| crate::pose::positions(&mesh, clip, time));
+        let (frame, limited) = rasterize(&mesh, yaw, zoom, positions.as_deref());
         Self {
             mesh,
             image: Arc::new(RenderImage::new([Frame::new(frame)])),
             yaw,
             zoom,
-            limited,
+            limited: limited || (pose.is_some() && positions.is_none()),
+            pose,
         }
     }
 }
@@ -66,30 +73,17 @@ fn load_skeleton(
     }
     let mut rig = chain.pop().expect("read skeleton");
     for child in chain.into_iter().rev() {
-        rig.unsupported_tracks += child.unsupported_tracks;
-        for child_clip in child.clips {
-            if let Some(parent) = rig
-                .clips
-                .iter_mut()
-                .find(|clip| clip.id == child_clip.id && clip.variation == child_clip.variation)
-            {
-                for channel in child_clip
-                    .channels
-                    .into_iter()
-                    .filter(|channel| channel.bone < rig.bones.len())
-                {
-                    parent
-                        .channels
-                        .retain(|old| old.bone != channel.bone || old.path != channel.path);
-                    parent.channels.push(channel);
-                }
-            }
-        }
+        rig.merge_child(child);
     }
     Ok(rig)
 }
 
-fn rasterize(mesh: &Mesh, yaw: i32, zoom: f32) -> (RgbaImage, bool) {
+fn rasterize(
+    mesh: &Mesh,
+    yaw: i32,
+    zoom: f32,
+    positions: Option<&[[f32; 3]]>,
+) -> (RgbaImage, bool) {
     let mut image = RgbaImage::from_pixel(SIDE, SIDE, Rgba([34, 28, 23, 255]));
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
@@ -113,12 +107,13 @@ fn rasterize(mesh: &Mesh, yaw: i32, zoom: f32) -> (RgbaImage, bool) {
     let projected: Vec<[f64; 3]> = mesh
         .vertices
         .iter()
-        .map(|vertex| {
-            let [x, y, z] =
-                std::array::from_fn(|i| (f64::from(vertex.position[i]) - center[i]) / radius);
+        .enumerate()
+        .map(|(i, vertex)| {
+            let position = positions.map_or(vertex.position, |positions| positions[i]);
+            let [x, y, z] = std::array::from_fn(|i| (f64::from(position[i]) - center[i]) / radius);
             let (x, z) = (x * cos + z * sin, z * cos - x * sin);
             let (y, z) = (y * pitch_cos - z * pitch_sin, y * pitch_sin + z * pitch_cos);
-            let scale = f64::from(SIDE) * f64::from(zoom) / (3.0 - z);
+            let scale = f64::from(SIDE) * f64::from(zoom) / (3.0 - z).max(0.2);
             [
                 f64::from(SIDE) / 2.0 + x * scale,
                 f64::from(SIDE) / 2.0 - y * scale,
@@ -232,9 +227,9 @@ mod tests {
                 materials: vec![],
             }],
         };
-        let (front, limited) = rasterize(&mesh, 0, 1.0);
+        let (front, limited) = rasterize(&mesh, 0, 1.0, None);
         assert!(!limited);
         assert!(front.pixels().any(|pixel| pixel.0 != [34, 28, 23, 255]));
-        assert_ne!(front, rasterize(&mesh, 45, 1.0).0);
+        assert_ne!(front, rasterize(&mesh, 45, 1.0, None).0);
     }
 }
