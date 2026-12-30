@@ -103,6 +103,7 @@ fn inspect_data(bytes: &[u8]) -> io::Result<Option<DataPreview>> {
 
 pub struct Asset {
     pub id: u32,
+    pub display_name: Option<String>,
     pub bytes: Arc<Vec<u8>>,
     pub texture: Option<Texture>,
     pub model: Option<ModelPreview>,
@@ -215,6 +216,7 @@ impl Asset {
         };
         Self {
             id,
+            display_name: name.map(str::to_owned),
             bytes: Arc::new(bytes),
             texture,
             model,

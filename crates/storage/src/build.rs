@@ -10,12 +10,46 @@ use crate::{
 use std::{collections::HashMap, io, path::Path, sync::Arc};
 
 pub(crate) type EncodingTable = HashMap<Key, EncodingEntry>;
+pub(crate) type InstallKeys = (Key, Option<Key>);
+pub(crate) fn install_keys(config: &HashMap<String, String>) -> io::Result<Option<InstallKeys>> {
+    let Some(raw) = config.get("install") else {
+        return Ok(None);
+    };
+    let mut keys = raw.split_ascii_whitespace();
+    let content = parse_key(
+        keys.next()
+            .ok_or_else(|| invalid("missing install content key"))?,
+    )?;
+    let encoded = keys.next().map(parse_key).transpose()?;
+    if keys.next().is_some() {
+        return Err(invalid("too many install keys"));
+    }
+    Ok(Some((content, encoded)))
+}
+
+pub(crate) fn read_install_data(
+    encoding: &EncodingTable,
+    keys: Option<InstallKeys>,
+    max_size: usize,
+    mut read_encoded: impl FnMut(Key, usize, usize) -> io::Result<Vec<u8>>,
+) -> io::Result<Vec<u8>> {
+    let (content, direct) = keys
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "build has no install manifest"))?;
+    if let Some(key) = direct
+        && let Ok(bytes) = read_encoded(key, max_size, max_size)
+        && verify_md5(&bytes, content).is_ok()
+    {
+        return Ok(bytes);
+    }
+    read_content(encoding, content, max_size, max_size, read_encoded)
+}
 
 /// Loaded local build: archive indexes, encoding and root tables.
 pub struct LocalBuild {
     storage: LocalCasc,
     encoding: EncodingTable,
     root: RootTable,
+    install: Option<InstallKeys>,
 }
 
 impl LocalBuild {
@@ -56,7 +90,26 @@ impl LocalBuild {
             storage,
             encoding,
             root,
+            install: install_keys(&config)?,
         })
+    }
+
+    pub fn read_install_manifest(&self, max_size: usize) -> io::Result<Vec<u8>> {
+        read_install_data(
+            &self.encoding,
+            self.install,
+            max_size,
+            |key, encoded, decoded| self.storage.read(key, encoded, decoded),
+        )
+    }
+    pub fn read_content_key(&self, content: Key, max_size: usize) -> io::Result<Vec<u8>> {
+        read_content(
+            &self.encoding,
+            content,
+            max_size,
+            max_size,
+            |key, encoded, decoded| self.storage.read(key, encoded, decoded),
+        )
     }
 
     /// FileDataIDs with a root entry matching the requested locale mask.
@@ -212,10 +265,12 @@ pub(crate) mod tests {
         let encoding_content = md5::compute(&encoding).0;
         let (encoding_key, encoding_encoded) = encode(&encoding);
         let config = format!(
-            "# Build Configuration\nencoding = {} {}\nroot = {}\n",
+            "# Build Configuration\nencoding = {} {}\nroot = {}\ninstall = {} {}\n",
             format_key(&encoding_content),
             format_key(&encoding_key),
-            format_key(&root_content)
+            format_key(&root_content),
+            format_key(&payload_content),
+            format_key(&payload_key)
         );
         let build_key = md5::compute(config.as_bytes()).0;
         SyntheticFixture {
@@ -269,6 +324,11 @@ pub(crate) mod tests {
             let build = LocalBuild::open(&root_dir, build_key, 10, 4096)?;
             assert_eq!(build.file_ids(2), vec![42]);
             assert_eq!(build.read_file(42, 2, 1024, 1024)?, payload);
+            assert_eq!(build.read_install_manifest(1024)?, payload);
+            assert_eq!(
+                build.read_content_key(md5::compute(payload).0, 1024)?,
+                payload
+            );
             assert!(build.read_file(42, 0x40, 1024, 1024).is_err());
             assert!(build.read_file(42, 2, 1024, 1).is_err());
             Ok(())

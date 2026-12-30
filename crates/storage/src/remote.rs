@@ -524,6 +524,7 @@ pub struct RemoteBuild {
     storage: RemoteStore,
     encoding: EncodingTable,
     root: RootTable,
+    install: Option<crate::build::InstallKeys>,
 }
 
 impl RemoteBuild {
@@ -605,7 +606,37 @@ impl RemoteBuild {
             storage,
             encoding,
             root,
+            install: crate::build::install_keys(&config)?,
         })
+    }
+
+    pub fn read_install_manifest(
+        &mut self,
+        max_size: usize,
+        cancel: &AtomicBool,
+    ) -> io::Result<Vec<u8>> {
+        check_cancel(cancel)?;
+        crate::build::read_install_data(
+            &self.encoding,
+            self.install,
+            max_size,
+            |key, encoded, decoded| self.storage.read(key, encoded, decoded, cancel),
+        )
+    }
+    pub fn read_content_key(
+        &mut self,
+        content: Key,
+        max_size: usize,
+        cancel: &AtomicBool,
+    ) -> io::Result<Vec<u8>> {
+        check_cancel(cancel)?;
+        read_content(
+            &self.encoding,
+            content,
+            max_size,
+            max_size,
+            |key, encoded, decoded| self.storage.read(key, encoded, decoded, cancel),
+        )
     }
 
     /// IDs available in the requested locale, independent of download state.

@@ -1,6 +1,7 @@
 mod assets;
 mod catalog_ui;
 mod data_ui;
+mod install_ui;
 mod map_export;
 mod map_ui;
 mod model_export;
@@ -88,6 +89,10 @@ struct SourceView {
     map_page: usize,
     catalog: Option<wow_export_core::catalog::Catalog>,
     catalog_page: usize,
+    install_catalog: Option<Arc<install_ui::Catalog>>,
+    install_selected: BTreeSet<u32>,
+    install_page: usize,
+    install_tag: Option<usize>,
     schema_dir: Option<PathBuf>,
     map_selected: BTreeSet<u32>,
 }
@@ -129,6 +134,10 @@ impl SourceView {
             map_page: 0,
             catalog: None,
             catalog_page: 0,
+            install_catalog: None,
+            install_selected: BTreeSet::new(),
+            install_page: 0,
+            install_tag: None,
             schema_dir: None,
             map_selected: BTreeSet::new(),
         }
@@ -203,6 +212,7 @@ impl SourceView {
                         view.selected.clear();
                         view.catalog = None;
                         view.catalog_page = 0;
+                        view.clear_install();
                         view.batch_status = None;
                         view.error = None;
                     }
@@ -333,6 +343,7 @@ impl SourceView {
                         view.selected.clear();
                         view.catalog = None;
                         view.catalog_page = 0;
+                        view.clear_install();
                         view.batch_status = None;
                     }
                     Err(error) => view.error = Some(error.to_string()),
@@ -379,6 +390,7 @@ impl SourceView {
                         view.selected.clear();
                         view.catalog = None;
                         view.catalog_page = 0;
+                        view.clear_install();
                         view.batch_status = None;
                         view.listfile = None;
                     }
@@ -441,6 +453,7 @@ impl SourceView {
                         view.selected.clear();
                         view.catalog = None;
                         view.catalog_page = 0;
+                        view.clear_install();
                         view.batch_status = None;
                     }
                     Err(error) => view.error = Some(error.to_string()),
@@ -1045,7 +1058,10 @@ impl SourceView {
         }
         let bytes = asset.bytes.clone();
         let schema = asset.schema.clone();
-        let name = self.listfile.as_ref().and_then(|list| list.name(asset.id));
+        let name = asset
+            .display_name
+            .as_deref()
+            .or_else(|| self.listfile.as_ref().and_then(|list| list.name(asset.id)));
         let suggested = format.filename(asset.id, name);
         let options = ExportOptions {
             format,
@@ -1273,6 +1289,7 @@ impl SourceView {
                                     view.selected.clear();
                                     view.catalog = None;
                                     view.catalog_page = 0;
+                                    view.clear_install();
                                     cx.notify();
                                 }
                             }))
@@ -1340,6 +1357,7 @@ impl SourceView {
         self.selected.clear();
         self.catalog = None;
         self.catalog_page = 0;
+        self.clear_install();
         self.batch_status = None;
         self.cancel(cx);
         self.active_build = None;
@@ -1547,11 +1565,18 @@ impl SourceView {
                         if matches!(self.active_build, Some(ActiveBuild::Mpq(_))) {
                             "MPQ catalog index"
                         } else {
-                            "Verified FileDataID"
+                            if asset.id == 0 {
+                                "Install catalog index"
+                            } else {
+                                "Verified FileDataID"
+                            }
                         },
                         asset.id,
                         asset.bytes.len()
                     )))
+                    .when_some(asset.display_name.as_ref(), |panel, name| {
+                        panel.child(name.clone())
+                    })
                     .when_some(asset.preview_error.as_ref(), |panel, error| {
                         panel.child(
                             div()
@@ -1828,7 +1853,11 @@ impl SourceView {
             )
             .when(
                 !matches!(self.active_build, Some(ActiveBuild::Mpq(_))),
-                |panel| panel.child(self.catalog_controls(cx)),
+                |panel| {
+                    panel
+                        .child(self.install_controls(cx))
+                        .child(self.catalog_controls(cx))
+                },
             )
             .child(
                 div()
@@ -2229,6 +2258,7 @@ enum SmokeOutput {
     Model,
     Map,
     Catalog,
+    Install,
 }
 fn verify_source(
     window: &mut Window,
@@ -2239,13 +2269,15 @@ fn verify_source(
     output_mode: Option<(SmokeOutput, PathBuf)>,
 ) {
     cx.spawn_in(window, async move |this, cx| {
-        let (model_output,map_output,catalog_output)=match output_mode{
-            Some((SmokeOutput::Model,p))=>(Some(p),None,None),
-            Some((SmokeOutput::Map,p))=>(None,Some(p),None),
-            Some((SmokeOutput::Catalog,p))=>(None,None,Some(p)),
-            None=>(None,None,None),
+        let (model_output,map_output,catalog_output,install_output)=match output_mode{
+            Some((SmokeOutput::Model,p))=>(Some(p),None,None,None),
+            Some((SmokeOutput::Map,p))=>(None,Some(p),None,None),
+            Some((SmokeOutput::Catalog,p))=>(None,None,Some(p),None),
+            Some((SmokeOutput::Install,p))=>(None,None,None,Some(p)),
+            None=>(None,None,None,None),
         };
         let mut catalog_step=0;
+        let mut install_step=0;
         let mut started_build = false;
         let mut attempted_keys = false;
         let mut started_inspect = false;
@@ -2257,7 +2289,7 @@ fn verify_source(
         let mut mpq_step=0;
         let mut animation_step=0;
         let output = verify_texture.then(|| tempfile::tempdir().expect("smoke output directory"));
-        for _ in 0..if map_output.is_some() || model_output.is_some() || catalog_output.is_some() {120} else {30} {
+        for _ in 0..if map_output.is_some() || model_output.is_some() || catalog_output.is_some() || install_output.is_some() {120} else {30} {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(1))
                 .await;
@@ -2316,7 +2348,7 @@ fn verify_source(
                         return false;
                     }
                     let is_mpq=matches!(view.active_build,Some(ActiveBuild::Mpq(_)));
-                    if attempted_search && !is_mpq && view.display_ids() != [42] {
+                    if attempted_search && !is_mpq && catalog_step == 0 && install_step == 0 && view.display_ids() != [42] {
                         eprintln!(
                             "BUILD SMOKE FAIL: listfile filter did not resolve synthetic asset"
                         );
@@ -2381,6 +2413,39 @@ fn verify_source(
                         }
                         texture_step += 1;
                         if texture_step <= 7 { return false; }
+                    }
+                    if let Some(path)=install_output.as_ref(){
+                        match install_step {
+                            0 => view.load_install(_cx),
+                            1 => {
+                                let asset = view.inspected.as_ref().unwrap();
+                                assert!(asset.bytes.starts_with(b"IN"));
+                                assert!(view.install_catalog.is_some());
+                                view.export_asset(ExportFormat::Csv, Some(path.join("manifest.csv")), _cx);
+                            }
+                            2 => {
+                                let csv=std::fs::read_to_string(path.join("manifest.csv")).unwrap();
+                                assert!(csv.contains("synthetic/file.txt") && csv.contains("windows"));
+                                view.inspect_install(0,_cx);
+                            }
+                            3 => {
+                                let asset=view.inspected.as_ref().unwrap();
+                                assert_eq!(asset.bytes.as_slice(),b"synthetic install file");
+                                view.export_asset(ExportFormat::Raw,Some(path.join("single.txt")),_cx);
+                            }
+                            4 => {
+                                assert_eq!(std::fs::read(path.join("single.txt")).unwrap(),b"synthetic install file");
+                                view.install_selected.insert(0);
+                                view.export_install(Some(path.clone()),_cx);
+                            }
+                            _ => {
+                                assert_eq!(std::fs::read(path.join("file_0.txt")).unwrap(),b"synthetic install file");
+                                assert!(view.install_selected.is_empty());
+                                println!("INSTALL SMOKE PASS: manifest from build config, content key, CSV, RAW and batch");
+                            }
+                        }
+                        install_step+=1;
+                        if install_step<=5{return false}
                     }
                     if let Some(path)=catalog_output.as_ref(){
                         use wow_export_core::catalog::CatalogKind;
@@ -2659,9 +2724,11 @@ fn main() {
     let model_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-model"));
     let animation_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-animation"));
     let mpq_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-mpq"));
+    let install_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-install"));
     let catalog_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-catalog"));
     let map_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-map"));
-    let build_smoke = catalog_smoke
+    let build_smoke = install_smoke
+        || catalog_smoke
         || mpq_smoke
         || map_smoke
         || animation_smoke
@@ -2670,7 +2737,9 @@ fn main() {
         || first.as_deref() == Some(std::ffi::OsStr::new("--smoke-build"));
     let smoke = build_smoke || first.as_deref() == Some(std::ffi::OsStr::new("--smoke-source"));
     let installation = if smoke { args.next() } else { first }.map(PathBuf::from);
-    let mode = if catalog_smoke {
+    let mode = if install_smoke {
+        Some(SmokeOutput::Install)
+    } else if catalog_smoke {
         Some(SmokeOutput::Catalog)
     } else if map_smoke {
         Some(SmokeOutput::Map)

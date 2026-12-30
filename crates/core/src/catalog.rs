@@ -43,7 +43,7 @@ fn number(row: &[String], index: usize) -> u32 {
 fn list(row: &[String], index: usize) -> Vec<u32> {
     field(row, index)
         .split(',')
-        .filter_map(|v| v.parse().ok())
+        .map(|v| v.parse().unwrap_or(0))
         .collect()
 }
 fn unique(values: impl IntoIterator<Item = u32>) -> Vec<u32> {

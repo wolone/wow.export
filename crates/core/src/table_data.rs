@@ -125,7 +125,7 @@ pub struct InstallFile<'a> {
 pub struct InstallTag<'a> {
     pub name: &'a str,
     pub kind: u16,
-    mask: &'a [u8],
+    pub mask: &'a [u8],
 }
 pub struct InstallManifest<'a> {
     pub files: Vec<InstallFile<'a>>,

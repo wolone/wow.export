@@ -81,3 +81,6 @@ M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立
 - WDC 普通固定记录接入本地 DBD layout 匹配，类型化数字、float、WDC3+ 多段字符串、数组、关系/非内联 ID、copy row；提供有界逐行遍历接口供角色/物品关联，GPUI 可导入 DBD 并导出命名 CSV。49 项 workspace tests、Clippy 及 11 个合成 MPQ 文件的实际 GPUI smoke 通过，含 wdc_raw.csv / wdc_typed.csv。稀疏记录、WDC2 特殊字符串及加密 section 仍为已知差异。
 
 - 现代 CASC 命名 DB2 与本地 WoWDBDefs 目录，按 layout 解析；角色 Race×ChrModel→Display→CreatureModelData、生物/NPC Creature→Display→ModelData、物品 Appearance→Display→ModelResourcesID/ModelFileData 及材质映射、装饰 HouseDecor→Model FDID 的基础关联目录。GPUI 分页、搜索、模型/纹理选择；生物变体按 M2 replaceable 类型 11–13 替换纹理槽。四类关系合成测试、51 项 workspace tests、Clippy 及真实 GPUI 4 资源 CASC --smoke-catalog 装饰目录到 GLB 通过。用户需本地匹配 DBD；角色材质合成/套装、NPC-装备与自定义选择、实际客户端、稀疏 WDC、完整 GPU shader 等仍待补齐。
+
+- CASC build config install CKey/EKey、BLTE 内容校验和非 Root 文件按 CKey 读取；GPUI 安装清单按名称/标签筛选、分页、CSV、单文件及批量 RAW 导出（安全文件名、取消、失败重试），不会将安装列表索引误认为 FileDataID。52 项 workspace 测试通过；实际客户端安装文件可用性仍待验证。
+- GPUI --smoke-install 使用 4 个 Root 资源及额外安装清单/非 Root 文件，实际窗口验证安装标签 CSV、按内容键提取、单文件 RAW 和批量 RAW 字节一致。

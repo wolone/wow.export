@@ -183,6 +183,8 @@ impl SourceView {
                 match result {
                     Ok(Some((path, catalog))) => {
                         view.schema_dir = Some(path);
+                        view.clear_install();
+                        view.clear_filter();
                         view.catalog = Some(catalog);
                         view.catalog_page = 0;
                     }

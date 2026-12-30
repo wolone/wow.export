@@ -72,6 +72,48 @@ impl ActiveBuild {
         Ok((Self::Remote(Arc::new(Mutex::new(build))), summary))
     }
 
+    pub fn install_manifest(&self, cancel: &AtomicBool) -> io::Result<Vec<u8>> {
+        let limit = 128 * 1024 * 1024;
+        match self {
+            Self::Local(build) => build.read_install_manifest(limit),
+            Self::Remote(build) => build
+                .lock()
+                .map_err(|_| io::Error::other("CDN session lock failed"))?
+                .read_install_manifest(limit, cancel),
+            Self::Mpq(_) => Err(io::Error::other("Install manifests require CASC")),
+        }
+    }
+
+    pub fn install_file(
+        &self,
+        key: [u8; 16],
+        size: u32,
+        cancel: &AtomicBool,
+    ) -> io::Result<Vec<u8>> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "Install read cancelled",
+            ));
+        }
+        let limit = 128 * 1024 * 1024;
+        if size as usize > limit {
+            return Err(io::Error::other("Install file exceeds resource size limit"));
+        }
+        let bytes = match self {
+            Self::Local(build) => build.read_content_key(key, limit),
+            Self::Remote(build) => build
+                .lock()
+                .map_err(|_| io::Error::other("CDN session lock failed"))?
+                .read_content_key(key, limit, cancel),
+            Self::Mpq(_) => Err(io::Error::other("Install manifests require CASC")),
+        }?;
+        if bytes.len() != size as usize {
+            return Err(io::Error::other("Install file size mismatch"));
+        }
+        Ok(bytes)
+    }
+
     pub fn file_ids(&self, locale: u32) -> io::Result<Vec<u32>> {
         match self {
             Self::Local(build) => Ok(build.file_ids(locale)),
