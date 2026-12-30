@@ -199,14 +199,16 @@ pub enum TextureQuality {
     Minimap,
     #[default]
     Diffuse1k,
+    Shaded1k,
     Diffuse4k,
 }
 impl TextureQuality {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::AlphaMaps,
         Self::None,
         Self::Minimap,
         Self::Diffuse1k,
+        Self::Shaded1k,
         Self::Diffuse4k,
     ];
     pub fn code(self) -> i64 {
@@ -215,6 +217,7 @@ impl TextureQuality {
             Self::None => 0,
             Self::Minimap => 512,
             Self::Diffuse1k => -2,
+            Self::Shaded1k => 1024,
             Self::Diffuse4k => 4096,
         }
     }
@@ -230,6 +233,7 @@ impl TextureQuality {
             Self::None => "None (geometry)",
             Self::Minimap => "Minimap (512)",
             Self::Diffuse1k => "ADT LoD (1k)",
+            Self::Shaded1k => "Low (1k shaded CPU)",
             Self::Diffuse4k => "Medium (4k CPU)",
         }
     }
@@ -495,7 +499,16 @@ pub fn export_tiles(
             let textures = TerrainTextures::parse(&read(tile.tex0_adt)?, Some(entry.flags))?;
             let mut images = BTreeMap::new();
             let mut total = 0usize;
-            for id in textures.diffuse_ids() {
+            let shaded = matches!(
+                options.texture,
+                TextureQuality::Shaded1k | TextureQuality::Diffuse4k
+            );
+            let ids = if shaded && entry.flags & 0x80 != 0 {
+                textures.shaded_ids()
+            } else {
+                textures.diffuse_ids()
+            };
+            for id in ids {
                 check()?;
                 match read(id).and_then(|bytes| Blp::parse(&bytes)?.decode(0, 15)) {
                     Ok(img) if total + img.as_raw().len() <= 128 * 1024 * 1024 => {
@@ -510,8 +523,17 @@ pub fn export_tiles(
             } else {
                 1024
             };
-            let image = textures
-                .bake_with_cancel(&images, resolution, || cancel.load(Ordering::Relaxed))?;
+            let image = if shaded {
+                textures.bake_shaded(
+                    &images,
+                    resolution,
+                    entry.flags & 0x80 != 0,
+                    |index, u, v| terrain.shade_at(index, u, v),
+                    || cancel.load(Ordering::Relaxed),
+                )?
+            } else {
+                textures.bake_with_cancel(&images, resolution, || cancel.load(Ordering::Relaxed))?
+            };
             write_atomic(
                 &folder.join(format!("tex_{stem}.png")),
                 overwrite,

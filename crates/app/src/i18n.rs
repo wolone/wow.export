@@ -178,6 +178,7 @@ impl Language {
             "None (geometry)" => "无纹理（几何）",
             "Minimap (512)" => "小地图（512）",
             "ADT LoD (1k)" => "ADT LoD（1K）",
+            "Low (1k shaded CPU)" => "低（1K CPU 着色）",
             "Medium (4k CPU)" => "中等（4K CPU）",
             "Export RAW tile files" => "导出地形原始分块文件",
             "Exported {0} tiles | Unavailable or skipped files: {1}" => {

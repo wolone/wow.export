@@ -117,3 +117,5 @@
 - Maps 导出质量：地形无纹理、实际 minimap 512、ADT LoD CPU 1K、CPU 4K 可选，64/128/512/1024/2048/4096 高度图分辨率可选并本地持久化；CPU 烘焙和高度图按行检查取消。104 个 Rust 测试、Clippy，10 资源 GPUI 验证128接缝、无纹理场景、真实512小地图和4096 CPU纹理及原默认流程，10 资源嵌套场景回归通过。原版 Alpha Maps、复杂 GPU/8K/16K 烘焙仍待迁移。
 
 - Maps Alpha Maps：按原版默认分块模式每四层权重打包 64×64 RGBA，MCNK flag15 边缘规则、真实 MTXP 层缩放/高度参数、MHID 高度纹理、MCCV 顶点色，逐块局部 UV 和原版 tex_瓦片_块 PNG/JSON 材质名，唯一纹理文件去重。Blender 0.3.18 按原始材质名查元数据，不破坏路径隔离。105 个 Rust 测试、3 Python 测试、Clippy、10 资源 GPUI 验证 MCAL/MTXP/MCCV 精确权重及256块布局、10 资源嵌套场景回归；静态 Blender 文件契约和6文件ZIP通过。Blender 实际节点渲染尚未验证，8层以上混合及合并 Alpha Maps 待进一步验收。
+
+- Maps CPU 着色烘焙：原版 adt.fragment.shader/old.shader 的八层权重归一化、WDT flag 0x80 高度竞争混合、MTXP 高度参数及 MCCV BGRA 三角形插值着色，漫反射与高度纹理双线性采样；新增1K着色CPU选项并改善4K CPU，原ADT LoD保留轻量模式。106 个测试、Clippy、10资源真实合成 MCAL/MTXP/MCCV 精确颜色和10资源4K质量回归通过。属于CPU近似，不宣称原版GPU逐像素等价；8K/16K分块待迁移。

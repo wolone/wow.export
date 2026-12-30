@@ -208,17 +208,15 @@ impl TerrainChunk {
         row / 2 * 17 + if row.is_multiple_of(2) { col } else { 9 + col }
     }
 
-    fn sample(&self, x: f32, y: f32) -> f32 {
+    fn interpolation(x: f32, y: f32) -> ([usize; 3], [f32; 3]) {
         let col = (x.floor() as usize).min(7);
         let row = (y.floor() as usize).min(7);
-        let fx = x - col as f32;
-        let fy = y - row as f32;
+        let (fx, fy) = (x - col as f32, y - row as f32);
         let i = row * 17 + col;
-        let center = (0.5, 0.5, self.heights[i + 9]);
-        let tl = (0., 0., self.heights[i]);
-        let tr = (1., 0., self.heights[i + 1]);
-        let bl = (0., 1., self.heights[i + 17]);
-        let br = (1., 1., self.heights[i + 18]);
+        let tl = (0., 0., i);
+        let tr = (1., 0., i + 1);
+        let bl = (0., 1., i + 17);
+        let br = (1., 1., i + 18);
         let (dx, dy) = (fx - 0.5, fy - 0.5);
         let (a, b) = if dy <= -dx.abs() {
             (tl, tr)
@@ -229,13 +227,20 @@ impl TerrainChunk {
         } else {
             (bl, tl)
         };
-        let (cx, cy, ch) = center;
-        let (ax, ay, ah) = a;
-        let (bx, by, bh) = b;
-        let determinant = (ay - by) * (cx - bx) + (bx - ax) * (cy - by);
+        let (ax, ay, ai) = a;
+        let (bx, by, bi) = b;
+        let determinant = (ay - by) * (0.5 - bx) + (bx - ax) * (0.5 - by);
         let w = ((ay - by) * (fx - bx) + (bx - ax) * (fy - by)) / determinant;
-        let u = ((by - cy) * (fx - bx) + (cx - bx) * (fy - by)) / determinant;
-        w * ch + u * ah + (1. - w - u) * bh
+        let u = ((by - 0.5) * (fx - bx) + (0.5 - bx) * (fy - by)) / determinant;
+        ([i + 9, ai, bi], [w, u, 1. - w - u])
+    }
+    fn sample(&self, x: f32, y: f32) -> f32 {
+        let (indices, weights) = Self::interpolation(x, y);
+        indices
+            .into_iter()
+            .zip(weights)
+            .map(|(i, w)| self.heights[i] * w)
+            .sum()
     }
 }
 
@@ -269,6 +274,28 @@ impl Terrain {
         self.chunks.iter().flatten().count()
     }
 
+    /// Original renderer treats MCCV bytes as BGRA and interpolates shading
+    /// over the same triangles as terrain heights. Absent colors are neutral.
+    pub fn shade_at(&self, index: usize, u: f32, v: f32) -> [f32; 3] {
+        let Some(colors) = self
+            .chunks
+            .get(index)
+            .and_then(Option::as_ref)
+            .and_then(|ch| ch.vertex_shading.as_ref())
+        else {
+            return [0.5; 3];
+        };
+        let (indices, weights) =
+            TerrainChunk::interpolation(u.clamp(0., 1.) * 8., v.clamp(0., 1.) * 8.);
+        let mut rgb = [0.; 3];
+        for (i, w) in indices.into_iter().zip(weights) {
+            let [b, g, r, _] = colors[i].to_be_bytes();
+            for (c, sample) in [r, g, b].into_iter().enumerate() {
+                rgb[c] += w * f32::from(sample) / 255.;
+            }
+        }
+        rgb
+    }
     pub fn chunk_alpha_info(&self, index: usize) -> Option<(bool, Option<&[i32]>)> {
         self.chunks.get(index)?.as_ref().map(|chunk| {
             (

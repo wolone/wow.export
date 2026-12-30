@@ -3220,6 +3220,7 @@ fn verify_source(
         let mut raw_map_step = 0;
         let mut quality_step = 0;
         let mut alpha_map_step = 0;
+        let mut shaded_step=0;
         let mut minimap_step=0;
         let mut map_directory_step=0;
         let mut mpq_step=0;
@@ -3780,6 +3781,19 @@ fn verify_source(
                                 println!("ALPHA MAP SMOKE PASS: actual MCAL/MTXP/MCCV, exact packed edge weights, layer textures and Blender material metadata");
                             }
                             alpha_map_step+=1;return false;
+                        }
+                        if view.installation.as_ref().is_some_and(|p|p.join("shaded-map.fixture").is_file())&&shaded_step<2{
+                            if shaded_step==0{
+                                view.toggle_map_tile(43,_cx);
+                                view.prefs.remember_terrain(map_export::TerrainOptions{texture:map_export::TextureQuality::Shaded1k,height_resolution:1024});
+                                let output=path.join("shaded");std::fs::create_dir(&output).unwrap();view.export_map(MapExport::Scene,Some(output),_cx);
+                            }else{
+                                let image=image::open(path.join("shaded/adt_2_3/tex_adt_2_3.png")).unwrap().into_rgba8();
+                                assert_eq!(image.dimensions(),(1024,1024));assert_eq!(image.get_pixel(5,5).0,[23,4,208,255]);assert_eq!(image.get_pixel(66,1).0,[230,20,10,255]);
+                                view.prefs.remember_terrain(map_export::TerrainOptions::default());view.map_selected.clear();
+                                println!("TERRAIN SHADER SMOKE PASS: actual height alpha, MTXP height scale and MCCV BGRA shading with original competitive weights");
+                            }
+                            shaded_step+=1;return false;
                         }
                         match map_step {
                             0 => {
