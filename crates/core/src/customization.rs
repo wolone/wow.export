@@ -13,6 +13,7 @@ pub struct Choice {
     pub skin_layers: Vec<SkinLayer>,
     pub material_gate: bool,
     pub skinned_models: SkinnedModels,
+    pub conditional_file: Option<u32>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DirectMaterial {
@@ -27,6 +28,7 @@ impl Choice {
             || !self.skin_layers.is_empty()
             || self.material_gate
             || !self.skinned_models.is_empty()
+            || self.conditional_file.is_some()
     }
 }
 
@@ -264,8 +266,21 @@ pub fn load_options(
             "RelatedChrCustomizationChoiceID",
             "ChrCustomizationMaterialID",
             "ChrCustomizationSkinnedModelID",
+            "ChrCustomizationCondModelID",
         ],
     )
+    .or_else(|_| {
+        load(
+            "ChrCustomizationElement",
+            &[
+                "ChrCustomizationChoiceID",
+                "ChrCustomizationGeosetID",
+                "RelatedChrCustomizationChoiceID",
+                "ChrCustomizationMaterialID",
+                "ChrCustomizationSkinnedModelID",
+            ],
+        )
+    })
     .or_else(|_| {
         load(
             "ChrCustomizationElement",
@@ -310,6 +325,22 @@ pub fn load_options(
             }
         }
     }
+    let mut conditional_files = BTreeMap::new();
+    if elements.values().any(|row| number(row, 5) != 0)
+        && let Ok(conditions) = load("ChrCustomizationCondModel", &["CreatureModelDataID"])
+        && let Ok(models) = load("CreatureModelData", &["FileDataID"])
+    {
+        for row in elements.values() {
+            if let Some(file) = conditions
+                .get(&number(row, 5))
+                .and_then(|condition| models.get(&number(condition, 0)))
+                .map(|model| number(model, 0))
+                .filter(|&file| file != 0)
+            {
+                conditional_files.insert(number(row, 0), file);
+            }
+        }
+    }
     let gate_ids: BTreeSet<_> = materials
         .values()
         .flatten()
@@ -348,6 +379,7 @@ pub fn load_options(
                 skin_layers: skin_layers.remove(&id).unwrap_or_default(),
                 material_gate: gate_ids.contains(&id),
                 skinned_models: skinned.remove(&id).unwrap_or_default(),
+                conditional_file: conditional_files.remove(&id),
                 name: name(&row, 1, "Choice", id),
                 geosets: targets
                     .remove(&id)
@@ -1626,6 +1658,33 @@ mod tests {
             (layer.file_id, layer.texture_type, layer.blend, layer.rect),
             (43, 1, 0, [0, 0, 2, 1])
         );
+    }
+    #[test]
+    fn conditional_choices_require_resolved_creature_model_file() {
+        let options = load_options(7, |table, _| {
+            Ok(match table {
+                "ChrCustomizationOption" => Table::from([row(1, &["7", "Body", "0"])]),
+                "ChrCustomizationChoice" => Table::from([
+                    row(3, &["1", "Normal", "0"]),
+                    row(4, &["1", "Alternate", "1"]),
+                    row(5, &["1", "Missing", "2"]),
+                ]),
+                "ChrCustomizationGeoset" => Table::new(),
+                "ChrCustomizationElement" => Table::from([
+                    row(1, &["4", "0", "0", "0", "0", "9"]),
+                    row(2, &["5", "0", "0", "0", "0", "10"]),
+                ]),
+                "ChrCustomizationCondModel" => Table::from([row(9, &["11"]), row(10, &["12"])]),
+                "CreatureModelData" => Table::from([row(11, &["49"])]),
+                _ => unreachable!(),
+            })
+        })
+        .unwrap();
+        let choices = &options[0].choices;
+        assert_eq!(choices[0].conditional_file, None);
+        assert_eq!(choices[1].conditional_file, Some(49));
+        assert!(choices[1].supported());
+        assert_eq!(choices[2].conditional_file, None);
     }
     #[test]
     fn external_model_choices_accumulate_geosets_by_collection_file() {

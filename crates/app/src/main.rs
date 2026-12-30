@@ -1221,7 +1221,10 @@ impl SourceView {
             cx.notify();
             return;
         }
-        let id = asset.id;
+        let id = asset
+            .character_source
+            .as_ref()
+            .map_or(asset.id, |(id, _)| *id);
         let locale = self.locale;
         let overwrite = self.overwrite;
         let token = Arc::new(AtomicBool::new(false));
@@ -3441,6 +3444,20 @@ fn verify_source(
                             }
                             catalog_step+=1;
                             if catalog_step<=3{return false;}
+                        } else if character_fixture && view.installation.as_ref().is_some_and(|p|p.join("definitions/ChrCustomizationCondModel.dbd").is_file()) {
+                            match catalog_step {
+                                0=>{view.load_catalog(CatalogKind::Characters,false,_cx);}
+                                1=>{let entry=&view.catalog.as_ref().unwrap().entries[0];view.inspect_variant(42,None,entry.textures.clone(),entry.character_model.map(|m|(m,Some(entry.id))),None,_cx);}
+                                2=>{let asset=view.inspected.as_ref().unwrap();assert!(asset.character_source.is_none());assert_eq!(asset.id,42);assert_eq!(view.character_choices.get(&0),Some(&0));view.open_player_item_picker(0,_cx);}
+                                3=>{view.choose_player_item(0,101,_cx);}
+                                4=>{let asset=view.inspected.as_ref().unwrap();let model=asset.model.as_ref().unwrap();assert_eq!(model.mesh.vertices[3].position,[2.,4.,-3.]);assert_eq!(view.player_equipped.get(&0).unwrap().item_id,101);view.cycle_character_choice(0,_cx);}
+                                5=>{let asset=view.inspected.as_ref().unwrap();let model=asset.model.as_ref().unwrap();assert_eq!(asset.character_source.as_ref().unwrap().0,49);assert_eq!(asset.id,42);assert_ne!(asset.bytes,asset.character_source.as_ref().unwrap().1);assert_eq!(model.mesh.vertices[0].position[0],5.);assert_eq!(model.mesh.vertices[3].position,[7.,4.,-3.]);assert_eq!(view.player_equipped.get(&0).unwrap().item_id,101);assert_eq!(*model.hidden,BTreeSet::from([0]));view.export_model(ModelFormat::Glb,Some(path.clone()),_cx);}
+                                6=>{assert_eq!(&std::fs::read(path.join("file_49.glb")).unwrap()[..4],b"glTF");view.cycle_character_choice(0,_cx);}
+                                7=>{let asset=view.inspected.as_ref().unwrap();assert!(asset.character_source.is_none());let model=asset.model.as_ref().unwrap();assert_eq!(model.mesh.vertices[0].position[0],0.);assert_eq!(model.mesh.vertices[3].position,[2.,4.,-3.]);assert_eq!(view.player_equipped.get(&0).unwrap().item_id,101);view.remove_player_item(0,_cx);}
+                                _=>{assert!(view.player_equipped.is_empty());assert_eq!(view.inspected.as_ref().unwrap().model.as_ref().unwrap().mesh.vertices.len(),3);println!("CHARACTER CONDITIONAL MODEL SMOKE PASS: actual DB2 body swap and return, original RAW, equipment attachment reposition and GLB");}
+                            }
+                            catalog_step+=1;
+                            if catalog_step<=8{return false;}
                         } else if character_fixture && view.installation.as_ref().is_some_and(|p|p.join("definitions/ChrCustomizationSkinnedModel.dbd").is_file()) {
                             match catalog_step {
                                 0=>{view.load_catalog(CatalogKind::Characters,false,_cx);}

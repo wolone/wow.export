@@ -419,7 +419,10 @@ impl SourceView {
         let Some(model) = asset.model.as_ref() else {
             return;
         };
-        let bytes = asset.bytes.clone();
+        let bytes = asset
+            .character_source
+            .as_ref()
+            .map_or_else(|| asset.bytes.clone(), |(_, bytes)| bytes.clone());
         let mut base_mesh = asset
             .equipment_base
             .as_ref()
@@ -793,6 +796,7 @@ impl SourceView {
             .collect();
         let layers = active_skin_layers(active.iter().copied());
         let skinned = active_skinned_models(active.iter().copied());
+        let conditional_file = active.iter().find_map(|choice| choice.conditional_file);
         let textures = active_direct_materials(active);
         let has_choices = !self.character_choices.is_empty();
         let Some(asset) = self.inspected.as_mut() else {
@@ -801,8 +805,16 @@ impl SourceView {
         let Some(model) = asset.model.as_mut() else {
             return;
         };
-        let (yaw, zoom, pose, options) = (model.yaw, model.zoom, model.pose, model.options);
-        if asset.character_direct == textures
+        let target = conditional_file.unwrap_or(asset.id);
+        let source_changed = asset
+            .character_source
+            .as_ref()
+            .map_or(asset.id, |(id, _)| *id)
+            != target;
+        let (yaw, zoom, options) = (model.yaw, model.zoom, model.options);
+        let pose = if source_changed { None } else { model.pose };
+        if !source_changed
+            && asset.character_direct == textures
             && asset.character_skin_layers == layers
             && asset.character_skinned == skinned
         {
@@ -826,7 +838,8 @@ impl SourceView {
             return;
         };
         let id = asset.id;
-        let bytes = asset.bytes.clone();
+        let original = asset.bytes.clone();
+        let current = asset.character_source.clone();
         let rig = model.mesh.rig.clone();
         let resource_ids = self.resource_ids.clone();
         let locale = self.locale;
@@ -839,7 +852,24 @@ impl SourceView {
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    let read = |id| build.read_file(id, locale, &token);
+                    let mut read = |id| build.read_file(id, locale, &token);
+                    let bytes = if target == id {
+                        original
+                    } else if let Some((_, bytes)) = current.filter(|(file, _)| *file == target) {
+                        bytes
+                    } else {
+                        Arc::new(read(target)?)
+                    };
+                    let rig = if source_changed {
+                        let source = M2::parse(&bytes)?;
+                        if let Some(id) = source.skeleton_id {
+                            crate::model_preview::load_skeleton(id, &mut read)?
+                        } else {
+                            source.rig
+                        }
+                    } else {
+                        rig
+                    };
                     let (mut preview, generated) = build_appearance_preview(
                         &bytes,
                         rig,
@@ -856,14 +886,18 @@ impl SourceView {
                         &skinned,
                     ));
                     preview.options = options;
-                    Ok::<_, io::Error>((preview, textures, layers, skinned, generated))
+                    preview.yaw = yaw;
+                    preview.zoom = zoom;
+                    preview.pose = pose;
+                    let source = (target != id).then_some((target, bytes));
+                    Ok::<_, io::Error>((preview, textures, layers, skinned, generated, source))
                 })
                 .await;
             this.update(cx, |view, cx| {
                 view.loading = false;
                 view.cancel_token = None;
                 match result {
-                    Ok((preview, textures, layers, skinned, generated)) => {
+                    Ok((preview, textures, layers, skinned, generated, source)) => {
                         if let Some(asset) = view.inspected.as_mut().filter(|asset| asset.id == id)
                         {
                             view.retired_images.extend(
@@ -885,6 +919,7 @@ impl SourceView {
                             asset.character_direct = textures;
                             asset.character_skin_layers = layers;
                             asset.character_skinned = skinned;
+                            asset.character_source = source;
                             asset.generated_textures = generated;
                             if reapply {
                                 view.apply_player_equipment(view.player_equipped.clone(), cx);
@@ -1280,8 +1315,9 @@ impl SourceView {
         div().flex().flex_col().gap_1().p_1().bg(rgb(0x3c4147))
             .child(div().id("character-options").role(Role::Button).cursor_pointer().child(self.t("Load character customization options"))
                 .on_click(cx.listener(|v,_,_,cx|v.load_character_options(cx))))
+            .when_some(self.inspected.as_ref().and_then(|asset|asset.character_source.as_ref()), |panel,(id,_)|panel.child(div().text_sm().child(self.fmt("Conditional model: {0}",&[id]))))
             .when(count>0,|panel|panel
-                .child(div().text_sm().child(self.t("Geosets, direct textures and supported skin layers follow selected choices. Character equipment is not applied.")))
+                .child(div().text_sm().child(self.t("Selected choices update model groups, textures and supported body models while keeping equipment.")))
                 .child(div().flex().gap_2().child(self.fmt("Options {0}/{1}", &[&(page+1),&pages]))
                     .child(div().id("character-prev").role(Role::Button).cursor_pointer().child(self.t("Previous")).on_click(cx.listener(move|v,_,_,cx|{v.character_page=page.saturating_sub(1);cx.notify();})))
                     .child(div().id("character-next").role(Role::Button).cursor_pointer().child(self.t("Next")).on_click(cx.listener(move|v,_,_,cx|{v.character_page=(page+1).min(pages-1);cx.notify();}))))

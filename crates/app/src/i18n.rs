@@ -164,9 +164,10 @@ impl Language {
             "Clear equipment" => "清空装备",
             "Remove Item" => "移除物品",
             "Load character customization options" => "加载角色自定义选项",
-            "Geosets, direct textures and supported skin layers follow selected choices. Character equipment is not applied." => {
-                "几何组、直接纹理和受支持的皮肤图层随所选选项更新，尚未应用角色装备。"
+            "Selected choices update model groups, textures and supported body models while keeping equipment." => {
+                "所选选项更新模型组、纹理及支持的身体模型，同时保留装备。"
             }
+            "Conditional model: {0}" => "条件模型：{0}",
             "Select local WoWDBDefs directory" => "选择本地 WoWDBDefs 目录",
             "Select matching local DBD schema" => "选择匹配的本地 DBD 定义",
             "Export install files to directory" => "选择安装文件导出目录",
