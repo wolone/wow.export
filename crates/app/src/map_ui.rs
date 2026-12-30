@@ -41,8 +41,15 @@ impl SourceView {
             panel = panel.child(
                 div()
                     .flex()
+                    .flex_col()
                     .gap_3()
-                    .child(img(image.clone()).w(px(160.)).h(px(160.)))
+                    .child(
+                        img(image.clone())
+                            .w_full()
+                            .h(px(256.))
+                            .object_fit(gpui::ObjectFit::Contain)
+                            .bg(rgb(0x111820)),
+                    )
                     .child(
                         div()
                             .flex_1()

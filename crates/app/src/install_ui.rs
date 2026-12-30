@@ -153,6 +153,7 @@ impl SourceView {
                     Ok(asset) => {
                         view.clear_inspection();
                         view.inspected = Some(asset);
+                        view.compact_preview = true;
                     }
                     Err(e) => view.error = Some(e.to_string()),
                 }

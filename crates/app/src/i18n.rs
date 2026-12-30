@@ -242,6 +242,12 @@ impl Language {
             "Geometry only; equipment resets manual group visibility. Attachments, textures and helmet rules are not applied." => {
                 "仅调整几何组件；装备会重置手动分组可见性。不应用附着模型、纹理和头盔规则。"
             }
+            "Data options" => "数据选项",
+            "Hide data options" => "隐藏数据选项",
+            "Resources" => "资源列表",
+            "Preview and export" => "预览与导出",
+            "Select a resource to preview and export." => "选择资源进行预览和导出。",
+            "Resource workspace" => "资源工作区",
             _ => english,
         }
     }

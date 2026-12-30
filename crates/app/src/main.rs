@@ -43,6 +43,9 @@ use wow_export_storage::{
 };
 
 const PAGE_SIZE: usize = 80;
+fn wide_workspace(width: gpui::Pixels) -> bool {
+    width >= px(980.)
+}
 const LOCALES: [(u32, &str); 13] = [
     (0x2, "enUS"),
     (0x4, "koKR"),
@@ -73,6 +76,8 @@ struct SourceView {
     active_build: Option<ActiveBuild>,
     cancel_token: Option<Arc<AtomicBool>>,
     remote_visible: bool,
+    resource_options_open: bool,
+    compact_preview: bool,
     remote_product: &'static str,
     remote_region: &'static str,
     remote_summary: Option<String>,
@@ -140,6 +145,8 @@ impl SourceView {
             active_build: None,
             cancel_token: None,
             remote_visible: false,
+            resource_options_open: false,
+            compact_preview: false,
             remote_product: "wow",
             remote_region: "us",
             remote_summary: None,
@@ -561,6 +568,7 @@ impl SourceView {
                     Ok(asset) => {
                         view.clear_inspection();
                         view.inspected = Some(asset);
+                        view.compact_preview = true;
                     }
                     Err(error) => view.error = Some(error.to_string()),
                 }
@@ -571,6 +579,7 @@ impl SourceView {
     }
 
     fn clear_inspection(&mut self) {
+        self.compact_preview = false;
         self.stop_animation();
         self.map_page = 0;
         self.group_page = 0;
@@ -1303,118 +1312,111 @@ impl SourceView {
     }
 
     fn batch_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_1()
-                    .child(div().text_sm().child(format!(
-                        "{}: {}",
-                        self.t("Selected"),
-                        self.selected.len()
-                    )))
-                    .child(
-                        div()
-                            .id("select-page")
-                            .role(Role::Button)
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(rgb(0x343c46))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                if view.loading {
-                                    return;
-                                }
-                                let page = view
-                                    .display_ids()
-                                    .iter()
-                                    .skip(view.page * PAGE_SIZE)
-                                    .take(PAGE_SIZE)
-                                    .copied()
-                                    .collect::<Vec<_>>();
-                                view.selected.extend(page);
+        div().flex().flex_col().gap_1().child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_1()
+                .child(div().text_sm().child(format!(
+                    "{}: {}",
+                    self.t("Selected"),
+                    self.selected.len()
+                )))
+                .child(
+                    div()
+                        .id("select-page")
+                        .role(Role::Button)
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .bg(rgb(0x343c46))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            if view.loading {
+                                return;
+                            }
+                            let page = view
+                                .display_ids()
+                                .iter()
+                                .skip(view.page * PAGE_SIZE)
+                                .take(PAGE_SIZE)
+                                .copied()
+                                .collect::<Vec<_>>();
+                            view.selected.extend(page);
+                            cx.notify();
+                        }))
+                        .child(self.t("Select page")),
+                )
+                .child(
+                    div()
+                        .id("clear-selection")
+                        .role(Role::Button)
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .bg(rgb(0x343c46))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            if !view.loading {
+                                view.selected.clear();
+                                view.catalog = None;
+                                view.catalog_page = 0;
+                                view.clear_install();
                                 cx.notify();
-                            }))
-                            .child(self.t("Select page")),
-                    )
-                    .child(
+                            }
+                        }))
+                        .child(self.t("Clear selection")),
+                )
+                .children(
+                    [
+                        (ExportFormat::Raw, "Batch RAW"),
+                        (ExportFormat::Png, "Batch PNG"),
+                        (ExportFormat::Webp, "Batch WebP"),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (format, label))| {
                         div()
-                            .id("clear-selection")
+                            .id(("batch-format", i))
                             .role(Role::Button)
                             .px_2()
                             .py_1()
                             .rounded_md()
-                            .bg(rgb(0x343c46))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                if !view.loading {
-                                    view.selected.clear();
-                                    view.catalog = None;
-                                    view.catalog_page = 0;
-                                    view.clear_install();
-                                    cx.notify();
-                                }
-                            }))
-                            .child(self.t("Clear selection")),
-                    )
-                    .children(
-                        [
-                            (ExportFormat::Raw, "Batch RAW"),
-                            (ExportFormat::Png, "Batch PNG"),
-                            (ExportFormat::Webp, "Batch WebP"),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, (format, label))| {
-                            div()
-                                .id(("batch-format", i))
-                                .role(Role::Button)
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .bg(rgb(if self.selected.is_empty() {
-                                    0x343c46
-                                } else {
-                                    0x315e86
-                                }))
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.export_batch(format, None, cx)
-                                }))
-                                .child(self.t(label))
-                        }),
-                    )
-                    .child(
-                        div()
-                            .id("overwrite")
-                            .role(Role::Button)
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(rgb(if self.overwrite { 0x9d4827 } else { 0x343c46 }))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                if !view.loading {
-                                    view.overwrite = !view.overwrite;
-                                    cx.notify();
-                                }
-                            }))
-                            .child(self.t(if self.overwrite {
-                                "Overwrite ON"
+                            .bg(rgb(if self.selected.is_empty() {
+                                0x343c46
                             } else {
-                                "No overwrite"
-                            })),
-                    ),
-            )
-            .when_some(self.batch_status.as_ref(), |panel, status| {
-                panel.child(div().text_sm().child(status.render(self.prefs.language)))
-            })
+                                0x315e86
+                            }))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.export_batch(format, None, cx)
+                            }))
+                            .child(self.t(label))
+                    }),
+                )
+                .child(
+                    div()
+                        .id("overwrite")
+                        .role(Role::Button)
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .bg(rgb(if self.overwrite { 0x9d4827 } else { 0x343c46 }))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            if !view.loading {
+                                view.overwrite = !view.overwrite;
+                                cx.notify();
+                            }
+                        }))
+                        .child(self.t(if self.overwrite {
+                            "Overwrite ON"
+                        } else {
+                            "No overwrite"
+                        })),
+                ),
+        )
     }
 
     fn return_to_builds(&mut self, cx: &mut Context<Self>) {
@@ -1599,15 +1601,16 @@ impl SourceView {
         };
         div()
             .flex()
+            .flex_col()
             .gap_3()
-            .p_2()
+            .p_3()
             .rounded_md()
             .bg(rgb(0x222a34))
             .when_some(asset.model.as_ref(), |panel, model| {
                 panel.child(
                     img(model.image.clone())
-                        .w(px(184.))
-                        .h(px(184.))
+                        .w_full()
+                        .h(px(256.))
                         .object_fit(ObjectFit::Contain)
                         .bg(rgb(0x111820)),
                 )
@@ -1615,15 +1618,14 @@ impl SourceView {
             .when_some(asset.texture.as_ref(), |panel, texture| {
                 panel.child(
                     img(texture.image.clone())
-                        .w(px(144.))
-                        .h(px(144.))
+                        .w_full()
+                        .h(px(256.))
                         .object_fit(ObjectFit::Contain)
                         .bg(rgb(0x111820)),
                 )
             })
             .child(
                 div()
-                    .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
@@ -1844,120 +1846,165 @@ impl SourceView {
             )
     }
 
+    fn select_workspace_pane(&mut self, preview: bool, cx: &mut Context<Self>) {
+        self.compact_preview = preview;
+        cx.notify();
+    }
+
     fn resource_panel(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pages = self.display_ids().len().div_ceil(PAGE_SIZE).max(1);
+        let wide = wide_workspace(window.viewport_size().width);
+        let raw_view = self.catalog.is_none() && self.install_catalog.is_none();
         div()
             .flex_1()
             .min_h_0()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap_2()
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap_3()
+                    .justify_between()
+                    .gap_2()
                     .child(
                         div()
-                            .id("back-builds")
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .id("back-builds")
+                                    .role(Role::Button)
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(rgb(0x343c46))
+                                    .cursor_pointer()
+                                    .on_click(
+                                        cx.listener(|view, _, _, cx| view.return_to_builds(cx)),
+                                    )
+                                    .child(self.t("Back to sources")),
+                            )
+                            .child(format!(
+                                "{} / {} {}",
+                                self.display_ids().len(),
+                                self.resource_ids.len(),
+                                if matches!(self.active_build, Some(ActiveBuild::Mpq(_))) {
+                                    self.t("MPQ files")
+                                } else {
+                                    "FileDataIDs"
+                                }
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("resource-options")
                             .role(Role::Button)
+                            .cursor_pointer()
                             .px_3()
                             .py_2()
                             .rounded_md()
                             .bg(rgb(0x343c46))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|view, _, _, cx| view.return_to_builds(cx)))
-                            .child(self.t("Back to sources")),
-                    )
-                    .child(format!(
-                        "{} / {} {}",
-                        self.display_ids().len(),
-                        self.resource_ids.len(),
-                        if matches!(self.active_build, Some(ActiveBuild::Mpq(_))) {
-                            self.t("MPQ files")
-                        } else {
-                            "FileDataIDs"
-                        }
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .child(self.t("Game data locale"))
-                    .children(LOCALES.into_iter().map(|(mask, name)| {
-                        div()
-                            .id(("locale", mask as usize))
-                            .role(Role::Button)
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(rgb(if self.locale == mask {
-                                0x315e86
+                            .child(self.t(if self.resource_options_open {
+                                "Hide data options"
                             } else {
-                                0x343c46
+                                "Data options"
                             }))
-                            .cursor_pointer()
-                            .on_click(
-                                cx.listener(move |view, _, _, cx| view.select_locale(mask, cx)),
-                            )
-                            .child(name)
-                    })),
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.resource_options_open = !view.resource_options_open;
+                                cx.notify();
+                            })),
+                    ),
             )
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        div()
-                            .id("import-listfile")
-                            .role(Role::Button)
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(rgb(0x315e86))
-                            .cursor_pointer()
-                            .on_click(
-                                cx.listener(|view, _, _, cx| view.load_listfile(None, false, cx)),
-                            )
-                            .child(self.t("Text listfile")),
-                    )
-                    .child(
-                        div()
-                            .id("import-binary-listfile")
-                            .role(Role::Button)
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(rgb(0x315e86))
-                            .cursor_pointer()
-                            .on_click(
-                                cx.listener(|view, _, _, cx| view.load_listfile(None, true, cx)),
-                            )
-                            .child(self.t("Binary folder")),
-                    )
-                    .child(div().text_sm().text_color(rgb(0x9caab8)).child(
-                        self.listfile.as_ref().map_or_else(
-                            || self.t("No names loaded").to_owned(),
-                            |listfile| {
-                                self.fmt(
-                                    "{0} names · {1} skipped",
-                                    &[&listfile.count(), &listfile.skipped()],
+            .when(self.resource_options_open, |panel| {
+                panel.child(
+                    div()
+                        .id("resource-options-scroll")
+                        .max_h(px(150.))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .p_2()
+                        .rounded_md()
+                        .bg(rgb(0x1d2630))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_1()
+                                .child(self.t("Game data locale"))
+                                .children(LOCALES.into_iter().map(|(mask, name)| {
+                                    div()
+                                        .id(("locale", mask as usize))
+                                        .role(Role::Button)
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_md()
+                                        .bg(rgb(if self.locale == mask {
+                                            0x315e86
+                                        } else {
+                                            0x343c46
+                                        }))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |view, _, _, cx| {
+                                            view.select_locale(mask, cx)
+                                        }))
+                                        .child(name)
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .id("import-listfile")
+                                        .role(Role::Button)
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_md()
+                                        .bg(rgb(0x315e86))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|view, _, _, cx| {
+                                            view.load_listfile(None, false, cx)
+                                        }))
+                                        .child(self.t("Text listfile")),
                                 )
-                            },
+                                .child(
+                                    div()
+                                        .id("import-binary-listfile")
+                                        .role(Role::Button)
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_md()
+                                        .bg(rgb(0x315e86))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|view, _, _, cx| {
+                                            view.load_listfile(None, true, cx)
+                                        }))
+                                        .child(self.t("Binary folder")),
+                                )
+                                .child(div().text_sm().text_color(rgb(0x9caab8)).child(
+                                    self.listfile.as_ref().map_or_else(
+                                        || self.t("No names loaded").to_owned(),
+                                        |listfile| {
+                                            self.fmt(
+                                                "{0} names · {1} skipped",
+                                                &[&listfile.count(), &listfile.skipped()],
+                                            )
+                                        },
+                                    ),
+                                )),
                         ),
-                    )),
-            )
-            .when(
-                !matches!(self.active_build, Some(ActiveBuild::Mpq(_))),
-                |panel| {
-                    panel
-                        .child(self.install_controls(cx))
-                        .child(self.catalog_controls(cx))
-                },
-            )
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -2021,128 +2068,299 @@ impl SourceView {
                             .child(self.t("Clear")),
                     ),
             )
-            .child(self.batch_panel(cx))
-            .when_some(self.inspected.as_ref(), |panel, asset| {
-                panel
-                    .child(self.asset_panel(asset, cx))
-                    .when(asset.map.is_some() || asset.terrain.is_some(), |panel| {
-                        panel.child(self.map_controls(asset, cx))
-                    })
+            .when(!wide, |panel| {
+                panel.child(
+                    div().flex().gap_2().children(
+                        [(false, "Resources"), (true, "Preview and export")]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, (preview, label))| {
+                                div()
+                                    .flex_1()
+                                    .id(("workspace-pane", index))
+                                    .role(Role::Button)
+                                    .cursor_pointer()
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(rgb(if self.compact_preview == preview {
+                                        0x315e86
+                                    } else {
+                                        0x343c46
+                                    }))
+                                    .child(self.t(label))
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.select_workspace_pane(preview, cx)
+                                    }))
+                            }),
+                    ),
+                )
             })
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("previous-page")
-                            .role(Role::Button)
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(rgb(0x343c46))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.page = view.page.saturating_sub(1);
-                                cx.notify();
-                            }))
-                            .child(self.t("Previous")),
-                    )
-                    .child(format!("{} {} / {pages}", self.t("Page"), self.page + 1))
-                    .child(
-                        div()
-                            .id("next-page")
-                            .role(Role::Button)
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(rgb(0x343c46))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                if view.page + 1 < view.display_ids().len().div_ceil(PAGE_SIZE) {
-                                    view.page += 1;
-                                }
-                                cx.notify();
-                            }))
-                            .child(self.t("Next")),
-                    ),
-            )
-            .child(
-                div()
-                    .id("resource-list")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .min_w_0()
                     .flex()
-                    .flex_col()
-                    .gap_1()
-                    .children(
-                        self.display_ids()
-                            .iter()
-                            .skip(self.page * PAGE_SIZE)
-                            .take(PAGE_SIZE)
-                            .copied()
-                            .map(|id| {
-                                div()
-                                    .id(("resource", id as usize))
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .role(Role::Button)
-                                    .py_2()
-                                    .px_3()
-                                    .rounded_md()
-                                    .bg(rgb(0x222a34))
-                                    .hover(|style| style.bg(rgb(0x315e86)))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |view, _, _, cx| {
-                                        view.inspect_resource(id, cx)
-                                    }))
-                                    .child(
+                    .gap_3()
+                    .when(wide, |row| row.flex_row())
+                    .when(wide || !self.compact_preview, |row| {
+                        row.child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .p_3()
+                                .rounded_md()
+                                .bg(rgb(0x1b232d))
+                                .child(div().text_lg().child(self.t("Resources")))
+                                .when(raw_view, |panel| {
+                                    panel
+                                        .when(
+                                            !matches!(self.active_build, Some(ActiveBuild::Mpq(_))),
+                                            |panel| {
+                                                panel
+                                                    .child(self.install_controls(cx))
+                                                    .child(self.catalog_controls(cx))
+                                            },
+                                        )
+                                        .child(self.batch_panel(cx))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .id("previous-page")
+                                                        .role(Role::Button)
+                                                        .px_2()
+                                                        .py_1()
+                                                        .rounded_md()
+                                                        .bg(rgb(0x343c46))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(|view, _, _, cx| {
+                                                            view.page = view.page.saturating_sub(1);
+                                                            cx.notify();
+                                                        }))
+                                                        .child(self.t("Previous")),
+                                                )
+                                                .child(format!(
+                                                    "{} {} / {pages}",
+                                                    self.t("Page"),
+                                                    self.page + 1
+                                                ))
+                                                .child(
+                                                    div()
+                                                        .id("next-page")
+                                                        .role(Role::Button)
+                                                        .px_2()
+                                                        .py_1()
+                                                        .rounded_md()
+                                                        .bg(rgb(0x343c46))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(|view, _, _, cx| {
+                                                            if view.page + 1
+                                                                < view
+                                                                    .display_ids()
+                                                                    .len()
+                                                                    .div_ceil(PAGE_SIZE)
+                                                            {
+                                                                view.page += 1;
+                                                            }
+                                                            cx.notify();
+                                                        }))
+                                                        .child(self.t("Next")),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("resource-list")
+                                                .flex_1()
+                                                .min_h_0()
+                                                .overflow_y_scroll()
+                                                .flex()
+                                                .flex_col()
+                                                .gap_1()
+                                                .children(
+                                                    self.display_ids()
+                                                        .iter()
+                                                        .skip(self.page * PAGE_SIZE)
+                                                        .take(PAGE_SIZE)
+                                                        .copied()
+                                                        .map(|id| {
+                                                            div()
+                                                            .id(("resource", id as usize))
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap_2()
+                                                            .role(Role::Button)
+                                                            .py_1()
+                                                            .px_3()
+                                                            .rounded_md()
+                                                            .bg(rgb(
+                                                                if self
+                                                                    .inspected
+                                                                    .as_ref()
+                                                                    .is_some_and(|a| a.id == id)
+                                                                {
+                                                                    0x294458
+                                                                } else {
+                                                                    0x222a34
+                                                                },
+                                                            ))
+                                                            .hover(|style| style.bg(rgb(0x315e86)))
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(
+                                                                move |view, _, _, cx| {
+                                                                    view.inspect_resource(id, cx)
+                                                                },
+                                                            ))
+                                                            .child(
+                                                                div()
+                                                                    .id((
+                                                                        "select-resource",
+                                                                        id as usize,
+                                                                    ))
+                                                                    .role(Role::Button)
+                                                                    .px_2()
+                                                                    .py_1()
+                                                                    .rounded_md()
+                                                                    .bg(rgb(
+                                                                        if self
+                                                                            .selected
+                                                                            .contains(&id)
+                                                                        {
+                                                                            0x315e86
+                                                                        } else {
+                                                                            0x343c46
+                                                                        },
+                                                                    ))
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(
+                                                                        move |view, _, _, cx| {
+                                                                            cx.stop_propagation();
+                                                                            if view.loading {
+                                                                                return;
+                                                                            }
+                                                                            if !view
+                                                                                .selected
+                                                                                .remove(&id)
+                                                                            {
+                                                                                view.selected
+                                                                                    .insert(id);
+                                                                            }
+                                                                            cx.notify();
+                                                                        },
+                                                                    ))
+                                                                    .child(
+                                                                        if self
+                                                                            .selected
+                                                                            .contains(&id)
+                                                                        {
+                                                                            "[x]"
+                                                                        } else {
+                                                                            "[ ]"
+                                                                        },
+                                                                    ),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .flex_1()
+                                                                    .min_w_0()
+                                                                    .truncate()
+                                                                    .child(
+                                                                        self.listfile
+                                                                            .as_ref()
+                                                                            .and_then(|list| {
+                                                                                list.name(id)
+                                                                            })
+                                                                            .unwrap_or(
+                                                                                self.t("Unnamed"),
+                                                                            )
+                                                                            .to_owned(),
+                                                                    ),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .flex_shrink_0()
+                                                                    .text_sm()
+                                                                    .text_color(rgb(0x9caab8))
+                                                                    .child(format!("#{id}")),
+                                                            )
+                                                        }),
+                                                ),
+                                        )
+                                })
+                                .when(!raw_view, |panel| {
+                                    panel.child(
                                         div()
-                                            .id(("select-resource", id as usize))
-                                            .role(Role::Button)
-                                            .px_2()
-                                            .py_1()
-                                            .rounded_md()
-                                            .bg(rgb(if self.selected.contains(&id) {
-                                                0x315e86
-                                            } else {
-                                                0x343c46
-                                            }))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |view, _, _, cx| {
-                                                cx.stop_propagation();
-                                                if view.loading {
-                                                    return;
-                                                }
-                                                if !view.selected.remove(&id) {
-                                                    view.selected.insert(id);
-                                                }
-                                                cx.notify();
-                                            }))
-                                            .child(if self.selected.contains(&id) {
-                                                "[x]"
-                                            } else {
-                                                "[ ]"
+                                            .id("catalog-scroll")
+                                            .flex_1()
+                                            .min_h_0()
+                                            .overflow_y_scroll()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_2()
+                                            .when(self.catalog.is_some(), |p| {
+                                                p.child(self.catalog_controls(cx))
+                                            })
+                                            .when(self.install_catalog.is_some(), |p| {
+                                                p.child(self.install_controls(cx))
                                             }),
                                     )
-                                    .child(
-                                        self.fmt(
-                                            "{0} [{1}]  ·  Inspect",
-                                            &[
-                                                &self
-                                                    .listfile
-                                                    .as_ref()
-                                                    .and_then(|list| list.name(id))
-                                                    .unwrap_or(self.t("Unnamed")),
-                                                &id,
-                                            ],
-                                        ),
-                                    )
-                            }),
-                    ),
+                                }),
+                        )
+                    })
+                    .when(wide || self.compact_preview, |row| {
+                        row.child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .p_3()
+                                .rounded_md()
+                                .bg(rgb(0x1b232d))
+                                .child(div().text_lg().child(self.t("Preview and export")))
+                                .child(
+                                    div()
+                                        .id("inspector-scroll")
+                                        .flex_1()
+                                        .min_h_0()
+                                        .overflow_y_scroll()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_2()
+                                        .when_some(self.inspected.as_ref(), |panel, asset| {
+                                            panel.child(self.asset_panel(asset, cx)).when(
+                                                asset.map.is_some() || asset.terrain.is_some(),
+                                                |panel| panel.child(self.map_controls(asset, cx)),
+                                            )
+                                        })
+                                        .when(self.inspected.is_none(), |panel| {
+                                            panel.child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_h_0()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .text_sm()
+                                                    .text_color(rgb(0x9caab8))
+                                                    .child(self.t(
+                                                        "Select a resource to preview and export.",
+                                                    )),
+                                            )
+                                        }),
+                                ),
+                        )
+                    }),
             )
     }
 
@@ -2191,100 +2409,68 @@ impl Render for SourceView {
             .on_action(cx.listener(|view, _: &CancelLoad, _, cx| view.cancel(cx)))
             .size_full()
             .flex()
+            .flex_col()
             .bg(rgb(0x15191f))
             .text_color(rgb(0xe5eaf0))
             .child(
                 div()
-                    .w(px(230.))
-                    .flex_shrink_0()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .px_4()
+                    .py_2()
                     .bg(rgb(0x10141a))
-                    .p_5()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(div().text_xl().child("wow.export"))
-                    .child(div().text_sm().child(self.t("Language")))
-                    .child(
-                        div().flex().flex_wrap().gap_1().children(
-                            i18n::Language::ALL
-                                .into_iter()
-                                .enumerate()
-                                .map(|(index, language)| {
-                                    div()
-                                        .id(("ui-language", index))
-                                        .role(Role::Button)
-                                        .aria_label(language.name())
-                                        .px_2()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(rgb(if self.prefs.language == language {
-                                            0x315e86
-                                        } else {
-                                            0x343c46
-                                        }))
-                                        .cursor_pointer()
-                                        .child(language.name())
-                                        .on_click(cx.listener(move |view, _, _, cx| {
-                                            view.set_ui_language(language, cx);
-                                        }))
-                                }),
-                        ),
-                    )
                     .child(
                         div()
-                            .text_sm()
-                            .text_color(rgb(0x8e9cad))
-                            .child("RUST / GPUI"),
-                    )
-                    .child(
-                        div()
-                            .p_3()
-                            .rounded_md()
-                            .bg(rgb(0x24384a))
-                            .child(self.t("Source")),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(0x8796a5))
-                            .child(self.t("Models · Maps · Textures")),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .p_6()
-                    .gap_4()
-                    .child(div().text_2xl().child(self.t("Choose a source")))
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(0x9caab8))
-                            .child(self.t("Browse local installations or public Battle.net CDN.")),
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(div().text_xl().child("wow.export"))
+                            .child(div().text_sm().text_color(rgb(0x8e9cad)).child(self.t(
+                                if self.active_build.is_some() {
+                                    "Resource workspace"
+                                } else {
+                                    "Source"
+                                },
+                            ))),
                     )
                     .child(
                         div()
                             .flex()
-                            .gap_3()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
                             .child(
                                 div()
-                                    .id("open-installation")
-                                    .role(Role::Button)
-                                    .aria_label(self.t("Open local installation"))
-                                    .px_4()
-                                    .py_3()
-                                    .rounded_md()
-                                    .bg(rgb(0x315e86))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(rgb(0x4179a8)))
-                                    .on_click(
-                                        cx.listener(|view, _, _, cx| view.open_installation(cx)),
-                                    )
-                                    .child(self.t("Open local installation (Ctrl+O)")),
+                                    .text_sm()
+                                    .text_color(rgb(0x9caab8))
+                                    .child(self.t("Language")),
                             )
+                            .child(div().flex().flex_wrap().gap_1().children(
+                                i18n::Language::ALL.into_iter().enumerate().map(
+                                    |(index, language)| {
+                                        div()
+                                            .id(("ui-language", index))
+                                            .role(Role::Button)
+                                            .aria_label(language.name())
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(rgb(if self.prefs.language == language {
+                                                0x315e86
+                                            } else {
+                                                0x343c46
+                                            }))
+                                            .cursor_pointer()
+                                            .child(language.name())
+                                            .on_click(cx.listener(move |view, _, _, cx| {
+                                                view.set_ui_language(language, cx);
+                                            }))
+                                    },
+                                ),
+                            ))
                             .when(self.loading, |row| {
                                 row.child(
                                     div()
@@ -2292,7 +2478,7 @@ impl Render for SourceView {
                                         .role(Role::Button)
                                         .aria_label(self.t("Cancel loading"))
                                         .px_3()
-                                        .py_3()
+                                        .py_2()
                                         .rounded_md()
                                         .bg(rgb(0x343c46))
                                         .cursor_pointer()
@@ -2300,102 +2486,162 @@ impl Render for SourceView {
                                         .child(self.t("Cancel")),
                                 )
                             }),
-                    )
-                    .when_some(self.prefs.recent.as_ref(), |panel, recent| {
-                        let path = recent.clone();
-                        panel.child(
-                            div()
-                                .id("recent-installation")
-                                .role(Role::Button)
-                                .cursor_pointer()
-                                .text_sm()
-                                .text_color(rgb(0x7dc9a2))
-                                .child(format!(
-                                    "{} {}",
-                                    self.t("Recent installation:"),
-                                    recent.display()
-                                ))
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.load_installation(Some(path.clone()), cx)
-                                })),
-                        )
-                    })
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(0x9caab8))
-                            .child(self.t(status)),
-                    )
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .px_4()
+                    .py_1()
+                    .text_sm()
+                    .bg(rgb(0x1b232d))
+                    .text_color(rgb(0x9caab8))
+                    .child(self.t(status))
                     .when_some(self.remote_summary.as_ref(), |panel, summary| {
-                        panel.child(div().text_sm().child(summary.clone()))
+                        panel.child(summary.clone())
                     })
-                    .when(self.active_build.is_none(), |panel| {
-                        panel
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .items_center()
-                                    .child(
-                                        div()
-                                            .id("import-tact")
-                                            .role(Role::Button)
-                                            .px_3()
-                                            .py_2()
-                                            .rounded_md()
-                                            .bg(rgb(0x343c46))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(|view, _, _, cx| {
-                                                view.load_tact_keys(None, cx)
-                                            }))
-                                            .child(self.t("Import TACT keys")),
-                                    )
-                                    .child(div().text_sm().child(
-                                        self.tact_keys.as_ref().map_or_else(
-                                            || self.t("No local keys").to_owned(),
-                                            |keys| self.fmt("{0} local keys", &[&keys.count()]),
-                                        ),
-                                    )),
-                            )
-                            .child(self.remote_panel(cx))
-                    })
-                    .when_some(self.installation.as_ref(), |panel, path| {
-                        panel.child(div().text_sm().child(path.display().to_string()))
-                    })
-                    .when_some(self.error.as_ref(), |panel, error| {
+                    .when_some(self.batch_status.as_ref(), |panel, status| {
                         panel.child(
                             div()
-                                .p_3()
-                                .bg(rgb(0x47282d))
-                                .rounded_md()
-                                .child(self.t(error).to_owned()),
+                                .text_color(rgb(0x7dc9a2))
+                                .child(status.render(self.prefs.language)),
                         )
-                    })
+                    }),
+            )
+            .when_some(self.error.as_ref(), |panel, error| {
+                panel.child(
+                    div()
+                        .px_4()
+                        .py_2()
+                        .bg(rgb(0x47282d))
+                        .child(self.t(error).to_owned()),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .p_3()
                     .when(self.active_build.is_none(), |panel| {
                         panel.child(
                             div()
-                                .id("build-list")
+                                .id("source-scroll")
                                 .flex_1()
+                                .min_h_0()
                                 .overflow_y_scroll()
                                 .flex()
                                 .flex_col()
-                                .gap_2()
-                                .children(self.builds.iter().enumerate().map(|(index, build)| {
-                                    div()
-                                        .id(("build", index))
-                                        .role(Role::Button)
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |view, _, _, cx| {
-                                            view.load_build(index, cx)
-                                        }))
-                                        .p_3()
-                                        .rounded_md()
-                                        .bg(rgb(0x222a34))
-                                        .flex()
-                                        .gap_4()
-                                        .child(build.product.clone())
-                                        .child(self.t(&build.version).to_owned())
-                                })),
+                                .gap_3()
+                                .p_3()
+                                .rounded_md()
+                                .bg(rgb(0x1b232d))
+                                .child(div().text_2xl().child(self.t("Choose a source")))
+                                .child(div().text_sm().text_color(rgb(0x9caab8)).child(
+                                    self.t("Browse local installations or public Battle.net CDN."),
+                                ))
+                                .child(
+                                    div().flex().gap_3().child(
+                                        div()
+                                            .id("open-installation")
+                                            .role(Role::Button)
+                                            .aria_label(self.t("Open local installation"))
+                                            .px_4()
+                                            .py_3()
+                                            .rounded_md()
+                                            .bg(rgb(0x315e86))
+                                            .cursor_pointer()
+                                            .hover(|s| s.bg(rgb(0x4179a8)))
+                                            .on_click(cx.listener(|view, _, _, cx| {
+                                                view.open_installation(cx)
+                                            }))
+                                            .child(self.t("Open local installation (Ctrl+O)")),
+                                    ),
+                                )
+                                .when_some(self.prefs.recent.as_ref(), |panel, recent| {
+                                    let path = recent.clone();
+                                    panel.child(
+                                        div()
+                                            .id("recent-installation")
+                                            .role(Role::Button)
+                                            .cursor_pointer()
+                                            .text_sm()
+                                            .text_color(rgb(0x7dc9a2))
+                                            .child(format!(
+                                                "{} {}",
+                                                self.t("Recent installation:"),
+                                                recent.display()
+                                            ))
+                                            .on_click(cx.listener(move |view, _, _, cx| {
+                                                view.load_installation(Some(path.clone()), cx)
+                                            })),
+                                    )
+                                })
+                                .when(self.active_build.is_none(), |panel| {
+                                    panel
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .gap_2()
+                                                .items_center()
+                                                .child(
+                                                    div()
+                                                        .id("import-tact")
+                                                        .role(Role::Button)
+                                                        .px_3()
+                                                        .py_2()
+                                                        .rounded_md()
+                                                        .bg(rgb(0x343c46))
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(|view, _, _, cx| {
+                                                            view.load_tact_keys(None, cx)
+                                                        }))
+                                                        .child(self.t("Import TACT keys")),
+                                                )
+                                                .child(div().text_sm().child(
+                                                    self.tact_keys.as_ref().map_or_else(
+                                                        || self.t("No local keys").to_owned(),
+                                                        |keys| {
+                                                            self.fmt(
+                                                                "{0} local keys",
+                                                                &[&keys.count()],
+                                                            )
+                                                        },
+                                                    ),
+                                                )),
+                                        )
+                                        .child(self.remote_panel(cx))
+                                })
+                                .when_some(self.installation.as_ref(), |panel, path| {
+                                    panel.child(div().text_sm().child(path.display().to_string()))
+                                })
+                                .when(self.active_build.is_none(), |panel| {
+                                    panel.child(
+                                        div().id("build-list").flex().flex_col().gap_2().children(
+                                            self.builds.iter().enumerate().map(|(index, build)| {
+                                                div()
+                                                    .id(("build", index))
+                                                    .role(Role::Button)
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                                        view.load_build(index, cx)
+                                                    }))
+                                                    .p_3()
+                                                    .rounded_md()
+                                                    .bg(rgb(0x222a34))
+                                                    .flex()
+                                                    .gap_4()
+                                                    .child(build.product.clone())
+                                                    .child(self.t(&build.version).to_owned())
+                                            }),
+                                        ),
+                                    )
+                                }),
                         )
                     })
                     .when(self.active_build.is_some(), |panel| {
@@ -2429,6 +2675,7 @@ fn verify_source(
             None=>(None,None,None,None),
         };
         let mut language_step=0;
+        let mut layout_step=0;
         let mut catalog_step=0;
         let mut install_step=0;
         let mut started_build = false;
@@ -2529,6 +2776,28 @@ fn verify_source(
                     if view.inspected.is_none() {
                         eprintln!("BUILD SMOKE FAIL: {:?}", view.error);
                         std::process::exit(1);
+                    }
+                    if model_output.is_some() && layout_step < 3 {
+                        match layout_step {
+                            0 => {
+                                assert!(view.compact_preview);
+                                window.resize(size(px(720.),px(520.)));
+                                view.select_workspace_pane(false,_cx);
+                            }
+                            1 => {
+                                if wide_workspace(window.viewport_size().width) {return false;}
+                                assert!(!view.compact_preview);
+                                view.select_workspace_pane(true,_cx);
+                                window.resize(size(px(1040.),px(680.)));
+                            }
+                            _ => {
+                                if !wide_workspace(window.viewport_size().width) {return false;}
+                                assert!(view.compact_preview);
+                                println!("LAYOUT SMOKE PASS: compact resource/preview navigation and wide workspace");
+                            }
+                        }
+                        layout_step+=1;
+                        return false;
                     }
                     if let Some(output) = output.as_ref() {
                         let asset = view.inspected.as_ref().expect("inspected texture");
@@ -3027,7 +3296,7 @@ fn main() {
                 KeyBinding::new("ctrl-o", OpenInstallation, None),
                 KeyBinding::new("escape", CancelLoad, None),
             ]);
-            let bounds = Bounds::centered(None, size(px(960.), px(600.)), cx);
+            let bounds = Bounds::centered(None, size(px(1040.), px(680.)), cx);
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
