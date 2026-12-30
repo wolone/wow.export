@@ -17,6 +17,7 @@ mod preferences;
 mod schema_source;
 mod sources;
 mod tact_source;
+mod text_ui;
 mod texture_atlas_ui;
 mod texture_ui;
 mod ui_nav;
@@ -2599,7 +2600,7 @@ impl SourceView {
                                         .flex_col()
                                         .gap_2()
                                         .when_some(self.inspected.as_ref(), |panel, asset| {
-                                            if self.category==Some(ui_nav::Category::Textures) && let Some(texture)=asset.texture.as_ref(){panel.child(self.texture_panel(asset,texture,window,cx))}else{panel.child(self.asset_panel(asset,cx)).when(asset.map.is_some()||asset.terrain.is_some(),|panel|panel.child(self.map_controls(asset,cx)))}
+                                            if self.category==Some(ui_nav::Category::Textures) && let Some(texture)=asset.texture.as_ref(){panel.child(self.texture_panel(asset,texture,window,cx))}else if self.category==Some(ui_nav::Category::Text){panel.child(self.text_panel(asset,window,cx))}else{panel.child(self.asset_panel(asset,cx)).when(asset.map.is_some()||asset.terrain.is_some(),|panel|panel.child(self.map_controls(asset,cx)))}
                                         })
                                         .when(self.inspected.is_none(), |panel| {
                                             panel.child(
@@ -2813,6 +2814,7 @@ fn verify_source(
     cx: &mut Context<SourceView>,
     verify_build: bool,
     verify_texture: bool,
+    verify_text: bool,
     verify_animation: bool,
     output_mode: Option<(SmokeOutput, PathBuf)>,
 ) {
@@ -2837,6 +2839,8 @@ fn verify_source(
         let mut attempted_search = false;
         let mut texture_step = 0;
         let mut atlas_step = 0;
+        let mut text_step = 0;
+        let text_output=verify_text.then(|| tempfile::tempdir().expect("text smoke output"));
         let mut model_step = 0;
         let mut map_step = 0;
         let mut mpq_step=0;
@@ -2909,6 +2913,7 @@ fn verify_source(
                             println!("AUTO LISTFILE SMOKE PASS: local fixture names loaded with source");
                         }
                     }
+                    if verify_text && view.category!=Some(ui_nav::Category::Text){view.select_category(ui_nav::Category::Text,_cx);return false;}
                     if verify_texture && view.category!=Some(ui_nav::Category::Textures){view.select_category(ui_nav::Category::Textures,_cx);return false;}
                     if model_output.is_some() && navigation_step < 4 && !matches!(view.active_build,Some(ActiveBuild::Mpq(_))) {
                         match navigation_step {
@@ -2975,6 +2980,18 @@ fn verify_source(
                         }
                         layout_step+=1;
                         return false;
+                    }
+                    if let Some(output)=text_output.as_ref(){
+                        let asset=view.inspected.as_ref().unwrap();
+                        let text=text_ui::text_content(&asset.bytes).unwrap();
+                        let (part,pages)=text_ui::text_page(text,asset.text_page);
+                        assert_eq!(pages,2);
+                        match text_step {
+                            0=>{assert_eq!(part,"a".repeat(16383));view.change_text_page(true,_cx);},
+                            1=>{assert_eq!(part,"中文\r\n<xml>\tend");view.change_text_page(false,_cx);view.export_asset(ExportFormat::Raw,Some(output.path().join("text.txt")),_cx);},
+                            _=>{assert_eq!(std::fs::read(output.path().join("text.txt")).unwrap(),*asset.bytes);println!("TEXT SMOKE PASS: native category, complete UTF-8 pages and byte-exact export");}
+                        }
+                        text_step+=1;if text_step<3{return false;}
                     }
                     if let Some(output) = output.as_ref() {
                         assert_eq!(view.category,Some(ui_nav::Category::Textures));
@@ -3453,6 +3470,7 @@ fn verify_source(
 fn main() {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
+    let text_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-text"));
     let texture_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-texture"));
     let model_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-model"));
     let animation_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-animation"));
@@ -3467,6 +3485,7 @@ fn main() {
         || animation_smoke
         || model_smoke
         || texture_smoke
+        || text_smoke
         || first.as_deref() == Some(std::ffi::OsStr::new("--smoke-build"));
     let smoke = build_smoke || first.as_deref() == Some(std::ffi::OsStr::new("--smoke-source"));
     let installation = if smoke { args.next() } else { first }.map(PathBuf::from);
@@ -3526,6 +3545,7 @@ fn main() {
                                 cx,
                                 build_smoke,
                                 texture_smoke,
+                                text_smoke,
                                 animation_smoke,
                                 output_mode,
                             );

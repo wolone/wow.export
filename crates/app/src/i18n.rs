@@ -85,6 +85,12 @@ impl Language {
             "Export RAW" => "导出 RAW",
             "Open with Windows viewer" => "使用 Windows 查看器打开",
             "Import DBD" => "导入 DBD",
+            "Copy to Clipboard" => "复制到剪贴板",
+            "Export Selected" => "导出选中项",
+            "Page {0} / {1}" => "第 {0} / {1} 页",
+            "Text preview requires valid UTF-8 up to 1 MiB; raw export remains available." => {
+                "文本预览支持不超过 1 MiB 的有效 UTF-8；仍可导出原始文件。"
+            }
             "Copy text" => "复制文本",
             "Mip -" => "上一 Mip",
             "Atlas Regions" => "图集区域",

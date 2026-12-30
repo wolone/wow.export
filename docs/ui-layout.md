@@ -30,3 +30,5 @@
 - Textures 专用页恢复原版 15px 双色棋盘背景、保持原分辨率比例且不放大、左下 R/G/B/A 20px 蓝色选中按钮、底部黑色文件信息条与 RAW/PNG/WebP 格式菜单，支持 mip 切换。68 项 workspace 测试、Clippy 和实际 GPUI 合成纹理测试通过，验证通道、mip、批量导出、重试和覆盖。Atlas 区域覆盖/裁切与截图像素对比待完成。
 
 - Textures 图集：按需自动读取 UiTextureAtlas 和 UiTextureAtlasMember（复用自动 DBD），仅匹配纹理 FDID 及原图尺寸，拒绝越界/无效区域。使用原版粉色区域轮廓（GPUI 实线）和名称 tooltip 随预览比例缩放；支持隐藏和独立导出。
+
+- Text 专用页恢复原版深色、15px 内边距、等宽预格式化滚动区及底部 Copy to Clipboard / Export Selected。使用 16 KiB UTF-8 边界分页避免卡顿，完整文本（不超过 1 MiB）可复制，不执行 XML/Lua/HTML；无效或超限文件保留原始导出。
