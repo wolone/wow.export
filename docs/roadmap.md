@@ -77,3 +77,5 @@ M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立
 - 复用现代模型的 vertices/SKIN 索引、primitive、OBJ/glTF/GLB/STL 输出；支持 MD20 256/257（Vanilla）、260–263（TBC）内嵌 view，264（WotLK）命名外部 SKIN；WMO V17 MOTX 字符串、group_000.wmo 命名组及材质。MPQ 使用二分查找的本地 catalog index，而非错误的 FDID。46 项 workspace 测试、Clippy、实际 GPUI 8 个合成 MPQ 资源的旧 M2 OBJ+BLP 和 WMO GLB 验收通过。旧动画、alpha WMO、MDX/M3 及真实版本等价仍待完成。
 
 - Alpha MDLX 1300/1500 静态 geoset、材质/命名贴图，M3DT/MES3 的位置/法线/UV、基础 LOD 和索引；复用 OBJ/glTF/GLB/STL 及 GPUI 预览。48 项 workspace tests、Clippy、10 个合成 MPQ 文件的真实 GPUI smoke 通过（新增 file_9.glb M3、file_10.obj MDX）。M3 保持旧 exporter 静态无贴图行为，MDX 动画和 alpha WMO V14/16 仍列为差异。
+
+- WDC 普通固定记录接入本地 DBD layout 匹配，类型化数字、float、WDC3+ 多段字符串、数组、关系/非内联 ID、copy row；提供有界逐行遍历接口供角色/物品关联，GPUI 可导入 DBD 并导出命名 CSV。49 项 workspace tests、Clippy 及 11 个合成 MPQ 文件的实际 GPUI smoke 通过，含 wdc_raw.csv / wdc_typed.csv。稀疏记录、WDC2 特殊字符串及加密 section 仍为已知差异。

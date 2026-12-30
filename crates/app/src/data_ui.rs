@@ -2,7 +2,7 @@
 use crate::{SourceView, assets::DataPreview};
 use gpui::{AppContext, Context, PathPromptOptions};
 use std::{io::Read, path::PathBuf, sync::Arc};
-use wow_export_core::{dbd::Schema, table_data::Dbc};
+use wow_export_core::{dbd::Schema, table_data::Dbc, wdc::Wdc};
 
 impl SourceView {
     pub(super) fn import_dbd(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
@@ -12,7 +12,12 @@ impl SourceView {
         let Some(asset) = self.inspected.as_ref() else {
             return;
         };
-        if !asset.bytes.starts_with(b"WDBC") {
+        if !asset.bytes.starts_with(b"WDBC")
+            && !matches!(
+                asset.bytes.get(..4),
+                Some(b"WDC2" | b"WDC3" | b"WDC4" | b"WDC5" | b"1SLC")
+            )
+        {
             return;
         }
         let bytes = asset.bytes.clone();
@@ -49,23 +54,48 @@ impl SourceView {
                         std::fs::File::open(path)?
                             .take(4 * 1024 * 1024 + 1)
                             .read_to_string(&mut text)?;
-                        let schema = Schema::select(&text, build.as_deref(), None)?;
-                        let table = Dbc::parse(&bytes)?;
-                        let mut preview = format!(
-                            "Typed DBC: {} records | {}",
-                            table.record_count,
-                            schema
-                                .fields
-                                .iter()
-                                .take(8)
-                                .map(|f| f.name.as_str())
-                                .collect::<Vec<_>>()
-                                .join("; ")
-                        );
-                        for i in 0..table.record_count.min(6) {
-                            let row = schema.dbc_row(&table, i)?;
-                            preview.push_str(&format!("\n{i}: {:?}", &row[..row.len().min(8)]));
-                        }
+                        let (schema, preview) = if bytes.starts_with(b"WDBC") {
+                            let schema = Schema::select(&text, build.as_deref(), None)?;
+                            let table = Dbc::parse(&bytes)?;
+                            let mut preview = format!(
+                                "Typed DBC: {} records | {}",
+                                table.record_count,
+                                schema
+                                    .fields
+                                    .iter()
+                                    .take(8)
+                                    .map(|f| f.name.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join("; ")
+                            );
+                            for i in 0..table.record_count.min(6) {
+                                let row = schema.dbc_row(&table, i)?;
+                                preview.push_str(&format!("\n{i}: {:?}", &row[..row.len().min(8)]));
+                            }
+                            (schema, preview)
+                        } else {
+                            let table = Wdc::parse(&bytes)?;
+                            let schema =
+                                Schema::select(&text, build.as_deref(), Some(table.layout_hash))?;
+                            let mut preview = format!(
+                                "Typed WDC{}: {} records, {} encrypted skipped | {}",
+                                table.version,
+                                table.record_count,
+                                table.skipped_encrypted,
+                                schema
+                                    .fields
+                                    .iter()
+                                    .take(8)
+                                    .map(|f| f.name.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join("; ")
+                            );
+                            for (id, row) in table.typed_preview(&schema, 6)? {
+                                preview
+                                    .push_str(&format!("\n{id}: {:?}", &row[..row.len().min(8)]));
+                            }
+                            (schema, preview)
+                        };
                         Ok::<_, std::io::Error>(Some((
                             Arc::new(schema),
                             DataPreview {

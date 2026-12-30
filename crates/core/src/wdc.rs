@@ -1,5 +1,6 @@
 //! Bounded fixed-record WDC2–5 DB2 decoding without inferring DBD field types.
 use crate::model::{invalid, u16_at, u32_at};
+mod typed;
 use std::{
     collections::BTreeMap,
     io::{self, Write},
@@ -21,6 +22,10 @@ struct Section<'a> {
     ids: &'a [u8],
     count: usize,
     copies: &'a [u8],
+    strings: &'a [u8],
+    string_base: usize,
+    row_base: usize,
+    relations: BTreeMap<usize, u32>,
 }
 pub struct Wdc<'a> {
     pub version: u8,
@@ -145,10 +150,16 @@ impl<'a> Wdc<'a> {
         let mut parsed = Vec::new();
         let mut skipped = 0usize;
         let mut rows = 0usize;
+        let mut string_base = 0usize;
         for s in section_headers.chunks_exact(section_size) {
             let offset = u32_at(s, 8) as usize;
             let n = u32_at(s, 12) as usize;
             let strings = u32_at(s, 16) as usize;
+            let section_string_base = string_base;
+            string_base = string_base
+                .checked_add(strings)
+                .ok_or_else(|| invalid("WDC string table overflow"))?;
+            let row_base = rows;
             rows = rows
                 .checked_add(n)
                 .ok_or_else(|| invalid("WDC row count overflow"))?;
@@ -186,14 +197,36 @@ impl<'a> Wdc<'a> {
                 n.checked_mul(record_size)
                     .ok_or_else(|| invalid("WDC record size overflow"))?,
             )?;
-            take(&mut data, strings)?;
+            let strings = take(&mut data, strings)?;
             let ids = take(&mut data, id_size)?;
             let copies = take(&mut data, copy_size)?;
+            let relation_size = u32_at(s, if version == 2 { 32 } else { 28 }) as usize;
+            let mut relations = BTreeMap::new();
+            if relation_size > 0 {
+                let relation = take(&mut data, relation_size)?;
+                if relation.len() < 12 {
+                    return Err(invalid("truncated WDC relationship header"));
+                }
+                let count = u32_at(relation, 0) as usize;
+                if count > n || relation.len() < 12 + count * 8 {
+                    return Err(invalid("invalid WDC relationship data"));
+                }
+                for r in relation[12..12 + count * 8].as_chunks::<8>().0 {
+                    let index = u32_at(r, 4) as usize;
+                    if index >= n || relations.insert(index, u32_at(r, 0)).is_some() {
+                        return Err(invalid("invalid WDC relationship index"));
+                    }
+                }
+            }
             parsed.push(Section {
                 records,
                 ids,
                 count: n,
                 copies,
+                strings,
+                string_base: section_string_base,
+                row_base,
+                relations,
             });
         }
         if rows != count {

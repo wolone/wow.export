@@ -1058,10 +1058,15 @@ impl SourceView {
                         {
                             assets::write_atomic(&path, options.overwrite, &token, |file| {
                                 let mut writer = std::io::BufWriter::new(file);
-                                schema.write_dbc_csv(
-                                    &wow_export_core::table_data::Dbc::parse(&bytes)?,
-                                    &mut writer,
-                                )?;
+                                if bytes.starts_with(b"WDBC") {
+                                    schema.write_dbc_csv(
+                                        &wow_export_core::table_data::Dbc::parse(&bytes)?,
+                                        &mut writer,
+                                    )?;
+                                } else {
+                                    wow_export_core::wdc::Wdc::parse(&bytes)?
+                                        .write_typed_csv(&schema, &mut writer)?;
+                                }
                                 std::io::Write::flush(&mut writer)
                             })
                         } else {
@@ -1531,22 +1536,29 @@ impl SourceView {
                             .flex_wrap()
                             .gap_2()
                             .child(button("export-raw", "Export RAW", ExportFormat::Raw, cx))
-                            .when(asset.bytes.starts_with(b"WDBC"), |row| {
-                                row.child(
-                                    div()
-                                        .id("import-dbd")
-                                        .role(Role::Button)
-                                        .px_2()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(rgb(0x315e86))
-                                        .cursor_pointer()
-                                        .child("Import DBD")
-                                        .on_click(
-                                            cx.listener(|view, _, _, cx| view.import_dbd(None, cx)),
-                                        ),
-                                )
-                            })
+                            .when(
+                                asset.bytes.starts_with(b"WDBC")
+                                    || matches!(
+                                        asset.bytes.get(..4),
+                                        Some(b"WDC2" | b"WDC3" | b"WDC4" | b"WDC5" | b"1SLC")
+                                    ),
+                                |row| {
+                                    row.child(
+                                        div()
+                                            .id("import-dbd")
+                                            .role(Role::Button)
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(rgb(0x315e86))
+                                            .cursor_pointer()
+                                            .child("Import DBD")
+                                            .on_click(cx.listener(|view, _, _, cx| {
+                                                view.import_dbd(None, cx)
+                                            })),
+                                    )
+                                },
+                            )
                             .when(asset.data.as_ref().is_some_and(|data| data.csv), |row| {
                                 row.child(button("export-csv", "CSV", ExportFormat::Csv, cx))
                             })
@@ -2199,7 +2211,7 @@ fn verify_source(
         let mut mpq_step=0;
         let mut animation_step=0;
         let output = verify_texture.then(|| tempfile::tempdir().expect("smoke output directory"));
-        for _ in 0..if map_output.is_some() {120} else {30} {
+        for _ in 0..if map_output.is_some() || model_output.is_some() {120} else {30} {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(1))
                 .await;
@@ -2434,7 +2446,25 @@ fn verify_source(
                                 assert_eq!(asset.model.as_ref().expect("MDX preview").mesh.triangle_count(),1);
                                 view.export_model(ModelFormat::Obj,Some(path.clone()),_cx);
                             }
+                            15=>{
+                                assert!(path.join("file_10.obj").is_file());
+                                view.inspect_resource(11,_cx);
+                            }
+                            16=>{
+                                assert!(asset.data.as_ref().unwrap().csv);
+                                view.export_asset(ExportFormat::Csv,Some(path.join("wdc_raw.csv")),_cx);
+                            }
+                            17=>{
+                                assert!(std::fs::read_to_string(path.join("wdc_raw.csv")).unwrap().starts_with("ID;Raw_0;Raw_1;Raw_2"));
+                                let dbd=view.installation.as_ref().unwrap().join("wdc.dbd");
+                                view.import_dbd(Some(dbd),_cx);
+                            }
+                            18=>{
+                                assert!(asset.schema.is_some());
+                                view.export_asset(ExportFormat::Csv,Some(path.join("wdc_typed.csv")),_cx);
+                            }
                             _=>{
+                                assert_eq!(std::fs::read_to_string(path.join("wdc_typed.csv")).unwrap(),"ID;Name;Value;Count;Parent\n42;\"a;b\";2.5;-3;77\n");
                                 assert!(path.join("file_10.obj").is_file());
                                 assert_eq!(&std::fs::read(path.join("file_7.glb")).unwrap()[..4],b"glTF");
                                 assert!(std::fs::read_to_string(path.join("install.csv")).unwrap().contains("synthetic/file"));
@@ -2442,7 +2472,7 @@ fn verify_source(
                             }
                         }
                         mpq_step+=1;
-                        if mpq_step<=15{return false;}
+                        if mpq_step<=19{return false;}
                     }
                     if !is_mpq && let Some(path) = model_output.as_ref() {
                         let asset = view.inspected.as_ref().expect("inspected model");

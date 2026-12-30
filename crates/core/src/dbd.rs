@@ -5,7 +5,7 @@ use std::{
     io::{self, Write},
 };
 #[derive(Clone, Copy)]
-enum Kind {
+pub(crate) enum Kind {
     Int,
     Float,
     String,
@@ -13,11 +13,13 @@ enum Kind {
 }
 pub struct Field {
     pub name: String,
-    kind: Kind,
-    width: usize,
-    signed: bool,
-    count: usize,
+    pub(crate) kind: Kind,
+    pub(crate) width: usize,
+    pub(crate) signed: bool,
+    pub(crate) count: usize,
     pub non_inline: bool,
+    pub(crate) is_id: bool,
+    pub(crate) relation: bool,
 }
 pub struct Schema {
     pub fields: Vec<Field>,
@@ -112,7 +114,9 @@ impl Schema {
             });
             let score = if matches_layout {
                 2
-            } else if matches_build && layout.is_none() {
+            } else if matches_build
+                && (layout.is_none() || !b.iter().any(|line| line.starts_with("LAYOUT ")))
+            {
                 1
             } else if layout.is_none() && build.is_none() {
                 0
@@ -180,6 +184,8 @@ impl Schema {
                 non_inline: annotations
                     .split(',')
                     .any(|a| a == "noninline" || a == "relation"),
+                is_id: annotations.split(',').any(|a| a == "id"),
+                relation: annotations.split(',').any(|a| a == "relation"),
             });
         }
         if fields.is_empty() || fields.len() > 1024 {

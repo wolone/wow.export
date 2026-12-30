@@ -127,6 +127,42 @@ fn other_models() -> [Vec<u8>; 2] {
     chunk(b"GEOS", &geos, &mut mdx);
     [m3, mdx]
 }
+fn wdc_fixture() -> Vec<u8> {
+    let mut bytes = vec![0; 4 + 68 + 40 + 12 + 3 * 24];
+    bytes[..4].copy_from_slice(b"WDC3");
+    for (i, n) in [
+        (4, 1),
+        (8, 3),
+        (12, 12),
+        (24, 0x1234),
+        (44, 3),
+        (56, 72),
+        (68, 1),
+    ] {
+        put(&mut bytes, i, n);
+    }
+    let section = 72;
+    let start = bytes.len() as u32;
+    for (i, n) in [(8, start), (12, 1), (16, 5), (24, 4), (28, 20)] {
+        put(&mut bytes, section + i, n);
+    }
+    for i in 0..3 {
+        put(
+            &mut bytes,
+            section + 40 + 12 + i * 24,
+            (32u32 << 16) | (i * 32) as u32,
+        );
+    }
+    bytes.extend(12u32.to_le_bytes());
+    bytes.extend(2.5f32.to_bits().to_le_bytes());
+    bytes.extend((-3i32).to_le_bytes());
+    bytes.extend(b"a;b\0\0");
+    bytes.extend(42u32.to_le_bytes());
+    for n in [1u32, 0, 0, 77, 0] {
+        bytes.extend(n.to_le_bytes());
+    }
+    bytes
+}
 fn main() -> io::Result<()> {
     let dir = PathBuf::from(
         std::env::args_os()
@@ -134,6 +170,10 @@ fn main() -> io::Result<()> {
             .ok_or_else(|| io::Error::other("pass a new output directory"))?,
     );
     std::fs::create_dir(&dir)?;
+    std::fs::write(
+        dir.join("wdc.dbd"),
+        "COLUMNS\nint ID\nstring Name\nfloat Value\nint Count\nint Parent\n\nLAYOUT 00001234\n$id,noninline$ID<u32>\nName\nValue\nCount<32>\n$noninline,relation$Parent<u32>\n",
+    )?;
     std::fs::write(
         dir.join("data.dbd"),
         "COLUMNS\nint First\nint Second\n\nBUILD 3.3.5.12340\nFirst<u32>\nSecond<u32>\n",
@@ -159,6 +199,7 @@ fn main() -> io::Result<()> {
         .add_file_data(group, "synthetic\\world_000.wmo")
         .add_file_data(m3, "synthetic\\zz_m3.m3")
         .add_file_data(mdx, "synthetic\\zz_mdx.mdx")
+        .add_file_data(wdc_fixture(), "synthetic\\zz_wdc.db2")
         .build(dir.join("base.mpq"))
         .map_err(io::Error::other)?;
     ArchiveBuilder::new()
