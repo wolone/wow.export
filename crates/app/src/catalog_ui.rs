@@ -17,15 +17,19 @@ use wow_export_core::{
 };
 use wow_export_storage::listfile::Listfile;
 
-struct TableContext<'a> {
-    build: &'a ActiveBuild,
-    list: &'a Listfile,
-    dir: &'a Path,
-    version: Option<&'a str>,
-    locale: u32,
-    cancel: &'a AtomicBool,
+pub(super) struct TableContext<'a> {
+    pub(super) build: &'a ActiveBuild,
+    pub(super) list: &'a Listfile,
+    pub(super) dir: &'a Path,
+    pub(super) version: Option<&'a str>,
+    pub(super) locale: u32,
+    pub(super) cancel: &'a AtomicBool,
 }
-fn read_table(context: &TableContext, table: &str, fields: &[&str]) -> io::Result<Table> {
+pub(super) fn read_table(
+    context: &TableContext,
+    table: &str,
+    fields: &[&str],
+) -> io::Result<Table> {
     let TableContext {
         build,
         list,
@@ -329,6 +333,7 @@ impl SourceView {
                             entry.textures.iter().filter(|&&id| id != 0).count()
                         ));
                         for (j, &id) in entry.models.iter().take(8).enumerate() {
+                            let character = entry.character_model;
                             let variants = if entry.creature_variants {
                                 entry.textures.clone()
                             } else {
@@ -343,7 +348,13 @@ impl SourceView {
                                     .cursor_pointer()
                                     .child(format!("Model {id}"))
                                     .on_click(cx.listener(move |view, _, _, cx| {
-                                        view.inspect_variant(id, None, variants.clone(), cx)
+                                        view.inspect_variant(
+                                            id,
+                                            None,
+                                            variants.clone(),
+                                            character,
+                                            cx,
+                                        )
                                     })),
                             );
                         }

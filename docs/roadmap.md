@@ -104,3 +104,7 @@ M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立
 - 包内 exe 实际运行 10 类合成 smoke：源选择、M2/WMO 贴图与组选择导出、内部及外部 AFID 骨骼动画、DB2 模型目录、安装清单、12 文件 MPQ 与稀疏 DB2、WDT/ADT 地图、BLP mip/批量重试、TACT 加密源，全部退出 0。55 项 workspace tests / Clippy 已通过。
 - 归档收录 393 个依赖包的根许可证/notice 目录；14 个 Cargo 缓存包不含根许可证文本，已在 THIRD-PARTY.md 指名，外部分发须补齐审查。无任何真实客户端/Blender/UE 实机等价验证、签名或发布。
 - M7 本地便携发布候选通过，保留后续完整功能、真实数据与外部分发验收；继续开发角色定制、装备及其他未迁移细节。
+
+## M7 后续：功能等价补齐
+
+- 角色按 ChrModel ID 读取本地匹配 DBD 的 ChrCustomizationOption、Choice、Element、Geoset；支持可选择的基础模型 geoset，保留来源 ID 和顺序，选中同组目标后同步 GPUI 预览/导出，循环到 Unchanged 恢复。依赖选项、材质、条件及外部 collection model、装备不自动猜测。56 项 workspace tests、Clippy 和 12 个合成 CASC 资源真实 GPUI 角色验收通过（两个不同选择、单三角形 STL、恢复）。真实版本尚未验证。

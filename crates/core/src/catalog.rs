@@ -27,6 +27,7 @@ pub struct Entry {
     pub textures: Vec<u32>,
     /// Creature texture variation slots 11, 12, 13. Zeros retain their slot.
     pub creature_variants: bool,
+    pub character_model: Option<u32>,
 }
 pub struct Catalog {
     pub kind: CatalogKind,
@@ -74,7 +75,7 @@ pub fn build_catalog(
                 "CreatureDisplayInfo",
                 &["ModelID", "TextureVariationFileDataID"],
             )?;
-            let mut add = |id, name: String, display_id| -> io::Result<()> {
+            let mut add = |id, name: String, display_id, character_model| -> io::Result<()> {
                 let Some(display) = displays.get(&display_id) else {
                     missing += 1;
                     return Ok(());
@@ -98,13 +99,14 @@ pub fn build_catalog(
                     models: vec![fdid],
                     textures: list(display, 1),
                     creature_variants: true,
+                    character_model,
                 });
                 Ok(())
             };
             if kind == CatalogKind::Creatures {
                 for (id, row) in load("Creature", &["Name_lang", "DisplayID"])? {
                     for display in unique(list(&row, 1)) {
-                        add(id, label(&row, 0, "Creature", id), display)?;
+                        add(id, label(&row, 0, "Creature", id), display, None)?;
                     }
                 }
             } else {
@@ -123,7 +125,7 @@ pub fn build_catalog(
                         s => format!("Sex {s}"),
                     };
                     if let Some(m) = chr_models.get(&model_id) {
-                        add(id, format!("{name} / {sex}"), number(m, 0))?;
+                        add(id, format!("{name} / {sex}"), number(m, 0), Some(model_id))?;
                     }
                 }
             }
@@ -201,6 +203,7 @@ pub fn build_catalog(
                     models,
                     textures: unique(textures.get(&display_id).into_iter().flatten().copied()),
                     creature_variants: false,
+                    character_model: None,
                 });
             }
         }
@@ -218,6 +221,7 @@ pub fn build_catalog(
                     models: vec![fdid],
                     textures: Vec::new(),
                     creature_variants: false,
+                    character_model: None,
                 });
             }
         }
