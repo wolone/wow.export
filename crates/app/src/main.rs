@@ -2418,14 +2418,31 @@ fn verify_source(
                                 assert_eq!(model.mesh.triangle_count(),1);
                                 view.export_model(ModelFormat::Glb,Some(path.clone()),_cx);
                             }
+                            11=>{
+                                assert_eq!(&std::fs::read(path.join("file_7.glb")).unwrap()[..4],b"glTF");
+                                view.inspect_resource(9,_cx);
+                            }
+                            12=>{
+                                assert_eq!(asset.model.as_ref().expect("M3 preview").mesh.triangle_count(),1);
+                                view.export_model(ModelFormat::Glb,Some(path.clone()),_cx);
+                            }
+                            13=>{
+                                assert_eq!(&std::fs::read(path.join("file_9.glb")).unwrap()[..4],b"glTF");
+                                view.inspect_resource(10,_cx);
+                            }
+                            14=>{
+                                assert_eq!(asset.model.as_ref().expect("MDX preview").mesh.triangle_count(),1);
+                                view.export_model(ModelFormat::Obj,Some(path.clone()),_cx);
+                            }
                             _=>{
+                                assert!(path.join("file_10.obj").is_file());
                                 assert_eq!(&std::fs::read(path.join("file_7.glb")).unwrap()[..4],b"glTF");
                                 assert!(std::fs::read_to_string(path.join("install.csv")).unwrap().contains("synthetic/file"));
-                                println!("MPQ SMOKE PASS: archive precedence, named search, text and RAW, WDBC and install manifest CSV");
+                                println!("MPQ SMOKE PASS: named catalog, text/DBC/DBD/IN, legacy M2/WMO/MDX/M3 model previews and exports");
                             }
                         }
                         mpq_step+=1;
-                        if mpq_step<=11{return false;}
+                        if mpq_step<=15{return false;}
                     }
                     if !is_mpq && let Some(path) = model_output.as_ref() {
                         let asset = view.inspected.as_ref().expect("inspected model");

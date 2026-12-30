@@ -78,6 +78,55 @@ fn geometry() -> [Vec<u8>; 5] {
     blp.extend([10, 20, 230, 255]);
     [m2, skin, wmo, group, blp]
 }
+fn other_models() -> [Vec<u8>; 2] {
+    let mut m3 = Vec::new();
+    let mut inner = Vec::new();
+    let mut chunk16 = |tag: &[u8; 4], format: [u8; 4], b: u32, data: &[u8]| {
+        inner.extend(tag);
+        inner.extend((data.len() as u32).to_le_bytes());
+        inner.extend(format);
+        inner.extend(b.to_le_bytes());
+        inner.extend(data);
+    };
+    let mut vertices = [0; 36];
+    put(&mut vertices, 12, 1f32.to_bits());
+    put(&mut vertices, 28, 1f32.to_bits());
+    chunk16(b"VPOS", *b"3F32", 0, &vertices);
+    chunk16(b"VNML", *b"3F32", 0, &[0; 36]);
+    chunk16(b"VUV0", *b"2F32", 0, &[0; 24]);
+    chunk16(b"VINX", *b"1U16", 0, &[0, 0, 1, 0, 2, 0]);
+    let mut geo = [0; 36];
+    geo[16] = 3;
+    chunk16(b"VGEO", 1u32.to_le_bytes(), 0, &geo);
+    chunk16(b"LODS", [0; 4], 1, &[0; 8]);
+    m3.extend(b"MES3");
+    m3.extend((inner.len() as u32).to_le_bytes());
+    m3.extend([0; 8]);
+    m3.extend(inner);
+    let mut mdx = b"MDLX".to_vec();
+    chunk(b"VERS", &1300u32.to_le_bytes(), &mut mdx);
+    let mut geos = 1u32.to_le_bytes().to_vec();
+    geos.extend([0; 4]);
+    {
+        let mut arr = |tag: &[u8; 4], count: u32, data: &[u8]| {
+            geos.extend(tag);
+            geos.extend(count.to_le_bytes());
+            geos.extend(data);
+        };
+        arr(b"VRTX", 3, &vertices);
+        arr(b"NRMS", 3, &[0; 36]);
+        arr(b"UVAS", 1, &[0; 24]);
+        arr(b"PTYP", 1, &[4]);
+        arr(b"PCNT", 1, &3u32.to_le_bytes());
+        arr(b"PVTX", 3, &[0, 0, 1, 0, 2, 0]);
+        for tag in [b"GNDX", b"MTGC", b"MATS", b"BIDX", b"BWGT"] {
+            arr(tag, 0, &[])
+        }
+    }
+    geos.extend([0; 44]);
+    chunk(b"GEOS", &geos, &mut mdx);
+    [m3, mdx]
+}
 fn main() -> io::Result<()> {
     let dir = PathBuf::from(
         std::env::args_os()
@@ -98,6 +147,7 @@ fn main() -> io::Result<()> {
     manifest.extend([0; 16]);
     manifest.extend(42u32.to_be_bytes());
     let [m2, skin, wmo, group, blp] = geometry();
+    let [m3, mdx] = other_models();
     ArchiveBuilder::new()
         .add_file_data(b"old text".to_vec(), "Synthetic\\Asset.txt")
         .add_file_data(dbc, "synthetic\\data.dbc")
@@ -107,6 +157,8 @@ fn main() -> io::Result<()> {
         .add_file_data(blp, "synthetic\\wood.blp")
         .add_file_data(wmo, "synthetic\\world.wmo")
         .add_file_data(group, "synthetic\\world_000.wmo")
+        .add_file_data(m3, "synthetic\\zz_m3.m3")
+        .add_file_data(mdx, "synthetic\\zz_mdx.mdx")
         .build(dir.join("base.mpq"))
         .map_err(io::Error::other)?;
     ArchiveBuilder::new()

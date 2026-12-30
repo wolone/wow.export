@@ -161,6 +161,21 @@ impl Asset {
                     Err(error) => (None, Some(error.to_string())),
                 },
             }
+        } else if bytes.starts_with(b"M3DT") || bytes.starts_with(b"MES3") {
+            match wow_export_core::model::m3_mesh(&bytes) {
+                Ok(mesh) => (Some(ModelPreview::new(Arc::new(mesh), 0, 1.)), None),
+                Err(error) => (None, Some(error.to_string())),
+            }
+        } else if bytes.starts_with(b"MDLX") {
+            match wow_export_core::model::mdx_mesh(&bytes, resolve) {
+                Ok((mesh, missing)) => (
+                    Some(ModelPreview::new(Arc::new(mesh), 0, 1.)),
+                    Some(format!(
+                        "Alpha MDX static mesh | Unresolved textures: {missing} | Animation not yet supported"
+                    )),
+                ),
+                Err(error) => (None, Some(error.to_string())),
+            }
         } else if bytes.starts_with(b"MD20")
             || (legacy_source
                 && bytes.starts_with(b"REVM")

@@ -1,6 +1,10 @@
 //! Bounded static mesh data shared by the M2 and WMO readers.
 use std::io;
 mod legacy;
+mod m3;
+mod mdx;
+pub use m3::m3_mesh;
+pub use mdx::mdx_mesh;
 mod rig;
 pub use legacy::legacy_mesh;
 pub use rig::{Bone, Channel, Clip, Rig, TrackPath};
