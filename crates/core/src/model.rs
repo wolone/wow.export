@@ -2,6 +2,7 @@
 use std::io;
 mod attachment;
 pub mod doodads;
+pub mod minimap;
 pub use attachment::{Attachment, attachment_points};
 mod legacy;
 mod m3;

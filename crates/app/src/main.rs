@@ -27,6 +27,7 @@ mod texture_atlas_ui;
 mod texture_ui;
 mod ui_nav;
 mod ui_source;
+mod wmo_minimap;
 mod wmo_ui;
 mod zone_ui;
 
@@ -787,6 +788,30 @@ impl SourceView {
                                 Err(error) => asset.preview_error = Some(error.to_string()),
                             }
                         }
+                        let load_wmo_minimap = |bytes: &[u8]| {
+                            listfile.as_ref().and_then(|list| {
+                                wmo_minimap::load(
+                                    bytes,
+                                    &catalog_ui::TableContext {
+                                        build: &build,
+                                        list,
+                                        dir: schema_dir.as_deref(),
+                                        cache: schema_cache.as_deref(),
+                                        version: version.as_deref(),
+                                        locale,
+                                        cancel: &token,
+                                    },
+                                )
+                                .ok()
+                                .flatten()
+                            })
+                        };
+                        if asset.map.is_none()
+                            && asset.model.is_some()
+                            && asset.bytes.starts_with(b"REVM")
+                        {
+                            asset.wmo_minimap = load_wmo_minimap(&asset.bytes);
+                        }
                         if let Some(global) = asset
                             .map
                             .as_ref()
@@ -819,14 +844,19 @@ impl SourceView {
                                         })?
                                     };
                                     let doodads = wmo_ui::WmoPreview::new(&bytes, &model)?;
-                                    Ok::<_, std::io::Error>((model, doodads))
+                                    Ok::<_, std::io::Error>((
+                                        model,
+                                        doodads,
+                                        load_wmo_minimap(&bytes),
+                                    ))
                                 })();
                                 match result {
-                                    Ok((model, doodads)) => {
+                                    Ok((model, doodads, minimap)) => {
                                         asset.global_wmo_id = Some(file);
                                         asset.ribbon = model_ui::texture_ribbon(&model);
                                         asset.model = Some(model);
                                         asset.wmo_doodads = doodads;
+                                        asset.wmo_minimap = minimap;
                                     }
                                     Err(error) => {
                                         asset.preview_error =
@@ -945,6 +975,9 @@ impl SourceView {
                 self.retired_images.push(image);
             }
             if let Some(minimap) = asset.minimap {
+                self.retired_images.push(minimap.image.clone());
+            }
+            if let Some(minimap) = asset.wmo_minimap {
                 self.retired_images.push(minimap.image.clone());
             }
             if let Some(texture) = asset.texture {
@@ -3227,7 +3260,7 @@ fn verify_source(
                         }
                         zone_step+=1;return false;
                     }
-                    if catalog_output.is_some() && view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-global-wmo")) && view.category!=Some(ui_nav::Category::Maps){view.select_category(ui_nav::Category::Maps,_cx);return false;}
+                    if catalog_output.is_some() && view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-global-wmo")||p.ends_with("smoke-casc-global-wmo-minimap")) && view.category!=Some(ui_nav::Category::Maps){view.select_category(ui_nav::Category::Maps,_cx);return false;}
                     if verify_font && view.category!=Some(ui_nav::Category::Fonts){view.select_category(ui_nav::Category::Fonts,_cx);return false;}
                     if verify_text && view.category!=Some(ui_nav::Category::Text){view.select_category(ui_nav::Category::Text,_cx);return false;}
                     if verify_texture && view.category!=Some(ui_nav::Category::Textures){view.select_category(ui_nav::Category::Textures,_cx);return false;}
@@ -3440,15 +3473,17 @@ fn verify_source(
                         let character_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/ChrModel.dbd").is_file());
                         let itemset_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/ItemSet.dbd").is_file());
                         let npc_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/NPCModelItemSlotDisplayInfo.dbd").is_file());
-                        if view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-global-wmo")) {
+                        if view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-global-wmo")||p.ends_with("smoke-casc-global-wmo-minimap")) {
+                            let minimap_fixture=view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-global-wmo-minimap"));
                             match catalog_step{
                                 0=>{view.inspect_variant(42,None,Vec::new(),None,None,_cx);}
                                 1=>{let asset=view.inspected.as_ref().unwrap();assert_eq!(asset.id,42);assert_eq!(asset.global_wmo_id,Some(43));let map=&asset.map.as_ref().unwrap().0;assert!(map.tiles.is_empty());let global=map.global_wmo.as_ref().unwrap();assert_eq!(global.doodad_set,1);assert_eq!(global.position,[1.,2.,3.]);assert_eq!(asset.model.as_ref().unwrap().mesh.vertices.len(),3);view.export_global_wmo(Some(path.clone()),_cx);}
                                 2=>{let csv=std::fs::read_to_string(path.join("file_43_ModelPlacementInformation.csv")).unwrap();let lines:Vec<_>=csv.lines().collect();assert_eq!(lines.len(),2);assert_eq!(lines[1],"models/file_46.obj;4;5;6;0.70710677;0;0;0.70710677;1;Second;46");assert!(path.join("file_43.obj").is_file());assert!(path.join("models/file_46.obj").is_file());view.export_asset(ExportFormat::Raw,Some(path.join("original.wdt")),_cx);}
-                                _=>{assert_eq!(std::fs::read(path.join("original.wdt")).unwrap(),*view.inspected.as_ref().unwrap().bytes);println!("GLOBAL WMO SMOKE PASS: no MAIN terrain, native MODF, actual WMO preview, selected doodad-set OBJ/CSV and WDT RAW");}
+                                3=>{assert_eq!(std::fs::read(path.join("original.wdt")).unwrap(),*view.inspected.as_ref().unwrap().bytes);println!("GLOBAL WMO SMOKE PASS: no MAIN terrain, native MODF, actual WMO preview, selected doodad-set OBJ/CSV and WDT RAW");if minimap_fixture{let preview=view.inspected.as_ref().unwrap().wmo_minimap.as_ref().unwrap();assert_eq!((preview.layout.width,preview.layout.height,preview.loaded),(512,512,2));assert_eq!(preview.source.get_pixel(0,511).0,[10,20,30,255]);assert_eq!(preview.source.get_pixel(256,255).0,[40,50,60,255]);assert_eq!(preview.source.get_pixel(0,256).0,[0,0,0,0]);view.export_wmo_minimap(Some(path.join("minimap.png")),_cx);}}
+                                _=>{let preview=view.inspected.as_ref().unwrap().wmo_minimap.as_ref().unwrap();assert_eq!(image::open(path.join("minimap.png")).unwrap().into_rgba8().as_raw(),preview.source.as_raw());let meta:serde_json::Value=serde_json::from_slice(&std::fs::read(path.join("minimap.json")).unwrap()).unwrap();assert_eq!(meta["wmo_id"],77);assert_eq!(meta["ppu"],2);assert_eq!(meta["modf"]["position"],serde_json::json!([1.,2.,3.]));assert_eq!(meta["corners"]["top_left"],serde_json::json!({"world_x":10.,"world_y":-236.}));println!("WMO MINIMAP SMOKE PASS: actual WMOMinimapTexture/MOGI, block orientation, cropped bottom anchor, exact PNG and world JSON");}
                             }
                             catalog_step+=1;
-                            if catalog_step<=3{return false;}
+                            if catalog_step<=if minimap_fixture{4}else{3}{return false;}
                         } else if view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-wmo-doodads")) {
                             match catalog_step {
                                 0=>{view.inspect_variant(42,None,Vec::new(),None,None,_cx);}

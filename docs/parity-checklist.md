@@ -99,3 +99,5 @@
 - WMO 原版布局导出：所选组的根 WMO 单独 OBJ/MTL，唯一子模型输出 models/file_ID.obj（含材质及纹理），file_ID_ModelPlacementInformation.csv 使用原版分号表头、未转换 WoW 位置与 WXYZ 四元数、缩放/组名/FileDataID，重复实例仅导出一份模型，失败实例跳过并计数，保留原有禁止覆盖和原子 CSV 写入。96 个测试、Clippy、5 资源 GPUI 验证两个实例的精确 CSV、分离根/子 OBJ 各三顶点、MTL/PNG、GLB 与复位；真实 Blender 导入待验收。
 
 - 全局 WMO 地图：WDT 读取 MODF/MWMO、保留原生位置/旋转/边界/组索引，允许仅 WMO 的地图无 MAIN；按 FileDataID 或真实名称解析，Maps 显示 WMO 根模型预览，导出实际 WMO ID 与 MODF 指定的附属组独立 OBJ/CSV，RAW 仍为原始 WDT。97 个测试、Clippy、6 资源 GPUI 验证无地形、真实模型预览、仅第二组 CSV 和 RAW；5 资源普通 WMO 回归通过。原版 WMO minimap 与遭遇标记仍待迁移。
+
+- WMO 小地图：实际 MOHD 内部 ID、MOGI 边界及 WMOMinimapTexture DB2 的 GroupNum/BlockX/BlockY/FileDataID，复用原版 2 px/单位、256 px 分块、Y 轴翻转、低层先合成及裁剪块左下锚定；限制画布和块数量，部分缺失保留其他有效块。Maps 显示小地图，无数据回退 3D，Models 提供 WMO 导出及附属组/角色装备控件；原分辨率 PNG + 世界坐标/原始 MODF JSON。98 个测试、Clippy、9 资源 GPUI 512px 精确合成和 PNG/JSON 验收，6/24 资源回归通过。遭遇标记、非整数像素亚像素细节及真实客户端仍待验收。

@@ -541,8 +541,10 @@ impl SourceView {
                             .child(self.display_options(model, cx))
                             .child(div().text_sm().child(self.t("Camera and model groups")))
                             .child(self.model_controls(model, cx, false))
-                            .when(asset.character_model.is_some(), |p| {
-                                p.child(self.character_controls(cx))
+                            .when_some(asset.wmo_doodads.as_ref(),|p,wmo|p.child(self.wmo_controls(wmo,cx)))
+                            .when(asset.wmo_minimap.is_some(),|p|p.child(self.wmo_minimap_button(cx)))
+                            .when(asset.character_model.is_some()&&asset.npc_display.is_none(), |p| {
+                                p.child(self.character_controls(cx)).child(self.player_equipment_controls(cx))
                             })
                             .when(asset.npc_display.is_some(), |p| {
                                 p.child(self.npc_equipment_controls(cx))

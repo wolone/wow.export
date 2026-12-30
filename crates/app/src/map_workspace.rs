@@ -295,6 +295,20 @@ impl SourceView {
                             )
                             .when_some(asset.map.as_ref(), |p, (map, _)| {
                                 if map.tiles.is_empty()
+                                    && let Some(preview) = asset.wmo_minimap.as_ref()
+                                {
+                                    p.child(div().text_sm().child(self.fmt(
+                                        "WMO minimap blocks: {0}/{1}",
+                                        &[&preview.loaded, &preview.layout.tiles.len()],
+                                    )))
+                                    .child(
+                                        img(preview.image.clone())
+                                            .h(px(height))
+                                            .w_full()
+                                            .object_fit(ObjectFit::Contain)
+                                            .bg(rgb(0x2c3136)),
+                                    )
+                                } else if map.tiles.is_empty()
                                     && let (Some(id), Some(model)) =
                                         (asset.global_wmo_id, asset.model.as_ref())
                                 {
@@ -330,6 +344,9 @@ impl SourceView {
                                     .flex_wrap()
                                     .gap_2()
                                     .justify_end()
+                                    .when(asset.wmo_minimap.is_some(), |panel| {
+                                        panel.child(self.wmo_minimap_button(cx))
+                                    })
                                     .when(asset.global_wmo_id.is_some(), |panel| {
                                         panel.child(
                                             button("map-global-wmo", "Export Global WMO", true)
