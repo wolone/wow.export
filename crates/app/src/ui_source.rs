@@ -112,7 +112,9 @@ impl SourceView {
                 .child(div().flex().flex_wrap().gap_2().items_center().text_sm()
                     .child(div().id("import-tact").role(Role::Button).cursor_pointer().px_3().py_2().rounded_md().bg(rgb(0x3c4147))
                         .child(self.t("Import TACT keys")).on_click(cx.listener(|view,_,_,cx|view.load_tact_keys(None,cx))))
-                    .child(self.tact_keys.as_ref().map_or_else(||self.t("No local keys").to_owned(), |keys| self.fmt("{0} local keys",&[&keys.count()]))))
+                    .when(self.prefs.tact_keys_path.is_some(),|row|row.child(div().id("reset-tact").role(Role::Button).cursor_pointer().px_3().py_2().rounded_md().bg(rgb(0x3c4147)).child(self.t("Use automatic TACT keys")).on_click(cx.listener(|view,_,_,cx|{if !view.loading{view.prefs.reset_tact_keys();view.tact_keys=None;cx.notify();}}))))
+                    .child(self.tact_keys.as_ref().map_or_else(||self.t("No TACT keys loaded").to_owned(), |keys| self.fmt("{0} TACT keys",&[&keys.count()]))))
+                .child(div().text_sm().text_color(rgb(0xb7b9be)).child(self.t("TACT keys are loaded automatically with CASC.")))
             })
             .when(!self.builds.is_empty(), |panel| {
                 panel.child(div().w_full().max_w(px(550.)).flex().flex_col().gap_4().pt_6().items_center()

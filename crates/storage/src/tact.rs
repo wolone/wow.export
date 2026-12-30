@@ -1,5 +1,5 @@
 //! TACT keyring import and encrypted BLTE chunk decoding.
-//! Keys are provided by the user; no keys are embedded or logged.
+//! Keys are supplied by a local or public metadata keyring; no keys are embedded or logged.
 
 use crate::{
     invalid,

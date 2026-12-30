@@ -12,6 +12,7 @@ pub(super) struct Preferences {
     pub schema_dir: Option<PathBuf>,
     pub language: Language,
     pub listfile_path: Option<PathBuf>,
+    pub tact_keys_path: Option<PathBuf>,
 }
 impl Preferences {
     pub fn load(enabled: bool) -> Self {
@@ -49,6 +50,10 @@ impl Preferences {
                 recent: path("recent"),
                 schema_dir: path("schema_dir"),
                 language: Language::from_code(data["ui_language"].as_str().unwrap_or_default()),
+                tact_keys_path: data["tact_keys_path"]
+                    .as_str()
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute() && p.is_file()),
                 listfile_path: data["listfile_path"]
                     .as_str()
                     .map(PathBuf::from)
@@ -67,6 +72,17 @@ impl Preferences {
     }
     pub fn remember_schema(&mut self, path: &Path) {
         self.schema_dir = path.canonicalize().ok();
+        self.save();
+    }
+    pub fn tact_cache(&self) -> Option<PathBuf> {
+        Some(self.file.as_ref()?.parent()?.join("casc/tact"))
+    }
+    pub fn remember_tact_keys(&mut self, path: &Path) {
+        self.tact_keys_path = path.canonicalize().ok();
+        self.save();
+    }
+    pub fn reset_tact_keys(&mut self) {
+        self.tact_keys_path = None;
         self.save();
     }
     pub fn schema_cache(&self) -> Option<PathBuf> {
@@ -97,7 +113,7 @@ impl Preferences {
             .ok_or_else(|| io::Error::other("Missing preference parent"))?;
         std::fs::create_dir_all(dir)?;
         let mut temporary = tempfile::NamedTempFile::new_in(dir)?;
-        let document = json!({"version":1,"recent":self.recent,"schema_dir":self.schema_dir,"ui_language":self.language.code(),"listfile_path":self.listfile_path});
+        let document = json!({"version":1,"recent":self.recent,"schema_dir":self.schema_dir,"ui_language":self.language.code(),"listfile_path":self.listfile_path,"tact_keys_path":self.tact_keys_path});
         serde_json::to_writer_pretty(&mut temporary, &document)?;
         temporary.flush()?;
         temporary.as_file().sync_all()?;
@@ -118,13 +134,24 @@ mod tests {
         assert_eq!(prefs.language, Language::English);
         prefs.remember_language(Language::Chinese);
         prefs.remember_listfile(dir.path());
+        let keys = dir.path().join("keys.txt");
+        std::fs::write(&keys, "synthetic").unwrap();
+        prefs.remember_tact_keys(&keys);
         let loaded = Preferences::read(file.clone());
         assert_eq!(loaded.recent, prefs.recent);
         assert_eq!(loaded.schema_dir, prefs.schema_dir);
         assert_eq!(loaded.language, Language::Chinese);
+        assert_eq!(loaded.tact_keys_path, prefs.tact_keys_path);
+        assert!(
+            !std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("synthetic")
+        );
+        prefs.reset_tact_keys();
+        assert!(Preferences::read(file.clone()).tact_keys_path.is_none());
         assert_eq!(loaded.listfile_path, prefs.listfile_path);
         let doc = std::fs::read_to_string(&file).unwrap();
-        assert!(!doc.contains("overwrite") && !doc.contains("key"));
+        assert!(!doc.contains("overwrite") && !doc.contains("synthetic"));
         std::fs::write(&file, b"corrupt").unwrap();
         let reset = Preferences::read(file);
         assert!(reset.recent.is_none());

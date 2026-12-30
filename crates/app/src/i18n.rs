@@ -294,6 +294,10 @@ impl Language {
             "Copy selected SQL" => "复制选中行 SQL",
             "Export selected SQL" => "导出选中行 SQL",
             "Export all SQL" => "导出完整 SQL",
+            "No TACT keys loaded" => "尚未加载 TACT 密钥",
+            "{0} TACT keys" => "{0} 个 TACT 密钥",
+            "Use automatic TACT keys" => "使用自动 TACT 密钥",
+            "TACT keys are loaded automatically with CASC." => "TACT 密钥随 CASC 自动加载。",
             _ => english,
         }
     }

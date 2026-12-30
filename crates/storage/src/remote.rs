@@ -344,12 +344,12 @@ pub fn download_dbd(table: &str, cancel: &AtomicBool, max_bytes: usize) -> io::R
         ),
         format!("https://www.kruithne.net/wow.export/data/dbd/?def={table}"),
     ];
-    download_dbd_metadata(sources, cancel, max_bytes)
+    download_public_metadata(sources, cancel, max_bytes)
 }
 
 /// Public mapping of DB2 FileDataIDs to their canonical definition names.
 pub fn download_dbd_manifest(cancel: &AtomicBool, max_bytes: usize) -> io::Result<Vec<u8>> {
-    download_dbd_metadata(
+    download_public_metadata(
         [
             String::from(
                 "https://raw.githubusercontent.com/wowdev/WoWDBDefs/refs/heads/master/manifest.json",
@@ -361,18 +361,30 @@ pub fn download_dbd_manifest(cancel: &AtomicBool, max_bytes: usize) -> io::Resul
     )
 }
 
-fn download_dbd_metadata(
+/// Public community TACT metadata, not game content.
+pub fn download_tact_keys(cancel: &AtomicBool, max_bytes: usize) -> io::Result<Vec<u8>> {
+    download_public_metadata(
+        [
+            String::from("https://raw.githubusercontent.com/wowdev/TACTKeys/master/WoW.txt"),
+            String::from("https://www.kruithne.net/wow.export/data/tact/wow"),
+        ],
+        cancel,
+        max_bytes,
+    )
+}
+
+fn download_public_metadata(
     sources: [String; 2],
     cancel: &AtomicBool,
     max_bytes: usize,
 ) -> io::Result<Vec<u8>> {
     let agent = https_agent();
-    let mut last = io::Error::other("DBD metadata unavailable");
+    let mut last = io::Error::other("Public metadata unavailable");
     for url in sources {
         if cancel.load(Ordering::Relaxed) {
             return Err(io::Error::new(
                 io::ErrorKind::Interrupted,
-                "DBD loading cancelled",
+                "Metadata loading cancelled",
             ));
         }
         match get_bytes(&agent, &url, None, max_bytes) {

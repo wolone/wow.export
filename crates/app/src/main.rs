@@ -16,6 +16,7 @@ mod pose;
 mod preferences;
 mod schema_source;
 mod sources;
+mod tact_source;
 mod ui_nav;
 mod ui_source;
 
@@ -325,7 +326,7 @@ impl SourceView {
                 Ok(Some(path)) => {
                     cx.background_spawn(async move {
                         TactKeys::read(&path)
-                            .map(|keys| Some(Arc::new(keys)))
+                            .map(|keys| Some((path, Arc::new(keys))))
                             .map_err(|error| error.to_string())
                     })
                     .await
@@ -336,7 +337,10 @@ impl SourceView {
             this.update(cx, |view, cx| {
                 view.loading = false;
                 match result {
-                    Ok(Some(keys)) => view.tact_keys = Some(keys),
+                    Ok(Some((path, keys))) => {
+                        view.prefs.remember_tact_keys(&path);
+                        view.tact_keys = Some(keys);
+                    }
                     Ok(None) => {}
                     Err(error) => view.error = Some(error),
                 }
@@ -370,11 +374,31 @@ impl SourceView {
         self.loading = true;
         self.error = None;
         let locale = self.locale;
-        let keys = self.tact_keys.clone();
+        let preferred_keys = self.prefs.tact_keys_path.clone();
+        let tact_cache = self.prefs.tact_cache();
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
+                    let keys = if legacy {
+                        None
+                    } else {
+                        tact_source::load(
+                            preferred_keys.as_deref(),
+                            Some(&path),
+                            tact_cache.as_deref(),
+                            &token,
+                        )
+                        .map(Arc::new)
+                        .map_err(|error| eprintln!("TACT metadata unavailable: {error}"))
+                        .ok()
+                    };
+                    if token.load(Ordering::Relaxed) {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::Interrupted,
+                            "Build loading cancelled",
+                        ));
+                    }
                     let (build, listfile) = if legacy {
                         let mpq = MpqInstall::open(&path, &token)?;
                         let listfile = Arc::new(Listfile::from_names(mpq.names()));
@@ -393,7 +417,7 @@ impl SourceView {
                                 key,
                                 4_000_000,
                                 256 * 1024 * 1024,
-                                keys,
+                                keys.clone(),
                             )?)),
                             None,
                         )
@@ -412,14 +436,15 @@ impl SourceView {
                         .map_err(|error| eprintln!("Automatic listfile unavailable: {error}"))
                         .ok()
                     };
-                    Ok::<_, std::io::Error>((build, ids, listfile))
+                    Ok::<_, std::io::Error>((build, ids, listfile, keys))
                 })
                 .await;
             this.update(cx, |view, cx| {
                 view.loading = false;
                 view.cancel_token = None;
                 match result {
-                    Ok((build, ids, listfile)) => {
+                    Ok((build, ids, listfile, keys)) => {
+                        view.tact_keys = keys;
                         view.listfile = listfile;
                         view.active_build = Some(build);
                         view.resource_ids = Arc::new(ids);
@@ -449,7 +474,8 @@ impl SourceView {
         let listfile_cache = self.prefs.listfile_cache();
         let product = self.remote_product;
         let region = self.remote_region;
-        let keys = self.tact_keys.clone();
+        let preferred_keys = self.prefs.tact_keys_path.clone();
+        let tact_cache = self.prefs.tact_cache();
         let locale = self.locale;
         let token = Arc::new(AtomicBool::new(false));
         self.cancel_token = Some(token.clone());
@@ -459,7 +485,23 @@ impl SourceView {
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    let (build, summary) = ActiveBuild::remote(product, region, &token, keys)?;
+                    let keys = tact_source::load(
+                        preferred_keys.as_deref(),
+                        None,
+                        tact_cache.as_deref(),
+                        &token,
+                    )
+                    .map(Arc::new)
+                    .map_err(|error| eprintln!("TACT metadata unavailable: {error}"))
+                    .ok();
+                    if token.load(Ordering::Relaxed) {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::Interrupted,
+                            "Build loading cancelled",
+                        ));
+                    }
+                    let (build, summary) =
+                        ActiveBuild::remote(product, region, &token, keys.clone())?;
                     let ids = build.file_ids(locale)?;
                     let listfile = listfile_source::load(
                         listfile_path.as_deref(),
@@ -470,14 +512,15 @@ impl SourceView {
                     .map(Arc::new)
                     .map_err(|error| eprintln!("Automatic listfile unavailable: {error}"))
                     .ok();
-                    Ok::<_, std::io::Error>((build, summary, ids, listfile))
+                    Ok::<_, std::io::Error>((build, summary, ids, listfile, keys))
                 })
                 .await;
             this.update(cx, |view, cx| {
                 view.loading = false;
                 view.cancel_token = None;
                 match result {
-                    Ok((build, summary, ids, listfile)) => {
+                    Ok((build, summary, ids, listfile, keys)) => {
+                        view.tact_keys = keys;
                         view.active_build = Some(build);
                         view.remote_summary = Some(summary);
                         view.installation = None;
@@ -2785,7 +2828,6 @@ fn verify_source(
         let mut catalog_step=0;
         let mut install_step=0;
         let mut started_build = false;
-        let mut attempted_keys = false;
         let mut started_inspect = false;
         let mut attempted_listfile = false;
         let mut attempted_search = false;
@@ -2833,18 +2875,6 @@ fn verify_source(
                     return false;
                 }
                 if verify_build {
-                    if !attempted_keys {
-                        attempted_keys = true;
-                        if let Some(path) = view
-                            .installation
-                            .as_ref()
-                            .map(|path| path.join("tact-keys.txt"))
-                            .filter(|path| path.is_file())
-                        {
-                            view.load_tact_keys(Some(path), _cx);
-                            return false;
-                        }
-                    }
                     if !started_build {
                         started_build = true;
                         view.load_build(0, _cx);
@@ -2856,6 +2886,7 @@ fn verify_source(
                     }
                     if !attempted_listfile {
                         attempted_listfile = true;
+                        if view.installation.as_ref().is_some_and(|p|p.join("tact-keys.txt").is_file()) { assert!(view.tact_keys.as_ref().is_some_and(|keys|keys.count()>0));println!("AUTO TACT SMOKE PASS: local keyring loaded with build"); }
                         if let Some(path) = view.installation.as_ref().and_then(|path| {
                             let binary = path.join("listfile-binary");
                             let text = path.join("listfile.csv");
