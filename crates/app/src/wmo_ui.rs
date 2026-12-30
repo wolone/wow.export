@@ -11,6 +11,59 @@ use wow_export_core::model::{
     doodads::{Doodads, Reference},
 };
 
+use crate::{
+    assets::write_atomic,
+    model_export::{ModelFormat, export_model},
+    model_preview::selected_mesh,
+    sources::ActiveBuild,
+};
+use gpui::PathPromptOptions;
+use std::path::{Path, PathBuf};
+use wow_export_storage::listfile::Listfile;
+
+fn resolve_reference(
+    reference: &Reference,
+    build: &ActiveBuild,
+    list: Option<&Listfile>,
+) -> Option<u32> {
+    match reference {
+        Reference::File(id) => Some(*id),
+        Reference::Name(name) => build.resolve_name(name, list),
+    }
+}
+fn load_doodad(
+    file: u32,
+    reference: &Reference,
+    build: &ActiveBuild,
+    list: Option<&Listfile>,
+    locale: u32,
+    token: &AtomicBool,
+) -> io::Result<Mesh> {
+    let read = |id| build.read_file(id, locale, token);
+    let bytes = read(file)?;
+    if bytes.starts_with(b"MD21") {
+        let model = M2::parse(&bytes)?;
+        model.mesh(&read(model.skin_ids[0])?)
+    } else if bytes.starts_with(b"MD20") {
+        let name = match reference {
+            Reference::Name(name) => Some(name.as_str()),
+            _ => list.and_then(|l| l.name(file)),
+        }
+        .ok_or_else(|| io::Error::other("legacy doodad name unavailable"))?;
+        wow_export_core::model::legacy_mesh(
+            &bytes,
+            name,
+            |name| build.resolve_name(name, list),
+            read,
+        )
+        .map(|(mesh, _)| mesh)
+    } else if bytes.starts_with(b"M3DT") || bytes.starts_with(b"MES3") {
+        wow_export_core::model::m3_mesh(&bytes)
+    } else {
+        Err(io::Error::other("unsupported WMO child model"))
+    }
+}
+
 pub struct WmoPreview {
     pub data: Arc<Doodads>,
     pub base: Arc<Mesh>,
@@ -77,23 +130,14 @@ impl SourceView {
                 for (rank,index) in instances.into_iter().enumerate() {
                     if rank>=4096 {skipped+=1;continue;}
                     let placement=&data.placements[index];
-                    let Some(file)=placement.model.as_ref().and_then(|r|match r{Reference::File(id)=>Some(*id),Reference::Name(name)=>build.resolve_name(name,list.as_deref())}) else{skipped+=1;continue;};
+                    let Some(file)=placement.model.as_ref().and_then(|r|resolve_reference(r,&build,list.as_deref())) else{skipped+=1;continue;};
                     grouped.entry(file).or_default().push(index);
                 }
                 // Read each unique mesh once; retain only one child mesh at a time.
                 for (file,indices) in grouped {
                     if token.load(std::sync::atomic::Ordering::Relaxed){return Err(io::Error::new(io::ErrorKind::Interrupted,"WMO doodad loading cancelled"));}
-                    let child=(|| {
-                        let bytes=read(file).ok()?;
-                        if bytes.starts_with(b"MD21"){
-                            let model=M2::parse(&bytes).ok()?;
-                            model.mesh(&read(model.skin_ids[0]).ok()?).ok()
-                        }else if bytes.starts_with(b"MD20"){
-                            let name=match data.placements[indices[0]].model.as_ref()?{Reference::Name(name)=>Some(name.as_str()),_=>list.as_ref()?.name(file)}?;
-                            wow_export_core::model::legacy_mesh(&bytes,name,|name|build.resolve_name(name,list.as_deref()),read).ok().map(|(mesh,_)|mesh)
-                        }else{None}
-                    })();
-                    let Some(child)=child else{skipped+=indices.len();continue;};
+                    let reference=data.placements[indices[0]].model.as_ref().unwrap();
+                    let Ok(child)=load_doodad(file,reference,&build,list.as_deref(),locale,&token) else{skipped+=indices.len();continue;};
                     for index in indices {
                         if token.load(std::sync::atomic::Ordering::Relaxed){return Err(io::Error::new(io::ErrorKind::Interrupted,"WMO doodad loading cancelled"));}
                         if combined.append_doodad(child.clone(),&data.placements[index],&format!("{index}_{file}")).is_err(){skipped+=1;}
@@ -123,6 +167,69 @@ impl SourceView {
             }).ok();
         }));
     }
+    pub(super) fn export_wmo_scene(&mut self, directory: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        let Some(asset) = self.inspected.as_ref() else {
+            return;
+        };
+        let (Some(wmo), Some(model), Some(build)) =
+            (&asset.wmo_doodads, &asset.model, self.active_build.clone())
+        else {
+            return;
+        };
+        if wmo.selected.is_empty() {
+            return;
+        }
+        let base = selected_mesh(wmo.base.clone(), &model.hidden);
+        if base.primitives.is_empty() {
+            self.error = Some("Select at least one model group to export".into());
+            cx.notify();
+            return;
+        }
+        let id = asset.id;
+        let data = wmo.data.clone();
+        let selected = wmo.selected.clone();
+        let list = self.listfile.clone();
+        let locale = self.locale;
+        let overwrite = self.overwrite;
+        let token = Arc::new(AtomicBool::new(false));
+        self.cancel_token = Some(token.clone());
+        let receiver = directory.is_none().then(|| {
+            cx.prompt_for_paths(PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some(self.t("Select model export directory").into()),
+            })
+        });
+        self.loading = true;
+        self.error = None;
+        self.export_status = None;
+        cx.notify();
+        self.task=Some(cx.spawn(async move|this,cx|{
+            let picked=match receiver{
+                Some(receiver)=>match receiver.await{Ok(Ok(Some(paths)))=>Ok(paths.into_iter().next()),Ok(Ok(None))=>Ok(None),Ok(Err(e))=>Err(e.to_string()),Err(e)=>Err(e.to_string())},
+                None=>Ok(directory),
+            };
+            let result=match picked{
+                Ok(Some(directory))=>cx.background_spawn(async move{
+                    export_scene(&directory,id,&base,&data,&selected,&build,list.as_deref(),locale,overwrite,&token)
+                    .map(Some).map_err(|e|e.to_string())
+                }).await,
+                Ok(None)=>Ok(None),Err(e)=>Err(e),
+            };
+            this.update(cx,|view,cx|{
+                view.loading=false;view.cancel_token=None;
+                match result{
+                    Ok(Some((path,models,rows,skipped,missing)))=>view.export_status=Some(crate::i18n::Notice::new("Exported {0} | Models: {1} | Placements: {2} | Skipped: {3} | Missing textures: {4}",&[&path.display(),&models,&rows,&skipped,&missing])),
+                    Ok(None)=>{},Err(e)=>view.error=Some(e),
+                }
+                cx.notify();
+            }).ok();
+        }));
+    }
     pub(super) fn wmo_controls(
         &self,
         wmo: &WmoPreview,
@@ -136,6 +243,17 @@ impl SourceView {
             .gap_1()
             .p_1()
             .bg(rgb(0x3c4147))
+            .when(!wmo.selected.is_empty(), |panel| {
+                panel.child(
+                    div()
+                        .id("wmo-export-scene")
+                        .role(Role::Button)
+                        .cursor_pointer()
+                        .bg(rgb(0x22b549))
+                        .child(self.t("Export WMO scene (OBJ + CSV)"))
+                        .on_click(cx.listener(|v, _, _, cx| v.export_wmo_scene(None, cx))),
+                )
+            })
             .child(div().text_sm().child(self.fmt(
                 "Doodad sets {0}/{1}",
                 &[&wmo.selected.len(), &wmo.data.sets.len()],
@@ -200,4 +318,120 @@ impl SourceView {
                 },
             ))
     }
+}
+// Export a separate root mesh and one OBJ/MTL per unique child, then write
+// original native placement transforms for successful child exports only.
+#[allow(clippy::too_many_arguments)]
+fn export_scene(
+    directory: &Path,
+    id: u32,
+    base: &Mesh,
+    data: &Doodads,
+    selected: &BTreeSet<usize>,
+    build: &ActiveBuild,
+    list: Option<&Listfile>,
+    locale: u32,
+    overwrite: bool,
+    token: &AtomicBool,
+) -> io::Result<(PathBuf, usize, usize, usize, usize)> {
+    let csv = directory.join(format!("file_{id}_ModelPlacementInformation.csv"));
+    if !overwrite && csv.exists() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "WMO placement CSV already exists",
+        ));
+    }
+    let check = || {
+        if token.load(std::sync::atomic::Ordering::Relaxed) {
+            Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "WMO scene export cancelled",
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    let read = |file| build.read_file(file, locale, token);
+    check()?;
+    let root = export_model(
+        directory,
+        id,
+        base,
+        ModelFormat::Obj,
+        overwrite,
+        token,
+        read,
+    )?;
+    let mut missing = root.missing_textures;
+    let child_dir = directory.join("models");
+    std::fs::create_dir_all(&child_dir)?;
+    let mut resolved = BTreeMap::<usize, u32>::new();
+    let mut exported = BTreeMap::<u32, Option<String>>::new();
+    let mut skipped = 0;
+    let mut rows = Vec::new();
+    for &set_index in selected {
+        let set = &data.sets[set_index];
+        for index in set.instances.clone() {
+            check()?;
+            let p = &data.placements[index];
+            let Some(reference) = p.model.as_ref() else {
+                skipped += 1;
+                continue;
+            };
+            let Some(file) = resolved
+                .get(&index)
+                .copied()
+                .or_else(|| resolve_reference(reference, build, list))
+            else {
+                skipped += 1;
+                continue;
+            };
+            resolved.insert(index, file);
+            let path = exported.entry(file).or_insert_with(|| {
+                match load_doodad(file, reference, build, list, locale, token).and_then(|mesh| {
+                    export_model(
+                        &child_dir,
+                        file,
+                        &mesh,
+                        ModelFormat::Obj,
+                        overwrite,
+                        token,
+                        read,
+                    )
+                }) {
+                    Ok(report) => {
+                        missing += report.missing_textures;
+                        Some(format!("models/file_{file}.obj"))
+                    }
+                    Err(_) => None,
+                }
+            });
+            if let Some(path) = path {
+                rows.push((index, set_index, file, path.clone()));
+            } else {
+                skipped += 1;
+            }
+        }
+    }
+    check()?;
+    write_atomic(&csv, overwrite, token, |f| {
+        wow_export_core::model::doodads::write_placements(
+            rows.iter().map(|(index, set, file, path)| {
+                (
+                    &data.placements[*index],
+                    path.as_str(),
+                    data.sets[*set].name.as_str(),
+                    *file,
+                )
+            }),
+            f,
+        )
+    })?;
+    Ok((
+        csv,
+        exported.values().filter(|p| p.is_some()).count(),
+        rows.len(),
+        skipped,
+        missing,
+    ))
 }

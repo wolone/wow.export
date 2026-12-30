@@ -50,6 +50,7 @@ impl Doodads {
             sets: Vec::with_capacity(sets.len()),
             placements: Vec::with_capacity(placements.len()),
         };
+        let mut total_instances = 0usize;
         for row in sets {
             let name = row[..20].split(|&b| b == 0).next().unwrap_or(&[]);
             let start = u32_at(row, 20) as usize;
@@ -57,6 +58,10 @@ impl Doodads {
                 .checked_add(u32_at(row, 24) as usize)
                 .filter(|&end| end <= placements.len())
                 .ok_or_else(|| invalid("WMO doodad set exceeds placements"))?;
+            total_instances = total_instances
+                .checked_add(end - start)
+                .filter(|&n| n <= 200_000)
+                .ok_or_else(|| invalid("WMO total set instance budget exceeded"))?;
             result.sets.push(Set {
                 name: String::from_utf8_lossy(name).into_owned(),
                 instances: start..end,
@@ -104,6 +109,31 @@ impl Doodads {
         Ok(Some(result))
     }
 }
+pub const DOODAD_HEADER: &str = "ModelFile;PositionX;PositionY;PositionZ;RotationW;RotationX;RotationY;RotationZ;ScaleFactor;DoodadSet;FileDataID";
+
+/// Original WMO placement CSV stores unconverted WoW coordinates and WXYZ.
+pub fn write_placements<'a>(
+    rows: impl IntoIterator<Item = (&'a Placement, &'a str, &'a str, u32)>,
+    mut output: impl io::Write,
+) -> io::Result<()> {
+    use crate::terrain_scene::csv_field;
+    writeln!(output, "{DOODAD_HEADER}")?;
+    for (placement, path, set, id) in rows {
+        let [x, y, z, w] = placement.rotation;
+        let mut fields = vec![csv_field(path)];
+        fields.extend(
+            placement
+                .position
+                .into_iter()
+                .chain([w, x, y, z, placement.scale])
+                .map(|v| v.to_string()),
+        );
+        fields.extend([csv_field(set), id.to_string()]);
+        writeln!(output, "{}", fields.join(";"))?;
+    }
+    Ok(())
+}
+
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
@@ -195,6 +225,23 @@ mod tests {
         let mut bad = set;
         bad[24] = 2;
         assert!(Doodads::parse(&[chunk(b"SDOM", &bad), chunk(b"DDOM", &row)].concat()).is_err());
+    }
+    #[test]
+    fn placement_csv_keeps_native_coordinates_wxyz_and_escaped_sets() {
+        let p = Placement {
+            model: Some(Reference::File(42)),
+            position: [1., 2., 3.],
+            rotation: [0.1, 0.2, 0.3, 0.4],
+            scale: 2.,
+            flags: 0,
+            color: [255; 4],
+        };
+        let mut output = Vec::new();
+        write_placements([(&p, "models/file_42.obj", "A;B", 42)], &mut output).unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            format!("{DOODAD_HEADER}\nmodels/file_42.obj;1;2;3;0.4;0.1;0.2;0.3;2;\"A;B\";42\n")
+        );
     }
     #[test]
     fn placement_rotates_scales_and_offsets_static_vertices() {

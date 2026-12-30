@@ -169,6 +169,10 @@ impl Language {
             }
             "Conditional model: {0}" => "条件模型：{0}",
             "Doodad sets {0}/{1}" => "附属模型组 {0}/{1}",
+            "Export WMO scene (OBJ + CSV)" => "导出 WMO 场景（OBJ + CSV）",
+            "Exported {0} | Models: {1} | Placements: {2} | Skipped: {3} | Missing textures: {4}" => {
+                "已导出 {0} | 模型：{1} | 实例：{2} | 跳过：{3} | 缺少纹理：{4}"
+            }
             "{0} {1} ({2} instances)" => "{0} {1}（{2} 个实例）",
             "Select local WoWDBDefs directory" => "选择本地 WoWDBDefs 目录",
             "Select matching local DBD schema" => "选择匹配的本地 DBD 定义",
