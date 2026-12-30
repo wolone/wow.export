@@ -58,3 +58,8 @@ M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立
 - M2 内嵌骨骼和 SKEL/SKPD 父链解析、骨骼父子结构与枢轴校验、内部 STEP/LINEAR 平移/旋转/缩放轨道；glTF/GLB JOINTS_0/WEIGHTS_0、逆绑定矩阵、关节节点和动画通道。合成单骨骼双关键帧、真实窗口全格式导出、官方 Khronos 校验 glTF/GLB 零错误零警告；30 项 workspace 测试及 check/Clippy 通过。外部 AFID/ANIM、全局序列/样条、动画预览仍继续实现。
 
 - AFID 外部动画 raw/AFM2/AFSB 按需读取并归并 SKEL 子轨道，glTF/GLB 使用实际解析后的骨骼动画；缺失或不支持轨道计数。复用已有 euclid 0.22.14 完成有界 CPU 骨骼变换与播放/暂停/绑定姿势，真实 GPUI 内嵌动画和外部 AFID 两个合成窗口均通过，外部动画 glTF/GLB 经 Khronos 官方校验 0 error/0 warning。33 项 workspace 测试、check/Clippy 通过。M4 基础验收完成；全球序列/样条/alias、完整版 shader/纹理预览、geoset 选择/附件/doodad、Blender/UE 实际导入与真实数据留作等价性补验，不删除旧应用。继续 M5。
+
+## M5 当前进展
+
+- WDT MAIN/MAID、ADT MCNK 高度/法线/洞位、地形网格、8/16 位灰度及 FloatRGBA 高度图；相邻非对称地块共享范围和边缘像素验证通过。
+- TEX0 MDID/MHID、MCAL 4/8 位及 RLE alpha、CPU diffuse atlas；验证 chunk slot 1、alpha 0/128/255 和透明空块。MH2O 液体层及 MDDF/MODF/MWDS 摆放解析、分号 CSV 与旧 Blender 导入合同验证通过。39 项 workspace 测试和 Clippy 通过；仍待 GPUI 地图选择、批量导出和实客户端/导入验证。

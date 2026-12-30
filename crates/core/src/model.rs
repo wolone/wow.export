@@ -420,9 +420,9 @@ fn check_wmo_version(chunks: &Chunks<'_>) -> io::Result<()> {
 }
 
 /// WoW chunk IDs are stored in opposite orders for M2 and WMO; callers specify exact bytes.
-type Chunks<'a> = Vec<([u8; 4], &'a [u8])>;
+pub(crate) type Chunks<'a> = Vec<([u8; 4], &'a [u8])>;
 
-fn chunks(mut data: &[u8]) -> io::Result<Chunks<'_>> {
+pub(crate) fn chunks(mut data: &[u8]) -> io::Result<Chunks<'_>> {
     let mut chunks = Vec::new();
     while !data.is_empty() {
         if data.len() < 8 || chunks.len() >= 65_536 {
@@ -439,14 +439,14 @@ fn chunks(mut data: &[u8]) -> io::Result<Chunks<'_>> {
     Ok(chunks)
 }
 
-fn get<'a>(chunks: &Chunks<'a>, name: &[u8; 4]) -> Option<&'a [u8]> {
+pub(crate) fn get<'a>(chunks: &Chunks<'a>, name: &[u8; 4]) -> Option<&'a [u8]> {
     chunks
         .iter()
         .find(|(key, _)| key == name)
         .map(|(_, data)| *data)
 }
 
-fn required<'a>(chunks: &Chunks<'a>, name: &[u8; 4]) -> io::Result<&'a [u8]> {
+pub(crate) fn required<'a>(chunks: &Chunks<'a>, name: &[u8; 4]) -> io::Result<&'a [u8]> {
     get(chunks, name).ok_or_else(|| invalid("missing mandatory model chunk"))
 }
 
@@ -490,14 +490,14 @@ fn u16s(data: &[u8]) -> io::Result<Vec<u16>> {
         .collect())
 }
 
-fn u32_at(data: &[u8], offset: usize) -> u32 {
+pub(crate) fn u32_at(data: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap())
 }
-fn u16_at(data: &[u8], offset: usize) -> u16 {
+pub(crate) fn u16_at(data: &[u8], offset: usize) -> u16 {
     u16::from_le_bytes(data[offset..offset + 2].try_into().unwrap())
 }
 
-fn float(data: &[u8], offset: usize) -> io::Result<f32> {
+pub(crate) fn float(data: &[u8], offset: usize) -> io::Result<f32> {
     let value = f32::from_bits(u32_at(data, offset));
     if value.is_finite() {
         Ok(value)
@@ -519,7 +519,7 @@ fn uv(data: &[u8], offset: usize) -> io::Result<[f32; 2]> {
     Ok([float(data, offset)?, float(data, offset + 4)?])
 }
 
-fn invalid(message: &'static str) -> io::Error {
+pub(crate) fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 

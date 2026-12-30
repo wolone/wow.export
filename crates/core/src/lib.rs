@@ -3,6 +3,7 @@
 pub mod blp;
 pub mod mesh_export;
 pub mod model;
+pub mod terrain;
 
 use std::fs::File;
 use std::io::{self, Read};
@@ -159,3 +160,6 @@ mod tests {
         result
     }
 }
+pub mod terrain_liquid;
+pub mod terrain_scene;
+pub mod terrain_texture;
