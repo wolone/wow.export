@@ -16,6 +16,7 @@ fn tile_position(tile: Tile, cell: f32) -> (f32, f32) {
 fn format_label(format: MapExport) -> &'static str {
     match format {
         MapExport::Scene => "Export scene OBJ",
+        MapExport::Raw => "Export RAW tile files",
         MapExport::Height(HeightFormat::Gray8) => "Height PNG 8-bit",
         MapExport::Height(HeightFormat::Gray16) => "Height PNG 16-bit",
         MapExport::Height(HeightFormat::FloatRgba) => "Height FloatRGBA",
@@ -380,6 +381,7 @@ impl SourceView {
                                     div().flex().flex_wrap().justify_end().gap_2().children(
                                         [
                                             MapExport::Scene,
+                                            MapExport::Raw,
                                             MapExport::Height(HeightFormat::Gray8),
                                             MapExport::Height(HeightFormat::Gray16),
                                             MapExport::Height(HeightFormat::FloatRgba),

@@ -172,6 +172,10 @@ impl Language {
             "Global WMO: {0}" => "全局 WMO：{0}",
             "Export Global WMO" => "导出全局 WMO",
             "Export WMO Minimap" => "导出 WMO 小地图",
+            "Export RAW tile files" => "导出地形原始分块文件",
+            "Exported {0} tiles | Unavailable or skipped files: {1}" => {
+                "已导出 {0} 个瓦片 | 不可用或跳过的文件：{1}"
+            }
             "WMO minimap blocks: {0}/{1}" => "WMO 小地图分块：{0}/{1}",
             "Export WMO scene (OBJ + CSV)" => "导出 WMO 场景（OBJ + CSV）",
             "Exported {0} | Models: {1} | Placements: {2} | Skipped: {3} | Missing textures: {4}" => {

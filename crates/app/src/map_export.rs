@@ -29,7 +29,161 @@ pub struct MapTile {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MapExport {
     Scene,
+    Raw,
     Height(HeightFormat),
+}
+
+// Resolve ordinary named tile resources when MAID is absent or incomplete.
+pub fn fill_named_tiles(
+    wdt: &mut wow_export_core::terrain::Wdt,
+    name: Option<&str>,
+    mut resolve: impl FnMut(&str) -> Option<u32>,
+) {
+    let Some(prefix) = name
+        .and_then(|n| n.strip_suffix(".wdt"))
+        .filter(|n| n.to_ascii_lowercase().starts_with("world/maps/"))
+    else {
+        return;
+    };
+    for tile in &mut wdt.tiles {
+        let stem = format!("{prefix}_{}_{}", tile.x, tile.y);
+        for (id, suffix) in [
+            (&mut tile.root_adt, ".adt"),
+            (&mut tile.tex0_adt, "_tex0.adt"),
+            (&mut tile.obj0_adt, "_obj0.adt"),
+            (&mut tile.obj1_adt, "_obj1.adt"),
+            (&mut tile.lod_adt, "_lod.adt"),
+        ] {
+            if *id == 0 {
+                *id = resolve(&format!("{stem}{suffix}")).unwrap_or(0);
+            }
+        }
+    }
+}
+const AUX_SUFFIXES: [&str; 7] = [
+    "_lgt.wdt",
+    "_occ.wdt",
+    "_fogs.wdt",
+    "_mpv.wdt",
+    ".tex",
+    ".wdl",
+    ".pd4",
+];
+
+/// The original RAW mode exports WDT and split resources without interpreting
+/// them as geometry. Use safe local stems and preserve each byte exactly.
+pub fn export_raw_tiles(
+    directory: &Path,
+    tiles: &[MapTile],
+    map_name: Option<&str>,
+    overwrite: bool,
+    cancel: &AtomicBool,
+    mut read: impl FnMut(u32) -> io::Result<Vec<u8>>,
+) -> io::Result<(usize, usize)> {
+    let mut missing = 0;
+    let mut completed = 0;
+    let mut maps = BTreeMap::<u32, String>::new();
+    let map_stem = |id| {
+        map_name
+            .and_then(|name| name.rsplit(['/', '\\']).next())
+            .and_then(|name| name.strip_suffix(".wdt"))
+            .filter(|stem| {
+                !stem.is_empty()
+                    && stem
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+            })
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("map_{id}"))
+    };
+    let check = || {
+        if cancel.load(Ordering::Relaxed) {
+            Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "map RAW export cancelled",
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    for entry in tiles {
+        check()?;
+        if entry.map_id != 0 && !maps.contains_key(&entry.map_id) {
+            let stem = map_stem(entry.map_id);
+            match read(entry.map_id) {
+                Ok(bytes) => {
+                    if write_atomic(
+                        &directory.join(format!("{stem}.wdt")),
+                        overwrite,
+                        cancel,
+                        |file| file.write_all(&bytes),
+                    )
+                    .is_err()
+                    {
+                        missing += 1;
+                    }
+                    if let Ok(wdt) = wow_export_core::terrain::Wdt::parse(&bytes) {
+                        for (child, suffix) in wdt.auxiliary.into_iter().zip(AUX_SUFFIXES) {
+                            check()?;
+                            if child != 0
+                                && read(child)
+                                    .and_then(|bytes| {
+                                        write_atomic(
+                                            &directory.join(format!("{stem}{suffix}")),
+                                            overwrite,
+                                            cancel,
+                                            |file| file.write_all(&bytes),
+                                        )
+                                    })
+                                    .is_err()
+                            {
+                                missing += 1;
+                            }
+                        }
+                    }
+                }
+                Err(_) => missing += 1,
+            }
+            maps.insert(entry.map_id, stem);
+        }
+        let tile = entry.tile;
+        let stem = if entry.map_id == 0 {
+            format!("file_{}", tile.root_adt)
+        } else {
+            format!("{}_{}_{}", maps[&entry.map_id], tile.x, tile.y)
+        };
+        let mut root_written = false;
+        for (id, suffix) in [
+            (tile.root_adt, ".adt"),
+            (tile.tex0_adt, "_tex0.adt"),
+            (tile.obj0_adt, "_obj0.adt"),
+            (tile.obj1_adt, "_obj1.adt"),
+            (tile.lod_adt, "_lod.adt"),
+        ] {
+            check()?;
+            if id == 0 {
+                continue;
+            }
+            match read(id).and_then(|bytes| {
+                write_atomic(
+                    &directory.join(format!("{stem}{suffix}")),
+                    overwrite,
+                    cancel,
+                    |f| f.write_all(&bytes),
+                )
+            }) {
+                Ok(()) => {
+                    if suffix == ".adt" {
+                        root_written = true;
+                    }
+                }
+                Err(_) => missing += 1,
+            }
+        }
+        completed += usize::from(root_written);
+    }
+    check()?;
+    Ok((completed, missing))
 }
 
 pub fn export_tiles(
@@ -211,4 +365,52 @@ pub fn export_tiles(
         )?;
     }
     Ok((tiles.len(), missing))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn named_adt_fallback_preserves_maid_ids_and_orientation() {
+        let tile = Tile {
+            x: 2,
+            y: 3,
+            flags: 1,
+            root_adt: 0,
+            obj0_adt: 22,
+            obj1_adt: 0,
+            tex0_adt: 0,
+            lod_adt: 0,
+            map_texture: 0,
+            map_texture_normal: 0,
+            minimap_texture: 0,
+        };
+        let mut wdt = wow_export_core::terrain::Wdt {
+            flags: 0,
+            tiles: vec![tile],
+            global_wmo: None,
+            auxiliary: [0; 7],
+        };
+        fill_named_tiles(
+            &mut wdt,
+            Some("world/maps/Test/Test.wdt"),
+            |name| match name {
+                "world/maps/Test/Test_2_3.adt" => Some(10),
+                "world/maps/Test/Test_2_3_tex0.adt" => Some(11),
+                "world/maps/Test/Test_2_3_obj1.adt" => Some(12),
+                "world/maps/Test/Test_2_3_lod.adt" => Some(13),
+                _ => panic!("unexpected {name}"),
+            },
+        );
+        let tile = wdt.tiles[0];
+        assert_eq!(
+            (
+                tile.root_adt,
+                tile.tex0_adt,
+                tile.obj0_adt,
+                tile.obj1_adt,
+                tile.lod_adt
+            ),
+            (10, 11, 22, 12, 13)
+        );
+    }
 }

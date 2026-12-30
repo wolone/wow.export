@@ -210,6 +210,12 @@ impl SourceView {
                     .flex_wrap()
                     .gap_2()
                     .child(button(
+                        "map-raw-tiles",
+                        "Export RAW tile files",
+                        MapExport::Raw,
+                        cx,
+                    ))
+                    .child(button(
                         "map-scene",
                         "Export scene OBJ",
                         MapExport::Scene,
@@ -286,6 +292,18 @@ impl SourceView {
             cx.notify();
             return;
         }
+        let raw_name = tiles.first().and_then(|entry| {
+            self.map_entries
+                .as_ref()
+                .and_then(|entries| entries.get(&entry.map_id))
+                .map(|m| m.path.clone())
+                .or_else(|| {
+                    self.listfile
+                        .as_ref()
+                        .and_then(|l| l.name(entry.map_id))
+                        .map(str::to_owned)
+                })
+        });
         let locale = self.locale;
         let overwrite = self.overwrite;
         let token = Arc::new(AtomicBool::new(false));
@@ -315,9 +333,25 @@ impl SourceView {
             let result = match picked {
                 Ok(Some(path)) => {
                     cx.background_spawn(async move {
-                        map_export::export_tiles(&path, &tiles, format, overwrite, &token, |id| {
-                            build.read_file(id, locale, &token)
-                        })
+                        if format == MapExport::Raw {
+                            map_export::export_raw_tiles(
+                                &path,
+                                &tiles,
+                                raw_name.as_deref(),
+                                overwrite,
+                                &token,
+                                |id| build.read_file(id, locale, &token),
+                            )
+                        } else {
+                            map_export::export_tiles(
+                                &path,
+                                &tiles,
+                                format,
+                                overwrite,
+                                &token,
+                                |id| build.read_file(id, locale, &token),
+                            )
+                        }
                         .map(Some)
                         .map_err(|e| e.to_string())
                     })
@@ -332,7 +366,11 @@ impl SourceView {
                 match result {
                     Ok(Some((tiles, missing))) => {
                         view.export_status = Some(crate::i18n::Notice::new(
-                            "Exported {0} tiles | Missing textures/placements: {1}",
+                            if format == MapExport::Raw {
+                                "Exported {0} tiles | Unavailable or skipped files: {1}"
+                            } else {
+                                "Exported {0} tiles | Missing textures/placements: {1}"
+                            },
                             &[&tiles, &missing],
                         ))
                     }

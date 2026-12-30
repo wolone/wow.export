@@ -45,6 +45,7 @@ pub struct Wdt {
     pub flags: u32,
     pub tiles: Vec<Tile>,
     pub global_wmo: Option<GlobalWmo>,
+    pub auxiliary: [u32; 7],
 }
 
 impl Wdt {
@@ -120,6 +121,7 @@ impl Wdt {
             flags: u32_at(header, 0),
             tiles,
             global_wmo,
+            auxiliary: std::array::from_fn(|i| u32_at(header, 4 + i * 4)),
         })
     }
 }

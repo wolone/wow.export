@@ -754,6 +754,13 @@ impl SourceView {
                             |name| build.resolve_name(name, listfile.as_deref()),
                             |child| build.read_file(child, locale, &token),
                         );
+                        if let Some((map, _)) = asset.map.as_mut() {
+                            map_export::fill_named_tiles(
+                                map,
+                                asset.display_name.as_deref(),
+                                |name| build.resolve_name(name, listfile.as_deref()),
+                            );
+                        }
                         asset.map_tile = tile;
                         asset.character_model = character_model;
                         asset.character_race_entry = character_race_entry;
@@ -3168,6 +3175,7 @@ fn verify_source(
         let mut ribbon_step=0;
         let mut style_step=0;
         let mut map_step = 0;
+        let mut raw_map_step = 0;
         let mut minimap_step=0;
         let mut map_directory_step=0;
         let mut mpq_step=0;
@@ -3664,6 +3672,27 @@ fn verify_source(
                             let (wdt,_)=asset.map.as_ref().unwrap();let preview=asset.minimap.as_ref().unwrap();assert_eq!((preview.loaded,preview.missing,preview.next),(2,0,2));assert_eq!(preview.tile_pixel(wdt.tiles[0]),[10,20,230,255]);assert_eq!(preview.tile_pixel(wdt.tiles[1]),[10,20,230,255]);
                             if minimap_step==0{let ids=wdt.tiles.iter().map(|t|t.root_adt).collect::<Vec<_>>();for id in ids{view.toggle_map_tile(id,_cx);}view.export_minimap_tiles(Some(path.clone()),_cx);}else{for name in ["map03_02.png","map04_02.png"]{let image=image::open(path.join(name)).unwrap().to_rgba8();assert_eq!(image.dimensions(),(512,512));assert!(image.pixels().all(|p|p.0==[230,20,10,255]));}view.map_selected.clear();println!("MINIMAP SMOKE PASS: automatic MAID and original named path, original 512px selected PNG");}
                             minimap_step+=1;return false;
+                        }
+                        if view.installation.as_ref().is_some_and(|p|p.join("raw-map.fixture").is_file())&&raw_map_step<2{
+                            if raw_map_step==0{
+                                let (wdt,_)=asset.map.as_ref().unwrap();
+                                assert_eq!(wdt.auxiliary[0],52);
+                                assert_eq!((wdt.tiles[0].obj1_adt,wdt.tiles[0].lod_adt),(50,51));
+                                assert_eq!((wdt.tiles[1].root_adt,wdt.tiles[1].obj1_adt,wdt.tiles[1].lod_adt),(44,53,54));
+                                let ids=wdt.tiles.iter().map(|t|t.root_adt).collect::<Vec<_>>();
+                                for id in ids{view.toggle_map_tile(id,_cx);}
+                                view.export_map(MapExport::Raw,Some(path.clone()),_cx);
+                            }else{
+                                let cancel=std::sync::atomic::AtomicBool::new(false);
+                                let build=view.active_build.as_ref().unwrap();
+                                for (name,id) in [("asset.wdt",42),("asset_lgt.wdt",52),("asset_2_3.adt",43),("asset_2_4.adt",44),("asset_2_3_tex0.adt",45),("asset_2_4_tex0.adt",45),("asset_2_3_obj0.adt",47),("asset_2_4_obj0.adt",47),("asset_2_3_obj1.adt",50),("asset_2_3_lod.adt",51),("asset_2_4_obj1.adt",53),("asset_2_4_lod.adt",54)]{
+                                    assert_eq!(std::fs::read(path.join(name)).unwrap(),build.read_file(id,view.locale,&cancel).unwrap());
+                                }
+                                assert!(view.export_status.as_ref().unwrap().render(i18n::Language::English).contains("Unavailable or skipped files: 0"));
+                                view.map_selected.clear();
+                                println!("ADT RAW SMOKE PASS: MAID and named fallback, both split tiles, OBJ1/LOD, WDT auxiliary, byte-exact 12 files");
+                            }
+                            raw_map_step+=1;return false;
                         }
                         match map_step {
                             0 => {

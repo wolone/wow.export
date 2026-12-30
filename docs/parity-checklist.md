@@ -101,3 +101,5 @@
 - 全局 WMO 地图：WDT 读取 MODF/MWMO、保留原生位置/旋转/边界/组索引，允许仅 WMO 的地图无 MAIN；按 FileDataID 或真实名称解析，Maps 显示 WMO 根模型预览，导出实际 WMO ID 与 MODF 指定的附属组独立 OBJ/CSV，RAW 仍为原始 WDT。97 个测试、Clippy、6 资源 GPUI 验证无地形、真实模型预览、仅第二组 CSV 和 RAW；5 资源普通 WMO 回归通过。原版 WMO minimap 与遭遇标记仍待迁移。
 
 - WMO 小地图：实际 MOHD 内部 ID、MOGI 边界及 WMOMinimapTexture DB2 的 GroupNum/BlockX/BlockY/FileDataID，复用原版 2 px/单位、256 px 分块、Y 轴翻转、低层先合成及裁剪块左下锚定；限制画布和块数量，部分缺失保留其他有效块。Maps 显示小地图，无数据回退 3D，Models 提供 WMO 导出及附属组/角色装备控件；原分辨率 PNG + 世界坐标/原始 MODF JSON。98 个测试、Clippy、9 资源 GPUI 512px 精确合成和 PNG/JSON 验收，6/24 资源回归通过。遭遇标记、非整数像素亚像素细节及真实客户端仍待验收。
+
+- ADT 原版 RAW 分块：按 MAID FileDataID 优先、实际 Listfile 命名回退解析地形 root、TEX0、OBJ0、OBJ1、LOD；MPHD 中明确存在的 LGT/OCC/FOGS/MPV/TEX/WDL/PD4 与 WDT 本体仅导出一次，按安全文件名原字节保存，不需要先解析网格，遵守禁止覆盖。99 个测试、Clippy、13 资源 GPUI 验证第二瓦片命名回退、12 个 RAW 文件逐字节相等，并通过原 8 资源场景/高度/液体回归。真实客户端仍待验收。
