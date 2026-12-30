@@ -124,7 +124,29 @@ impl SourceView {
                                     .w_full()
                                     .h_full()
                                     .object_fit(ObjectFit::Contain),
-                            ),
+                            )
+                            .when_some(asset.atlas.as_ref(), |container, atlas| {
+                                container.children(atlas.regions.iter().map(|region| {
+                                    let sx = width / atlas.width as f32;
+                                    let sy = height / atlas.height as f32;
+                                    let name = region.name.clone();
+                                    div()
+                                        .id(("atlas-region", region.id as usize))
+                                        .absolute()
+                                        .left(px(region.left as f32 * sx))
+                                        .top(px(region.top as f32 * sy))
+                                        .w(px(region.width as f32 * sx))
+                                        .h(px(region.height as f32 * sy))
+                                        .border_1()
+                                        .border_color(rgb(0xd618c3))
+                                        .tooltip(move |_, cx| {
+                                            cx.new(|_| {
+                                                crate::texture_atlas_ui::AtlasTooltip(name.clone())
+                                            })
+                                            .into()
+                                        })
+                                }))
+                            }),
                     )
                     .child(div().absolute().bottom(px(35.)).left_0().flex().children(
                         channels.into_iter().map(|(bit, label)| {
@@ -192,6 +214,22 @@ impl SourceView {
                             },
                         )),
                     )
+                    .when(
+                        !matches!(self.active_build, Some(crate::sources::ActiveBuild::Mpq(_))),
+                        |row| {
+                            row.child(
+                                button("atlas-toggle", "Atlas Regions", asset.atlas.is_some())
+                                    .on_click(cx.listener(|view, _, _, cx| view.toggle_atlas(cx))),
+                            )
+                        },
+                    )
+                    .when(asset.atlas.is_some(), |row| {
+                        row.child(
+                            button("atlas-export", "Export Atlas Regions", true).on_click(
+                                cx.listener(|view, _, _, cx| view.export_atlas_regions(None, cx)),
+                            ),
+                        )
+                    })
                     .child(div().flex_1())
                     .child(
                         button("texture-export", texture_format(selected_format), true).on_click(

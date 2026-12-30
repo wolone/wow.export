@@ -17,6 +17,7 @@ mod preferences;
 mod schema_source;
 mod sources;
 mod tact_source;
+mod texture_atlas_ui;
 mod texture_ui;
 mod ui_nav;
 mod ui_source;
@@ -2835,6 +2836,7 @@ fn verify_source(
         let mut attempted_listfile = false;
         let mut attempted_search = false;
         let mut texture_step = 0;
+        let mut atlas_step = 0;
         let mut model_step = 0;
         let mut map_step = 0;
         let mut mpq_step=0;
@@ -2979,6 +2981,24 @@ fn verify_source(
                         let asset = view.inspected.as_ref().expect("inspected texture");
                         let texture = asset.texture.as_ref().expect("decoded texture preview");
                         let path = output.path();
+                        if view.installation.as_ref().is_some_and(|p|p.join("definitions/UiTextureAtlas.dbd").is_file()) && atlas_step < 4 {
+                            match atlas_step {
+                                0 => view.toggle_atlas(_cx),
+                                1 => { assert_eq!(asset.atlas.as_ref().unwrap().regions.len(),2); view.export_atlas_regions(Some(path.to_path_buf()),_cx); },
+                                2 => {
+                                    let left=image::open(path.join("1_left.png")).unwrap().to_rgba8();
+                                    let right=image::open(path.join("2_right.png")).unwrap().to_rgba8();
+                                    assert_eq!(left.as_raw(), &[3,2,1,4]); assert_eq!(right.as_raw(), &[7,6,5,8]);
+                                    view.texture_export_format=ExportFormat::Webp; view.export_atlas_regions(Some(path.to_path_buf()),_cx);
+                                },
+                                _ => {
+                                    let right=image::open(path.join("2_right.webp")).unwrap().to_rgba8(); assert_eq!(right.as_raw(), &[7,6,5,8]);
+                                    view.texture_export_format=ExportFormat::Png; view.toggle_atlas(_cx);
+                                    println!("ATLAS SMOKE PASS: automatic DB2 metadata and exact PNG/WebP crops");
+                                }
+                            }
+                            atlas_step+=1;return false;
+                        }
                         match texture_step {
                             0 => {
                                 assert_eq!((texture.width, texture.height, texture.mips), (2, 1, 2));

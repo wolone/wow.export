@@ -8,6 +8,7 @@ pub mod mesh_export;
 pub mod model;
 pub mod table_data;
 pub mod terrain;
+pub mod texture_atlas;
 pub mod wdc;
 
 use std::fs::File;

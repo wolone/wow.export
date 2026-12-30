@@ -87,6 +87,13 @@ impl Language {
             "Import DBD" => "导入 DBD",
             "Copy text" => "复制文本",
             "Mip -" => "上一 Mip",
+            "Atlas Regions" => "图集区域",
+            "Export Atlas Regions" => "导出图集区域",
+            "Select atlas export directory" => "选择图集导出目录",
+            "Exported {0} atlas regions" => "已导出 {0} 个图集区域",
+            "Load a CASC listfile before viewing atlas regions" => {
+                "查看图集区域前请加载 CASC Listfile"
+            }
             "Mip +" => "下一 Mip",
             "Back to sources" => "返回资源来源",
             "Game data locale" => "游戏资源语言",
