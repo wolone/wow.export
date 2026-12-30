@@ -55,6 +55,10 @@ impl SourceView {
             return;
         }
         let model_id = asset.id;
+        let generated = asset
+            .generated_textures
+            .get(&id)
+            .map(|texture| texture.bytes.clone());
         let Some(build) = self.active_build.clone() else {
             return;
         };
@@ -68,9 +72,12 @@ impl SourceView {
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    build
-                        .read_file(id, locale, &token)
-                        .and_then(|bytes| Texture::decode(&bytes, 0, 15))
+                    match generated {
+                        Some(bytes) => Texture::decode(&bytes, 0, 15),
+                        None => build
+                            .read_file(id, locale, &token)
+                            .and_then(|bytes| Texture::decode(&bytes, 0, 15)),
+                    }
                 })
                 .await;
             this.update(cx, |view, cx| {
@@ -113,12 +120,20 @@ impl SourceView {
             return;
         };
         let id = *id;
+        let generated = self
+            .inspected
+            .as_ref()
+            .and_then(|asset| asset.generated_textures.get(&id))
+            .map(|texture| (texture.texture_type, texture.bytes.clone()));
         let Some(build) = self.active_build.clone() else {
             return;
         };
         let locale = self.locale;
         let overwrite = self.overwrite;
-        let suggested = format!("texture_{id}.png");
+        let suggested = generated.as_ref().map_or_else(
+            || format!("texture_{id}.png"),
+            |(kind, _)| format!("skin_type_{kind}.png"),
+        );
         let receiver = path.is_none().then(|| {
             let dir = std::env::var_os("USERPROFILE")
                 .map(PathBuf::from)
@@ -145,7 +160,10 @@ impl SourceView {
             let result = match picked {
                 Ok(Some(path)) => cx
                     .background_spawn(async move {
-                        let bytes = build.read_file(id, locale, &token)?;
+                        let bytes = match generated {
+                            Some((_, bytes)) => (*bytes).clone(),
+                            None => build.read_file(id, locale, &token)?,
+                        };
                         assets::export(
                             &path,
                             &bytes,
@@ -377,7 +395,8 @@ impl SourceView {
                                                             .bg(rgb(0x111820))
                                                             .text_center()
                                                             .child(format!(
-                                                                "#{id} | {} x {}",
+                                                                "{} | {} x {}",
+                                                                asset.generated_textures.get(id).map_or_else(||format!("#{id}"),|texture|self.fmt("Generated skin type {0}",&[&texture.texture_type])),
                                                                 texture.width, texture.height
                                                             )),
                                                     )
@@ -405,12 +424,7 @@ impl SourceView {
                                                 .children(asset.ribbon.iter().map(
                                                     |(id, image)| {
                                                         let id = *id;
-                                                        let label = self
-                                                            .listfile
-                                                            .as_ref()
-                                                            .and_then(|l| l.name(id))
-                                                            .map(str::to_owned)
-                                                            .unwrap_or_else(|| format!("#{id}"));
+                                                        let label = asset.generated_textures.get(&id).map_or_else(||self.listfile.as_ref().and_then(|l|l.name(id)).map(str::to_owned).unwrap_or_else(||format!("#{id}")),|texture|self.fmt("Generated skin type {0}",&[&texture.texture_type]));
                                                         div()
                                                             .id(("model-ribbon", id as usize))
                                                             .role(Role::Button)

@@ -143,6 +143,19 @@ impl M2 {
             }
         }
     }
+    pub fn has_texture_type(&self, kind: u32) -> bool {
+        self.texture_types.contains(&kind)
+    }
+    /// Bind generated skin textures only to the two composite skin types.
+    pub fn set_skin_textures(&mut self, textures: &std::collections::BTreeMap<u32, u32>) {
+        for (&kind, id) in self.texture_types.iter().zip(&mut self.texture_ids) {
+            if matches!(kind, 1 | 8)
+                && let Some(&replacement) = textures.get(&kind).filter(|&&value| value != 0)
+            {
+                *id = replacement;
+            }
+        }
+    }
     /// Apply one verified equipment texture to the first replaceable slot
     /// as the original attachment renderer does with a single texture ID.
     pub fn set_equipment_texture(&mut self, texture: u32) {

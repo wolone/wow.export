@@ -2,6 +2,7 @@
 
 pub mod blp;
 pub mod catalog;
+pub mod character_skin;
 pub mod customization;
 pub mod dbd;
 pub mod mesh_export;

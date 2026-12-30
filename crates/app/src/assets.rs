@@ -111,11 +111,18 @@ fn inspect_data(bytes: &[u8]) -> io::Result<Option<DataPreview>> {
     Ok(None)
 }
 
+/// This key is local to a generated preview and never a game FileDataID.
+pub struct GeneratedTexture {
+    pub texture_type: u32,
+    pub bytes: Arc<Vec<u8>>,
+}
 pub struct Asset {
     pub id: u32,
     pub display_name: Option<String>,
     pub character_model: Option<u32>,
     pub character_direct: std::collections::BTreeMap<u32, u32>,
+    pub character_skin_layers: Vec<wow_export_core::character_skin::SkinLayer>,
+    pub generated_textures: Arc<std::collections::BTreeMap<u32, GeneratedTexture>>,
     pub npc_display: Option<u32>,
     pub npc_base: Option<ModelPreview>,
     pub bytes: Arc<Vec<u8>>,
@@ -243,6 +250,8 @@ impl Asset {
             display_name: name.map(str::to_owned),
             character_model: None,
             character_direct: Default::default(),
+            character_skin_layers: Default::default(),
+            generated_textures: Default::default(),
             npc_display: None,
             npc_base: None,
             bytes: Arc::new(bytes),

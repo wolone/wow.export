@@ -9,8 +9,8 @@ use std::{
 };
 use wow_export_core::{
     customization::{
-        NpcBinding, active_direct_materials, hidden_groups, load_options, npc_equipment_models,
-        npc_equipment_targets,
+        NpcBinding, active_direct_materials, active_skin_layers, hidden_groups, load_options,
+        npc_equipment_models, npc_equipment_targets,
     },
     model::{M2, Mesh, Rig, attachment_points},
 };
@@ -344,6 +344,7 @@ impl SourceView {
             .iter()
             .flat_map(|choice| choice.geosets.iter().copied())
             .collect();
+        let layers = active_skin_layers(active.iter().copied());
         let textures = active_direct_materials(active);
         let Some(asset) = self.inspected.as_mut() else {
             return;
@@ -356,7 +357,7 @@ impl SourceView {
             targets,
         ));
         let (yaw, zoom, pose, options) = (model.yaw, model.zoom, model.pose, model.options);
-        if asset.character_direct == textures {
+        if asset.character_direct == textures && asset.character_skin_layers == layers {
             model.hidden = hidden;
             self.render_model(yaw, zoom, pose, cx);
             return;
@@ -368,6 +369,7 @@ impl SourceView {
         let id = asset.id;
         let bytes = asset.bytes.clone();
         let rig = model.mesh.rig.clone();
+        let resource_ids = self.resource_ids.clone();
         let locale = self.locale;
         let token = Arc::new(AtomicBool::new(false));
         self.cancel_token = Some(token.clone());
@@ -381,19 +383,66 @@ impl SourceView {
                     let read = |id| build.read_file(id, locale, &token);
                     let mut source = M2::parse(&bytes)?;
                     source.set_direct_textures(&textures);
+                    let mut generated = std::collections::BTreeMap::new();
+                    let mut skin_ids = std::collections::BTreeMap::new();
+                    let mut skin_previews = std::collections::BTreeMap::new();
+                    let visible_layers: Vec<_> = layers
+                        .iter()
+                        .copied()
+                        .filter(|layer| source.has_texture_type(layer.texture_type))
+                        .collect();
+                    for (texture_type, image) in
+                        wow_export_core::character_skin::compose(&visible_layers, read)?
+                    {
+                        // Generated textures live only in this preview.
+                        let key = (0..1024)
+                            .map(|offset| u32::MAX - texture_type - offset)
+                            .find(|id| {
+                                !resource_ids.contains(id)
+                                    && !source.texture_ids.contains(id)
+                                    && !generated.contains_key(id)
+                            })
+                            .ok_or_else(|| {
+                                io::Error::other("no free local generated texture key")
+                            })?;
+                        let preview = if image.width().max(image.height()) > 256 {
+                            image::imageops::thumbnail(&image, 256, 256)
+                        } else {
+                            image.clone()
+                        };
+                        skin_previews.insert(key, preview);
+                        skin_ids.insert(texture_type, key);
+                        generated.insert(
+                            key,
+                            crate::assets::GeneratedTexture {
+                                texture_type,
+                                bytes: Arc::new(wow_export_core::character_skin::generated_blp(
+                                    &image,
+                                )?),
+                            },
+                        );
+                    }
+                    source.set_skin_textures(&skin_ids);
                     source.rig = rig;
                     let mesh = source.mesh(&read(source.skin_ids[0])?)?;
-                    let mut preview = crate::ModelPreview::with_textures(Arc::new(mesh), read);
+                    let mut preview = crate::ModelPreview::with_textures(Arc::new(mesh), |id| {
+                        if let Some(texture) = generated.get(&id) {
+                            Ok((*texture.bytes).clone())
+                        } else {
+                            read(id)
+                        }
+                    });
+                    Arc::make_mut(&mut preview.textures).extend(skin_previews);
                     preview.hidden = hidden;
                     preview.options = options;
-                    Ok::<_, io::Error>((preview, textures))
+                    Ok::<_, io::Error>((preview, textures, layers, Arc::new(generated)))
                 })
                 .await;
             this.update(cx, |view, cx| {
                 view.loading = false;
                 view.cancel_token = None;
                 match result {
-                    Ok((preview, textures)) => {
+                    Ok((preview, textures, layers, generated)) => {
                         if let Some(asset) = view.inspected.as_mut().filter(|asset| asset.id == id)
                         {
                             view.retired_images.extend(
@@ -411,6 +460,8 @@ impl SourceView {
                                 view.retired_images.push(old.image);
                             }
                             asset.character_direct = textures;
+                            asset.character_skin_layers = layers;
+                            asset.generated_textures = generated;
                             view.render_model(yaw, zoom, pose, cx);
                         }
                     }
@@ -432,7 +483,7 @@ impl SourceView {
             .child(div().id("character-options").role(Role::Button).cursor_pointer().child(self.t("Load character customization options"))
                 .on_click(cx.listener(|v,_,_,cx|v.load_character_options(cx))))
             .when(count>0,|panel|panel
-                .child(div().text_sm().child(self.t("Geosets and direct replaceable textures follow selected choices. Body skin composition and character equipment are not applied.")))
+                .child(div().text_sm().child(self.t("Geosets, direct textures and supported skin layers follow selected choices. Character equipment is not applied.")))
                 .child(div().flex().gap_2().child(self.fmt("Options {0}/{1}", &[&(page+1),&pages]))
                     .child(div().id("character-prev").role(Role::Button).cursor_pointer().child(self.t("Previous")).on_click(cx.listener(move|v,_,_,cx|{v.character_page=page.saturating_sub(1);cx.notify();})))
                     .child(div().id("character-next").role(Role::Button).cursor_pointer().child(self.t("Next")).on_click(cx.listener(move|v,_,_,cx|{v.character_page=(page+1).min(pages-1);cx.notify();}))))

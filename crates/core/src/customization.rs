@@ -1,4 +1,4 @@
-use crate::catalog::Table;
+use crate::{catalog::Table, character_skin::SkinLayer};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -10,6 +10,7 @@ pub struct Choice {
     pub name: String,
     pub geosets: Vec<u32>,
     pub materials: Vec<DirectMaterial>,
+    pub skin_layers: Vec<SkinLayer>,
     pub material_gate: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,7 +21,10 @@ pub struct DirectMaterial {
 }
 impl Choice {
     pub fn supported(&self) -> bool {
-        !self.geosets.is_empty() || !self.materials.is_empty() || self.material_gate
+        !self.geosets.is_empty()
+            || !self.materials.is_empty()
+            || !self.skin_layers.is_empty()
+            || self.material_gate
     }
 }
 
@@ -40,6 +44,16 @@ pub fn active_direct_materials<'a>(
         .map(|material| (material.texture_type, material.file_id))
         .collect()
 }
+pub fn active_skin_layers<'a>(choices: impl IntoIterator<Item = &'a Choice>) -> Vec<SkinLayer> {
+    let choices: Vec<_> = choices.into_iter().collect();
+    let active: BTreeSet<_> = choices.iter().map(|choice| choice.id).collect();
+    choices
+        .into_iter()
+        .flat_map(|choice| &choice.skin_layers)
+        .filter(|layer| layer.related_choice == 0 || active.contains(&layer.related_choice))
+        .copied()
+        .collect()
+}
 #[derive(Clone, Debug)]
 pub struct OptionGroup {
     pub name: String,
@@ -54,15 +68,20 @@ fn name(row: &[String], index: usize, prefix: &str, id: u32) -> String {
         .cloned()
         .unwrap_or_else(|| format!("{prefix} {id}"))
 }
-/// Resolve geometry choices and supported direct texture materials, keeping
-/// body-skin composite types 1 and 8 for their own appearance pipeline.
-fn direct_materials(
+type ChoiceMaterials = (
+    BTreeMap<u32, Vec<DirectMaterial>>,
+    BTreeMap<u32, Vec<SkinLayer>>,
+);
+
+/// Resolve both direct textures and body-skin layers through the original
+/// layout, texture target and material resource tables.
+fn appearance_materials(
     model: u32,
     elements: &Table,
     load: &mut impl FnMut(&str, &[&str]) -> io::Result<Table>,
-) -> io::Result<BTreeMap<u32, Vec<DirectMaterial>>> {
+) -> io::Result<ChoiceMaterials> {
     if !elements.values().any(|row| number(row, 3) != 0) {
-        return Ok(BTreeMap::new());
+        return Ok(Default::default());
     }
     let models = load("ChrModel", &["CharComponentTextureLayoutID"])?;
     let Some(layout) = models
@@ -70,31 +89,26 @@ fn direct_materials(
         .map(|row| number(row, 0))
         .filter(|&id| id != 0)
     else {
-        return Ok(BTreeMap::new());
+        return Ok(Default::default());
     };
     let materials = load(
         "ChrCustomizationMaterial",
         &["ChrModelTextureTargetID", "MaterialResourcesID"],
     )?;
-    let layers = load(
-        "ChrModelTextureLayer",
-        &[
-            "CharComponentTextureLayoutsID",
-            "ChrModelTextureTargetID",
-            "TextureType",
-        ],
-    )?;
+    let layer_fields = [
+        "CharComponentTextureLayoutsID",
+        "ChrModelTextureTargetID",
+        "TextureType",
+        "BlendMode",
+        "TextureSectionTypeBitMask",
+    ];
+    let layers = load("ChrModelTextureLayer", &layer_fields)
+        .or_else(|_| load("ChrModelTextureLayer", &layer_fields[..3]))?;
     let textures = load("TextureFileData", &["MaterialResourcesID", "UsageType"])?;
-    let layer_types: BTreeMap<_, _> = layers
+    let layer_by_target: BTreeMap<_, _> = layers
         .values()
         .filter(|row| number(row, 0) == layout)
-        .filter_map(|row| {
-            Some((
-                row.get(1)?.split(',').next()?.parse::<u32>().ok()?,
-                number(row, 2),
-            ))
-        })
-        .filter(|(_, kind)| !matches!(*kind, 0 | 1 | 8))
+        .filter_map(|row| Some((row.get(1)?.split(',').next()?.parse::<u32>().ok()?, row)))
         .collect();
     let mut texture_by_material = BTreeMap::new();
     let mut ambiguous = BTreeSet::new();
@@ -108,33 +122,110 @@ fn direct_materials(
             }
         }
     }
-    let mut result: BTreeMap<u32, Vec<DirectMaterial>> = BTreeMap::new();
+    let has_skin = layer_by_target
+        .values()
+        .any(|row| row.len() >= 5 && matches!(number(row, 2), 1 | 8));
+    let canvases = if has_skin {
+        load(
+            "ChrModelMaterial",
+            &[
+                "CharComponentTextureLayoutsID",
+                "TextureType",
+                "Width",
+                "Height",
+            ],
+        )
+        .unwrap_or_default()
+    } else {
+        Table::new()
+    };
+    let sections = if has_skin {
+        load(
+            "CharComponentTextureSections",
+            &[
+                "CharComponentTextureLayoutID",
+                "SectionType",
+                "X",
+                "Y",
+                "Width",
+                "Height",
+            ],
+        )
+        .unwrap_or_default()
+    } else {
+        Table::new()
+    };
+    let mut direct = BTreeMap::<u32, Vec<DirectMaterial>>::new();
+    let mut skin = BTreeMap::<u32, Vec<SkinLayer>>::new();
     for row in elements.values() {
         let Some(material) = materials.get(&number(row, 3)) else {
             continue;
         };
-        let resource = number(material, 1);
-        let Some(&texture_type) = layer_types.get(&number(material, 0)) else {
+        let target = number(material, 0);
+        let Some(layer) = layer_by_target.get(&target) else {
             continue;
         };
+        let texture_type = number(layer, 2);
+        let resource = number(material, 1);
         let Some(&file_id) = texture_by_material
             .get(&resource)
             .filter(|_| !ambiguous.contains(&resource))
         else {
             continue;
         };
-        result
-            .entry(number(row, 0))
-            .or_default()
-            .push(DirectMaterial {
-                related_choice: number(row, 2),
+        let choice = number(row, 0);
+        let related_choice = number(row, 2);
+        if !matches!(texture_type, 0 | 1 | 8) {
+            direct.entry(choice).or_default().push(DirectMaterial {
+                related_choice,
                 texture_type,
                 file_id,
             });
+        } else if matches!(texture_type, 1 | 8) && layer.len() >= 5 {
+            let Some(material) = canvases
+                .values()
+                .find(|row| number(row, 0) == layout && number(row, 1) == texture_type)
+            else {
+                continue;
+            };
+            let canvas = [number(material, 2), number(material, 3)];
+            let Some(mask) = layer.get(4).and_then(|value| {
+                value
+                    .parse::<u32>()
+                    .ok()
+                    .or_else(|| value.parse::<i32>().ok().map(|n| n as u32))
+            }) else {
+                continue;
+            };
+            let rect = if mask == u32::MAX {
+                [0, 0, canvas[0], canvas[1]]
+            } else {
+                let Some(section) = sections.values().find(|row| {
+                    let section = number(row, 1);
+                    number(row, 0) == layout && section < 32 && mask & (1 << section) != 0
+                }) else {
+                    continue;
+                };
+                [
+                    number(section, 2),
+                    number(section, 3),
+                    number(section, 4),
+                    number(section, 5),
+                ]
+            };
+            skin.entry(choice).or_default().push(SkinLayer {
+                related_choice,
+                target,
+                texture_type,
+                file_id,
+                canvas,
+                rect,
+                blend: number(layer, 3),
+            });
+        }
     }
-    Ok(result)
+    Ok((direct, skin))
 }
-
 pub fn load_options(
     model: u32,
     mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
@@ -167,11 +258,18 @@ pub fn load_options(
             ],
         )
     })?;
-    let mut materials = direct_materials(model, &elements, &mut load).unwrap_or_default();
+    let (mut materials, mut skin_layers) =
+        appearance_materials(model, &elements, &mut load).unwrap_or_default();
     let gate_ids: BTreeSet<_> = materials
         .values()
         .flatten()
         .map(|material| material.related_choice)
+        .chain(
+            skin_layers
+                .values()
+                .flatten()
+                .map(|layer| layer.related_choice),
+        )
         .filter(|&id| id != 0)
         .collect();
     let mut targets: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
@@ -197,6 +295,7 @@ pub fn load_options(
             Choice {
                 id,
                 materials: materials.remove(&id).unwrap_or_default(),
+                skin_layers: skin_layers.remove(&id).unwrap_or_default(),
                 material_gate: gate_ids.contains(&id),
                 name: name(&row, 1, "Choice", id),
                 geosets: targets
@@ -556,6 +655,49 @@ pub fn hidden_groups(
 mod tests {
     use super::*;
 
+    #[test]
+    fn skin_materials_follow_layout_canvas_section_and_related_choice() {
+        let options = load_options(7, |table, _| {
+            Ok(match table {
+                "ChrModel" => Table::from([row(7, &["71"])]),
+                "ChrCustomizationOption" => {
+                    Table::from([row(1, &["7", "Base", "0"]), row(2, &["7", "Patch", "1"])])
+                }
+                "ChrCustomizationChoice" => {
+                    Table::from([row(3, &["1", "Skin", "0"]), row(4, &["2", "Mark", "0"])])
+                }
+                "ChrCustomizationGeoset" => Table::new(),
+                "ChrCustomizationElement" => Table::from([
+                    row(1, &["3", "0", "0", "11"]),
+                    row(2, &["4", "0", "3", "12"]),
+                ]),
+                "ChrCustomizationMaterial" => {
+                    Table::from([row(11, &["81", "91"]), row(12, &["82", "92"])])
+                }
+                "ChrModelTextureLayer" => Table::from([
+                    row(1, &["71", "81,0", "1", "1", "-1"]),
+                    row(2, &["71", "82,0", "1", "9", "4"]),
+                ]),
+                "ChrModelMaterial" => Table::from([row(1, &["71", "1", "2", "1"])]),
+                "CharComponentTextureSections" => {
+                    Table::from([row(1, &["71", "2", "1", "0", "1", "1"])])
+                }
+                "TextureFileData" => Table::from([row(42, &["91", "0"]), row(43, &["92", "0"])]),
+                _ => unreachable!(),
+            })
+        })
+        .unwrap();
+        let base = &options[0].choices[0];
+        let patch = &options[1].choices[0];
+        assert!(base.supported() && patch.supported());
+        assert!(active_skin_layers([patch]).is_empty());
+        let layers = active_skin_layers([base, patch]);
+        assert_eq!(layers.len(), 2);
+        assert_eq!(layers[0].rect, [0, 0, 2, 1]);
+        assert_eq!(layers[1].rect, [1, 0, 1, 1]);
+        assert_eq!(layers[1].blend, 9);
+        assert_eq!(layers[1].file_id, 43);
+    }
     #[test]
     fn direct_materials_require_related_choice_and_exclude_composite_skin() {
         let options = load_options(7, |table, _| {

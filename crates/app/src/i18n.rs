@@ -151,9 +151,10 @@ impl Language {
             "Items" => "物品",
             "Item sets" => "物品套装",
             "Decor" => "装饰",
+            "Generated skin type {0}" => "生成的皮肤类型 {0}",
             "Load character customization options" => "加载角色自定义选项",
-            "Geosets and direct replaceable textures follow selected choices. Body skin composition and character equipment are not applied." => {
-                "几何组和直接替换纹理随已选选项更新，尚未应用身体皮肤合成及角色装备。"
+            "Geosets, direct textures and supported skin layers follow selected choices. Character equipment is not applied." => {
+                "几何组、直接纹理和受支持的皮肤图层随所选选项更新，尚未应用角色装备。"
             }
             "Select local WoWDBDefs directory" => "选择本地 WoWDBDefs 目录",
             "Select matching local DBD schema" => "选择匹配的本地 DBD 定义",
