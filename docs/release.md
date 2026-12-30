@@ -20,3 +20,8 @@ Omit -Offline for a first build. The script builds the locked release, copies th
 ## Validation and known limits
 
 See roadmap.md for the current implementation and tested synthetic fixture scope. Real client version parity, Blender/UE imports, GPU material/shader parity, full character customization, older format variants, built-in media decoding and installer/updater compatibility remain unverified or incomplete. External distribution needs a review of third-party license notices and actual installation compatibility.
+
+## Verified development candidate
+
+The local package for commit 50a4d404 was built on 2026-12-30 with Rust 1.100.1. The archive SHA-256 is c98be324cbd44088b98d491a68635bbc2e2b938acbcfc26cc646723ac9cbb66e. The executable is 19,109,888 bytes. All ten synthetic release smoke runs completed successfully, including maps, texture batch retry, MPQ, database, install manifest, models, skeletal animations and encrypted CASC. There were 55 passing workspace tests.
+The extracted archive includes a dependency inventory and 393 packages' available root license files; fourteen cached packages lack root license text. This is an unsigned local development candidate, not a reviewed public distribution.

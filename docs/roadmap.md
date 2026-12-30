@@ -100,3 +100,7 @@ M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立
 
 - 独立本地配置位于 LOCALAPPDATA/wow.export-rust/preferences.json，使用有界 JSON 读取和原子保存最近有效的本地安装目录、DBD 目录；显式点击打开最近目录，不自动访问源、持久化 TACT 密钥或覆盖标志。所有 smoke 禁用配置读写。55 项 workspace tests、fmt/check/Clippy 通过。
 - Windows x64 便携式发布脚本 scripts/package-rust.ps1、docs/release.md 及 rust CI artifact 配置已准备：锁定 release、构建版本/提交、项目与依赖许可证文件、ZIP 及 SHA256；仍待实际 release 构建和压缩包启动验收，不发布或签名。
+- Release 实际编译成功（15m15s，Rust 1.100.1，Windows x64）；本地候选包 target/dist/wow-export-rust-0.1.0-win-x64-50a4d404.zip，8,933,817 bytes，exe 19,109,888 bytes。ZIP SHA256 c98be324cbd44088b98d491a68635bbc2e2b938acbcfc26cc646723ac9cbb66e，exe SHA256 a3e6c40e9aa475dd45071c76b5cc7d64152cf247e6a48346ab56c1ec1d015b94，解压后校验一致。
+- 包内 exe 实际运行 10 类合成 smoke：源选择、M2/WMO 贴图与组选择导出、内部及外部 AFID 骨骼动画、DB2 模型目录、安装清单、12 文件 MPQ 与稀疏 DB2、WDT/ADT 地图、BLP mip/批量重试、TACT 加密源，全部退出 0。55 项 workspace tests / Clippy 已通过。
+- 归档收录 393 个依赖包的根许可证/notice 目录；14 个 Cargo 缓存包不含根许可证文本，已在 THIRD-PARTY.md 指名，外部分发须补齐审查。无任何真实客户端/Blender/UE 实机等价验证、签名或发布。
+- M7 本地便携发布候选通过，保留后续完整功能、真实数据与外部分发验收；继续开发角色定制、装备及其他未迁移细节。
