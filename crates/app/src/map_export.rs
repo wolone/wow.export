@@ -311,7 +311,10 @@ pub fn export_tiles(
         })?;
         if let Some(liquid) = liquids(&bytes, &terrain)? {
             write_atomic(
-                &folder.join(format!("{stem}_LiquidInformation.json")),
+                &folder.join(format!(
+                    "liquid_{}.json",
+                    stem.strip_prefix("adt_").unwrap_or(&stem)
+                )),
                 overwrite,
                 cancel,
                 |f| f.write_all(liquid.to_string().as_bytes()),

@@ -9,6 +9,7 @@ from collections import defaultdict
 from math import radians
 from mathutils import Quaternion
 from .animation_processor import process_texture_transform
+from .rust_compat import RUST_OBJ_HEADER, scoped_material, scoped_image, liquid_path
 
 IS_B40 = bpy.app.version >= (4, 0, 0)
 
@@ -851,8 +852,7 @@ def detectTextureMode(materials):
 
 
 def loadImage(textureLocation):
-    imageName, imageExt = os.path.splitext(os.path.basename(textureLocation))
-    imageName = normalizeName(imageName)
+    imageName = normalizeName(scoped_image(textureLocation))
 
     if not imageName in bpy.data.images:
         loadedImage = bpy.data.images.load(textureLocation)
@@ -1817,6 +1817,8 @@ def importWoWOBJ(objectFile, givenParent = None, settings = None):
     matBlendModes = defaultdict(list)
     meshIndex = -1
     with open(objectFile, 'rb') as f:
+        rust_obj = f.readline().rstrip() == RUST_OBJ_HEADER
+        f.seek(0)
         for line in f:
             line_split = line.split()
             if not line_split:
@@ -1861,7 +1863,8 @@ def importWoWOBJ(objectFile, givenParent = None, settings = None):
                         # Fallback: use mesh index if name parsing fails
                         json_info['meshToSkinSection'][meshIndex] = meshIndex
             elif line_start == b'usemtl':
-                materialName = normalizeName(line_split[1].decode('utf-8'))
+                raw_name = line_split[1].decode('utf-8')
+                materialName = normalizeName(scoped_material(objectFile, raw_name) if rust_obj else raw_name)
 
                 if settings.useAlpha:
                     blendingMode = None
@@ -1897,7 +1900,7 @@ def importWoWOBJ(objectFile, givenParent = None, settings = None):
                 line_start = line_split[0]
 
                 if line_start == 'newmtl':
-                    matname = normalizeName(line_split[1])
+                    matname = normalizeName(scoped_material(objectFile, line_split[1]) if rust_obj else line_split[1])
                 elif line_start == 'map_Kd':
                     matfile = line_split[1]
                     materials[matname] = os.path.join(baseDir, matfile)
@@ -2094,10 +2097,7 @@ def importWoWOBJ(objectFile, givenParent = None, settings = None):
 
     ## Import liquids
     if settings.importLiquid:
-        baseDir, fileName = os.path.split(objectFile)
-        baseName = fileName[:fileName.rfind('.')]
-        tileID = baseName.replace('adt_', '') if baseName.startswith('adt_') else baseName
-        liquidPath = os.path.join(baseDir, f'liquid_{tileID}.json')
+        liquidPath = liquid_path(objectFile)
         print(f'Checking for liquid file: {liquidPath}')
         if os.path.exists(liquidPath):
             print(f'Liquid file found! Importing liquid data from {liquidPath}')

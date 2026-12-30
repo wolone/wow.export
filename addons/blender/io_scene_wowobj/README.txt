@@ -11,3 +11,6 @@ MANUAL INSTALLATION:
 3. If you are UPDATING the add-on, make sure to delete the __pycache__ directory found inside io_scene_wowobj.
 4. Restart Blender.
 5. Ensure the add-on is enabled in Edit -> Preferences -> Add-ons
+
+RUST PORTABLE BUILD:
+Use the bundled wow-export-blender-addon.zip with Blender Preferences > Add-ons > Install from Disk, then enable the add-on. Restart Blender after updating. Rust terrain layout CSV, nested WMO layouts and liquid JSON are supported; actual Blender runtime testing requires a local Blender installation.

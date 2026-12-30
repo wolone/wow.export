@@ -32,6 +32,12 @@ try {
     Copy-Item -LiteralPath $exe -Destination $stage
     Copy-Item -LiteralPath "LICENSE" -Destination $stage
     Copy-Item -LiteralPath "docs/release.md" -Destination (Join-Path $stage "README.md")
+    # Ship the original Blender add-on as a conventional installable ZIP.
+    $addon = New-Item -ItemType Directory -Path (Join-Path $stage "io_scene_wowobj")
+    foreach ($file in @("__init__.py","animation_processor.py","import_wowobj.py","rust_compat.py","logo.png","README.txt")) {
+        Copy-Item -LiteralPath (Join-Path "addons/blender/io_scene_wowobj" $file) -Destination $addon.FullName
+    }
+    Compress-Archive -LiteralPath $addon.FullName -DestinationPath (Join-Path $stage "wow-export-blender-addon.zip")
     $notices = New-Item -ItemType Directory -Path (Join-Path $stage "licenses")
     $lines = @("# Third-party dependency inventory", "", "Cargo metadata for the Windows x64 target, including build/test dependencies.", "")
     foreach ($dep in ($metadata.packages | Where-Object source | Sort-Object name,version)) {

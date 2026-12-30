@@ -105,3 +105,5 @@
 - ADT 原版 RAW 分块：按 MAID FileDataID 优先、实际 Listfile 命名回退解析地形 root、TEX0、OBJ0、OBJ1、LOD；MPHD 中明确存在的 LGT/OCC/FOGS/MPV/TEX/WDL/PD4 与 WDT 本体仅导出一次，按安全文件名原字节保存，不需要先解析网格，遵守禁止覆盖。99 个测试、Clippy、13 资源 GPUI 验证第二瓦片命名回退、12 个 RAW 文件逐字节相等，并通过原 8 资源场景/高度/液体回归。真实客户端仍待验收。
 
 - ADT 场景子模型：通过实际名称资源（MDX 名称回退 M2）或 FileDataID 解析 M2/WMO，按每个 WMO 选择的 doodad set 序列建立独立嵌套场景目录，包含原版默认组0及指定组；父级 CSV 写入真实 DoodadSetIndexes/DoodadSetNames 和相对 OBJ 路径，子 WMO CSV 及自身子模型与材质可供 Blender 递归导入。99 个测试、Clippy、10 资源 GPUI 验证旧名称和两个不同组的嵌套布局；13 资源 RAW/地形场景回归通过。真实 Blender 导入仍待验收。
+
+- Blender 插件兼容：原插件读取 liquid_瓦片坐标.json，Rust 地图导出改为原版文件名，插件保留旧 Rust _LiquidInformation.json 回退；Rust OBJ 标识后按实际模型路径区分 material_N，真实纹理按路径区分，避免跨模型同名材质和不同目录同名纹理错绑。插件升级 0.3.17，Windows 便携打包包含可安装 ZIP。99 Rust 测试、3 Python 测试、Clippy、10 资源 GPUI 场景回归及静态文件契约验收（6 OBJ、6 CSV 布局行、261 个路径隔离材质、液体 JSON）；ZIP 六文件 CRC 检查通过。当前电脑未发现 Blender，尚未做实际 bpy 导入或安装。

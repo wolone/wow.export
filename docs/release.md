@@ -25,3 +25,7 @@ See roadmap.md for the current implementation and tested synthetic fixture scope
 
 The local package for commit 50a4d404 was built on 2026-12-30 with Rust 1.100.1. The archive SHA-256 is c98be324cbd44088b98d491a68635bbc2e2b938acbcfc26cc646723ac9cbb66e. The executable is 19,109,888 bytes. All ten synthetic release smoke runs completed successfully, including maps, texture batch retry, MPQ, database, install manifest, models, skeletal animations and encrypted CASC. There were 55 passing workspace tests.
 The extracted archive includes a dependency inventory and 393 packages' available root license files; fourteen cached packages lack root license text. This is an unsigned local development candidate, not a reviewed public distribution.
+
+### Blender Add-on
+
+便携版包含 wow-export-blender-addon.zip。通过 Blender 的 Preferences / Add-ons / Install from Disk 选择 ZIP 并启用插件，更新后重启。Rust 原生导出支持嵌套 OBJ/MTL/布局 CSV 和原版液体 JSON。仓库内 addons/blender/tests 可在普通 Python 执行静态兼容验收；实际 Blender 渲染和导入仍需本地 Blender。

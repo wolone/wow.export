@@ -3722,7 +3722,7 @@ fn verify_source(
                             4 => {
                                 let dir=path.join("adt_2_3");
                                 assert!(dir.join("adt_2_3.obj").is_file());
-                                assert!(dir.join("adt_2_3_LiquidInformation.json").is_file());
+                                assert!(dir.join("liquid_2_3.json").is_file());
                                 assert!(dir.join("adt_2_3_ModelPlacementInformation.csv").is_file());
                                 assert!(dir.join("models/file_48.obj").is_file());
                                 if view.installation.as_ref().is_some_and(|p|p.join("scene-wmo.fixture").is_file()){
