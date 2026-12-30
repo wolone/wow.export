@@ -13,6 +13,7 @@
 | 文件 | 用途 |
 | --- | --- |
 | [architecture.md](architecture.md) | 目标模块、依赖方向、并发、数据流与渲染策略 |
+| [parity-checklist.md](parity-checklist.md) | 原版功能等价缺口与优先级 |
 | [migration.md](migration.md) | 原源码到 Rust 功能映射、兼容范围 |
 | [export-contract.md](export-contract.md) | 导出格式、地图、坐标、文件与配置契约 |
 | [development.md](development.md) | 工具链、构建、调试、CI、分支协作 |

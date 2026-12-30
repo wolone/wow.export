@@ -1,0 +1,21 @@
+# Rust 与原版功能等价清单
+
+基线：rust 8766dc3a（2026-12-31）。M0–M7 基础候选已完成，60 项离线自动测试与多类实际 GPUI 合成资源回归通过。清单描述实现范围，不以里程碑或测试数冒充真实客户端功能覆盖率。
+
+| 优先级 | 原版入口或模块 | 已实现 | 仍待迁移 / 验收 |
+| --- | --- | --- | --- |
+| P0 | CASC 初始化与 DB2 | 本地/CDN 资源读取、Listfile 自动加载、手动 TACT 密钥、手动 DBD | WoWDBDefs 自动发现和缓存、TACT 密钥自动维护（遵守合法授权与原始数据边界） |
+| P0 | 资源浏览 | GPUI 双栏/窄窗切换，搜索、原始名称/FDID、目录和清单、批量导出 | 原版资源分类专用入口、文件树导航和更细粒度过滤 |
+| P0 | Character / Creature / ItemSet | 角色、NPC、物品、套装、装饰 DB2 目录，基础 geoset 自定义及 NPC 装备几何 | 装备附件和 collection model，完整皮肤/材质组合，条件自定义、头盔种族/性别规则及 NPC 外观 |
+| P1 | Zones | WDT/ADT 地块、地形及场景基础 | Area/UiMap 区域地图、相位、拼接预览与导出 |
+| P1 | Blender | OBJ、glTF、GLB、STL 和放置 CSV 等输出 | Blender addon 安装/检测/导入工作流，真实 Blender 和 UE 场景验证 |
+| P1 | Audio / Video / Fonts / Text | 签名识别、系统默认查看器、RAW 与有限文字预览 | 应用内音视频播放、VP9 AVI 处理、字体渲染/预览及专用文本浏览（仅操作合法用户资源） |
+| P1 | M2 / WMO | 静态带纹理预览、分组、M2/SKEL 基础动画和导出 | 完整材质、透明混合/GPU Shader、更多动画插值、WMO doodad set 与附属模型 |
+| P1 | 地图 / 地形 | WDT/ADT、穴洞、共享高度图、基础纹理、OBJ、CSV、液体 JSON | OBJ1/LOD、WMO 集合、原版复杂地形材质、地图和场景渲染 |
+| P2 | 纹理 / Legacy | 主流 BLP2、旧 MPQ/M2/WMO、MDX/M3 基础 | BLP1（含旧版 JPEG/调色板）、旧版完整材质动画和 alpha WMO |
+| P2 | DB2/DBC/DBD | WDBC、WDC2–5 常见固定记录，WDC3–5 部分 sparse、typed CSV | WDC2 sparse、更多压缩和加密 sparse，以及不同真实表/版本核对 |
+| P2 | 设置、更新与发行 | 简中/英文、部分持久偏好、自适应布局、Windows 本地 ZIP 及 CI | 真实视觉审阅、完整原版设置、帮助、更新机制、许可证审查和签名发行 |
+
+优先顺序：先补自动初始化和资源分类，再补角色/NPC 装备和外观等价；地图、旧格式、Blender 集成逐步推进。每个切片更新此清单与 roadmap，按 AGENTS.md 验证后提交，不用原始游戏资产作为仓库测试数据。
+
+最终验收须使用用户合法提供的真实客户端及对应 Blender/UE，核对资源名称/文件内容、几何层级、坐标、材质、地图连续性、动画与性能；尚未执行，不宣称完成。
