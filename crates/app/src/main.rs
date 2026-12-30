@@ -9,6 +9,7 @@ mod media;
 mod model_export;
 mod model_preview;
 mod pose;
+mod preferences;
 mod sources;
 
 use assets::{Asset, ExportFormat, ExportOptions, Texture};
@@ -60,6 +61,7 @@ actions!(wow_export, [OpenInstallation, CancelLoad]);
 
 struct SourceView {
     focus: FocusHandle,
+    prefs: preferences::Preferences,
     search_focus: FocusHandle,
     installation: Option<PathBuf>,
     builds: Vec<BuildInfo>,
@@ -102,11 +104,14 @@ struct SourceView {
 }
 
 impl SourceView {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>, smoke: bool) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let prefs = preferences::Preferences::load(!smoke);
+        let schema_dir = prefs.schema_dir.clone();
         Self {
             focus,
+            prefs,
             search_focus: cx.focus_handle(),
             installation: None,
             builds: Vec::new(),
@@ -144,7 +149,7 @@ impl SourceView {
             install_selected: BTreeSet::new(),
             install_page: 0,
             install_tag: None,
-            schema_dir: None,
+            schema_dir,
             map_selected: BTreeSet::new(),
         }
     }
@@ -205,6 +210,7 @@ impl SourceView {
                 view.loading = false;
                 match result {
                     Ok(Some((path, builds))) => {
+                        view.prefs.remember_installation(&path);
                         view.installation = Some(path);
                         view.remote_summary = None;
                         view.remote_visible = false;
@@ -2224,6 +2230,21 @@ impl Render for SourceView {
                                 )
                             }),
                     )
+                    .when_some(self.prefs.recent.as_ref(), |panel, recent| {
+                        let path = recent.clone();
+                        panel.child(
+                            div()
+                                .id("recent-installation")
+                                .role(Role::Button)
+                                .cursor_pointer()
+                                .text_sm()
+                                .text_color(rgb(0x7dc9a2))
+                                .child(format!("Recent installation: {}", recent.display()))
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.load_installation(Some(path.clone()), cx)
+                                })),
+                        )
+                    })
                     .child(div().text_sm().text_color(rgb(0x9caab8)).child(status))
                     .when_some(self.remote_summary.as_ref(), |panel, summary| {
                         panel.child(div().text_sm().child(summary.clone()))
@@ -2867,7 +2888,7 @@ fn main() {
                 },
                 move |window, cx| {
                     cx.new(|cx| {
-                        let mut view = SourceView::new(window, cx);
+                        let mut view = SourceView::new(window, cx, smoke);
                         if let Some(path) = installation {
                             view.load_installation(Some(path), cx);
                         }

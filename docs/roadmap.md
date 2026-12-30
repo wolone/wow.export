@@ -95,3 +95,7 @@ M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立
 
 - M2 geoset/WMO group 基础可见性选择：分页勾选、保留带贴图姿态预览与导出相同选择；全隐藏时禁止空导出。54 项全仓测试/Clippy；真实 GPUI 6 资源 M2/WMO 测试隐藏 WMO 一组，旋转后导出单三角形 STL，再恢复组。尚未实现角色定制规则、装备附着和 WMO doodad set 完整等价。
 - M6 基础迁移达到可运行/可导出候选版本，真实版本等价和剩余功能仍在跟踪；自动开始 M7 包装、配置及发布验收，不删除 JS baseline。
+
+## M7 当前进展
+
+- 独立本地配置位于 LOCALAPPDATA/wow.export-rust/preferences.json，使用有界 JSON 读取和原子保存最近有效的本地安装目录、DBD 目录；显式点击打开最近目录，不自动访问源、持久化 TACT 密钥或覆盖标志。所有 smoke 禁用配置读写。55 项 workspace tests、fmt/check/Clippy 通过。

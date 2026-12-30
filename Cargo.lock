@@ -6231,6 +6231,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "serde_json",
  "tempfile",
  "wow-export-core",
  "wow-export-storage",

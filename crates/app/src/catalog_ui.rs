@@ -182,6 +182,7 @@ impl SourceView {
                 view.cancel_token = None;
                 match result {
                     Ok(Some((path, catalog))) => {
+                        view.prefs.remember_schema(&path);
                         view.schema_dir = Some(path);
                         view.clear_install();
                         view.clear_filter();
