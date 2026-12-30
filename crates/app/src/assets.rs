@@ -17,6 +17,7 @@ pub struct DataPreview {
     pub content: String,
     pub csv: bool,
     pub text: bool,
+    pub table: Option<crate::data_grid::TablePage>,
 }
 fn inspect_data(bytes: &[u8]) -> io::Result<Option<DataPreview>> {
     if bytes.starts_with(b"WDBC") {
@@ -37,6 +38,7 @@ fn inspect_data(bytes: &[u8]) -> io::Result<Option<DataPreview>> {
             content,
             csv,
             text: false,
+            table: None,
         }));
     }
     if matches!(
@@ -64,6 +66,7 @@ fn inspect_data(bytes: &[u8]) -> io::Result<Option<DataPreview>> {
             content,
             csv: !wdc.sparse,
             text: false,
+            table: None,
         }));
     }
     if bytes.starts_with(b"IN\x01\x10") {
@@ -84,6 +87,7 @@ fn inspect_data(bytes: &[u8]) -> io::Result<Option<DataPreview>> {
             content,
             csv: true,
             text: false,
+            table: None,
         }));
     }
     if bytes.len() <= 1024 * 1024
@@ -101,6 +105,7 @@ fn inspect_data(bytes: &[u8]) -> io::Result<Option<DataPreview>> {
             content,
             csv: false,
             text: true,
+            table: None,
         }));
     }
     Ok(None)

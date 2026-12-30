@@ -19,8 +19,9 @@ pub(super) fn is_table(bytes: &[u8]) -> bool {
 fn typed_preview(
     bytes: &[u8],
     select: impl FnOnce(Option<u32>) -> io::Result<Schema>,
+    cancel: &AtomicBool,
 ) -> io::Result<(Arc<Schema>, DataPreview)> {
-    let (schema, preview) = if bytes.starts_with(b"WDBC") {
+    let (schema, preview, grid) = if bytes.starts_with(b"WDBC") {
         let schema = select(None)?;
         let table = Dbc::parse(bytes)?;
         let mut preview = format!(
@@ -38,7 +39,8 @@ fn typed_preview(
             let row = schema.dbc_row(&table, i)?;
             preview.push_str(&format!("\n{i}: {:?}", &row[..row.len().min(8)]));
         }
-        (schema, preview)
+        let grid = crate::data_grid::dbc_page(&table, &schema, 0, cancel)?;
+        (schema, preview, grid)
     } else {
         let table = Wdc::parse(bytes)?;
         let schema = select(Some(table.layout_hash))?;
@@ -58,7 +60,8 @@ fn typed_preview(
         for (id, row) in table.typed_preview(&schema, 6)? {
             preview.push_str(&format!("\n{id}: {:?}", &row[..row.len().min(8)]));
         }
-        (schema, preview)
+        let grid = crate::data_grid::wdc_page(&table, &schema, 0, cancel)?;
+        (schema, preview, grid)
     };
     Ok((
         Arc::new(schema),
@@ -66,6 +69,7 @@ fn typed_preview(
             content: preview,
             csv: true,
             text: false,
+            table: Some(grid),
         },
     ))
 }
@@ -80,17 +84,21 @@ pub(super) fn automatic_preview(
     if !is_table(&asset.bytes) {
         return;
     }
-    match typed_preview(&asset.bytes, |layout| {
-        crate::schema_source::load_for_asset(
-            asset.id,
-            asset.display_name.as_deref(),
-            build,
-            layout,
-            dir,
-            cache,
-            cancel,
-        )
-    }) {
+    match typed_preview(
+        &asset.bytes,
+        |layout| {
+            crate::schema_source::load_for_asset(
+                asset.id,
+                asset.display_name.as_deref(),
+                build,
+                layout,
+                dir,
+                cache,
+                cancel,
+            )
+        },
+        cancel,
+    ) {
         Ok((schema, data)) => {
             asset.schema = Some(schema);
             asset.data = Some(data);
@@ -144,9 +152,11 @@ impl SourceView {
                         std::fs::File::open(path)?
                             .take(4 * 1024 * 1024 + 1)
                             .read_to_string(&mut text)?;
-                        typed_preview(&bytes, |layout| {
-                            Schema::select(&text, build.as_deref(), layout)
-                        })
+                        typed_preview(
+                            &bytes,
+                            |layout| Schema::select(&text, build.as_deref(), layout),
+                            &AtomicBool::new(false),
+                        )
                         .map(Some)
                     })
                     .await

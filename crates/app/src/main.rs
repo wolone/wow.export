@@ -1,6 +1,7 @@
 mod assets;
 mod catalog_ui;
 mod character_ui;
+mod data_grid;
 mod data_ui;
 mod group_ui;
 mod i18n;
@@ -1916,13 +1917,20 @@ impl SourceView {
                             }),
                     )
                     .when_some(asset.data.as_ref(), |panel, data| {
-                        panel.child(
-                            div()
-                                .text_sm()
-                                .max_h(px(180.))
-                                .overflow_hidden()
-                                .child(data.content.clone()),
-                        )
+                        if self.category == Some(ui_nav::Category::Data)
+                            && let (Some(schema), Some(page)) =
+                                (asset.schema.as_ref(), data.table.as_ref())
+                        {
+                            panel.child(self.data_grid(schema, page, cx))
+                        } else {
+                            panel.child(
+                                div()
+                                    .text_sm()
+                                    .max_h(px(180.))
+                                    .overflow_hidden()
+                                    .child(data.content.clone()),
+                            )
+                        }
                     })
                     .when_some(asset.model.as_ref(), |panel, model| {
                         panel
@@ -3094,7 +3102,7 @@ fn verify_source(
                             }
                             4=>{assert_eq!(view.display_ids(),[45]);assert!(view.resource_label(45).eq_ignore_ascii_case("HouseDecor"));view.search_query="housedecor".into();view.apply_filter(_cx);}
                             5=>{assert_eq!(view.display_ids(),[45]);view.inspect_resource(45,_cx);}
-                            6=>{let asset=view.inspected.as_ref().unwrap();assert!(asset.schema.is_some());assert!(asset.data.as_ref().unwrap().csv);view.export_asset(ExportFormat::Csv,Some(path.join("auto-data.csv")),_cx);}
+                            6=>{let asset=view.inspected.as_ref().unwrap();assert!(asset.schema.is_some());let data=asset.data.as_ref().unwrap();assert!(data.csv);assert_eq!(data.table.as_ref().unwrap().rows[0],["7","Test Chair","42"]);view.toggle_data_row(0,_cx);view.export_asset(ExportFormat::Csv,Some(path.join("auto-data.csv")),_cx);}
                             _=>{assert!(std::fs::read_to_string(path.join("auto-data.csv")).unwrap().contains("ID;"));println!("DATA AUTO DBD SMOKE PASS: category, typed preview, CSV");}
                         }
                         catalog_step+=1;

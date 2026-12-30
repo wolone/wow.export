@@ -287,6 +287,8 @@ impl Language {
                 "请先加载 Listfile，再选择资源分类"
             }
             "Choose local DBD folder" => "选择本地 DBD 目录",
+            "Page {0} · {1} rows" => "第 {0} 页 · {1} 行",
+            "Copy selected rows" => "复制选中行",
             _ => english,
         }
     }
