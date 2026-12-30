@@ -56,7 +56,7 @@ fn named_path(name: Option<&str>, tile: Tile) -> Option<String> {
         tile.y, tile.x
     ))
 }
-fn tile_image(
+pub(super) fn tile_image(
     tile: Tile,
     name: Option<&str>,
     thumbnail: bool,

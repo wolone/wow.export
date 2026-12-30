@@ -293,6 +293,7 @@ impl SourceView {
             return;
         }
         let list = self.listfile.clone();
+        let options = self.prefs.terrain;
         let raw_name = tiles.first().and_then(|entry| {
             self.map_entries
                 .as_ref()
@@ -354,6 +355,8 @@ impl SourceView {
                                     list: list.as_deref(),
                                     locale,
                                     cancel: &token,
+                                    options,
+                                    map_name: raw_name.as_deref(),
                                 },
                             )
                         }

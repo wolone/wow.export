@@ -113,3 +113,5 @@
 - Legacy BLP1 JPEG：复用已经锁定的 zune-core 0.5.6 / zune-jpeg 0.5.19，读取共享 JPEG 前缀与独立 mip，对尺寸和压缩字节设限；四分量按原始 BGRA 解码并尊重 alpha 标识，普通三分量 JPEG 输出 RGB。101 个 Rust 测试、Clippy、完全合成四分量真实 GPUI 验证精确 RGBA、通道 WebP/RAW，BLP1 调色板及 BLP2 双回归通过。BLP0 分离 mip 和异常遗留编码、真实游戏数据仍待验收。
 
 - Maps 遭遇标记：按实际 JournalInstance.MapID、JournalEncounter.UiMapID/Map、UiMapAssignment.Region/UiMin/UiMax 解析本地语言名称，优先表面且较小的对应区域；采用原版地形坐标与全局 WMO 逆变换投影，网格和小地图显示红色标记及悬浮名称。103 个 Rust 测试、Clippy 和13资源 GPUI 验证实际 DB2 非原点 WMO 中心投影，9资源小地图回归通过；真实副本与跨层标记仍待验收。
+
+- Maps 导出质量：地形无纹理、实际 minimap 512、ADT LoD CPU 1K、CPU 4K 可选，64/128/512/1024/2048/4096 高度图分辨率可选并本地持久化；CPU 烘焙和高度图按行检查取消。104 个 Rust 测试、Clippy，10 资源 GPUI 验证128接缝、无纹理场景、真实512小地图和4096 CPU纹理及原默认流程，10 资源嵌套场景回归通过。原版 Alpha Maps、复杂 GPU/8K/16K 烘焙仍待迁移。

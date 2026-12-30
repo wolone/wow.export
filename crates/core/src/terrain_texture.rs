@@ -90,11 +90,25 @@ impl TerrainTextures {
 
     /// Legacy TEX0-style nearest-neighbor diffuse blending. Missing chunks stay transparent.
     pub fn bake(&self, images: &BTreeMap<u32, RgbaImage>, res: u32) -> io::Result<RgbaImage> {
+        self.bake_with_cancel(images, res, || false)
+    }
+    pub fn bake_with_cancel(
+        &self,
+        images: &BTreeMap<u32, RgbaImage>,
+        res: u32,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> io::Result<RgbaImage> {
         if !(2..=4096).contains(&res) {
             return Err(invalid("invalid terrain atlas resolution"));
         }
         let mut output = RgbaImage::new(res, res);
         for (x, y, pixel) in output.enumerate_pixels_mut() {
+            if x == 0 && cancelled() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "terrain atlas cancelled",
+                ));
+            }
             let u = x as f32 * 16. / res as f32;
             let v = y as f32 * 16. / res as f32;
             let Some(layers) = self.chunks.get(v as usize * 16 + u as usize) else {
@@ -182,6 +196,14 @@ fn decode_alpha(data: &[u8], layer_flags: u32, wdt_flags: Option<u32>) -> io::Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn atlas_cancellation_does_not_return_partial_image() {
+        let data = TerrainTextures { chunks: vec![] };
+        let error = data
+            .bake_with_cancel(&BTreeMap::new(), 64, || true)
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    }
     #[test]
     fn alpha_and_atlas_orientation() {
         assert_eq!(

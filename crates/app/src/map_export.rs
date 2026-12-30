@@ -192,11 +192,61 @@ pub fn export_raw_tiles(
     Ok((completed, missing))
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextureQuality {
+    None,
+    Minimap,
+    #[default]
+    Diffuse1k,
+    Diffuse4k,
+}
+impl TextureQuality {
+    pub const ALL: [Self; 4] = [Self::None, Self::Minimap, Self::Diffuse1k, Self::Diffuse4k];
+    pub fn code(self) -> i64 {
+        match self {
+            Self::None => 0,
+            Self::Minimap => 512,
+            Self::Diffuse1k => -2,
+            Self::Diffuse4k => 4096,
+        }
+    }
+    pub fn from_code(code: i64) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|q| q.code() == code)
+            .unwrap_or_default()
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "None (geometry)",
+            Self::Minimap => "Minimap (512)",
+            Self::Diffuse1k => "ADT LoD (1k)",
+            Self::Diffuse4k => "Medium (4k CPU)",
+        }
+    }
+}
+pub const HEIGHT_RESOLUTIONS: [u32; 6] = [64, 128, 512, 1024, 2048, 4096];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TerrainOptions {
+    pub texture: TextureQuality,
+    pub height_resolution: u32,
+}
+impl Default for TerrainOptions {
+    fn default() -> Self {
+        Self {
+            texture: TextureQuality::default(),
+            height_resolution: 1024,
+        }
+    }
+}
 pub struct MapSource<'a> {
     pub build: &'a ActiveBuild,
     pub list: Option<&'a Listfile>,
     pub locale: u32,
     pub cancel: &'a AtomicBool,
+    pub options: TerrainOptions,
+    pub map_name: Option<&'a str>,
 }
 pub fn export_tiles(
     directory: &Path,
@@ -210,6 +260,8 @@ pub fn export_tiles(
         list,
         locale,
         cancel,
+        options,
+        map_name,
     } = source;
     let mut read = |id| build.read_file(id, locale, cancel);
     let check = || {
@@ -251,12 +303,16 @@ pub fn export_tiles(
                 HeightFormat::Gray16 => "height16",
                 HeightFormat::FloatRgba => "height_float",
             };
-            let resolution = 1024;
+            let resolution = options.height_resolution;
             write_atomic(
                 &directory.join(format!("{stem}_{ext}.png")),
                 overwrite,
                 cancel,
-                |file| terrain.write_heightmap(resolution, kind, range, file),
+                |file| {
+                    terrain.write_heightmap_with_cancel(resolution, kind, range, file, || {
+                        cancel.load(Ordering::Relaxed)
+                    })
+                },
             )?;
             write_atomic(
                 &directory.join(format!("{stem}_{ext}.json")),
@@ -276,7 +332,32 @@ pub fn export_tiles(
         std::fs::create_dir_all(&folder)?;
         let mesh = terrain.mesh(true)?;
         let mut atlas = false;
-        if tile.tex0_adt != 0 {
+        if options.texture == TextureQuality::Minimap {
+            match crate::map_minimap::tile_image(tile, map_name, false, &mut read, |name| {
+                build.resolve_name(name, list)
+            }) {
+                Ok(image) => {
+                    let image = if image.dimensions() == (512, 512) {
+                        image
+                    } else {
+                        image::imageops::resize(
+                            &image,
+                            512,
+                            512,
+                            image::imageops::FilterType::Triangle,
+                        )
+                    };
+                    write_atomic(
+                        &folder.join(format!("tex_{stem}.png")),
+                        overwrite,
+                        cancel,
+                        |f| write_png(&image, f).map_err(io::Error::other),
+                    )?;
+                    atlas = true;
+                }
+                Err(_) => missing += 1,
+            }
+        } else if options.texture != TextureQuality::None && tile.tex0_adt != 0 {
             let textures = TerrainTextures::parse(&read(tile.tex0_adt)?, Some(entry.flags))?;
             let mut images = BTreeMap::new();
             let mut total = 0usize;
@@ -290,7 +371,13 @@ pub fn export_tiles(
                     _ => missing += 1,
                 }
             }
-            let image = textures.bake(&images, 1024)?;
+            let resolution = if options.texture == TextureQuality::Diffuse4k {
+                4096
+            } else {
+                1024
+            };
+            let image = textures
+                .bake_with_cancel(&images, resolution, || cancel.load(Ordering::Relaxed))?;
             write_atomic(
                 &folder.join(format!("tex_{stem}.png")),
                 overwrite,

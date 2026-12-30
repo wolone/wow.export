@@ -418,6 +418,94 @@ impl SourceView {
                                         }),
                                     )),
                             )
+                            .when(mode == MapExport::Scene, |p| {
+                                p.child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap_1()
+                                        .items_center()
+                                        .child(self.t("Terrain texture quality"))
+                                        .children(
+                                            crate::map_export::TextureQuality::ALL
+                                                .into_iter()
+                                                .enumerate()
+                                                .map(|(i, quality)| {
+                                                    div()
+                                                        .id(("terrain-quality", i))
+                                                        .role(Role::Button)
+                                                        .cursor_pointer()
+                                                        .px_2()
+                                                        .py_1()
+                                                        .bg(rgb(
+                                                            if self.prefs.terrain.texture == quality
+                                                            {
+                                                                0x22b549
+                                                            } else {
+                                                                0x3c4147
+                                                            },
+                                                        ))
+                                                        .child(self.t(quality.label()))
+                                                        .on_click(cx.listener(
+                                                            move |view, _, _, cx| {
+                                                                if !view.loading {
+                                                                    let mut options =
+                                                                        view.prefs.terrain;
+                                                                    options.texture = quality;
+                                                                    view.prefs
+                                                                        .remember_terrain(options);
+                                                                    cx.notify();
+                                                                }
+                                                            },
+                                                        ))
+                                                }),
+                                        ),
+                                )
+                            })
+                            .when(matches!(mode, MapExport::Height(_)), |p| {
+                                p.child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap_1()
+                                        .items_center()
+                                        .child(self.t("Heightmap resolution"))
+                                        .children(
+                                            crate::map_export::HEIGHT_RESOLUTIONS.into_iter().map(
+                                                |res| {
+                                                    div()
+                                                        .id(("height-resolution", res as usize))
+                                                        .role(Role::Button)
+                                                        .cursor_pointer()
+                                                        .px_2()
+                                                        .py_1()
+                                                        .bg(rgb(
+                                                            if self.prefs.terrain.height_resolution
+                                                                == res
+                                                            {
+                                                                0x22b549
+                                                            } else {
+                                                                0x3c4147
+                                                            },
+                                                        ))
+                                                        .child(format!("{res}×{res}"))
+                                                        .on_click(cx.listener(
+                                                            move |view, _, _, cx| {
+                                                                if !view.loading {
+                                                                    let mut options =
+                                                                        view.prefs.terrain;
+                                                                    options.height_resolution = res;
+                                                                    view.prefs
+                                                                        .remember_terrain(options);
+                                                                    cx.notify();
+                                                                }
+                                                            },
+                                                        ))
+                                                },
+                                            ),
+                                        ),
+                                )
+                            })
                             .when(self.map_menu_open, |p| {
                                 p.child(
                                     div().flex().flex_wrap().justify_end().gap_2().children(

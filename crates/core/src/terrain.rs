@@ -362,6 +362,16 @@ impl Terrain {
         range: (f32, f32),
         output: impl Write,
     ) -> io::Result<()> {
+        self.write_heightmap_with_cancel(resolution, format, range, output, || false)
+    }
+    pub fn write_heightmap_with_cancel(
+        &self,
+        resolution: u32,
+        format: HeightFormat,
+        range: (f32, f32),
+        output: impl Write,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> io::Result<()> {
         if !(2..=4096).contains(&resolution)
             || self.chunk_count() != 256
             || !range.0.is_finite()
@@ -377,6 +387,12 @@ impl Terrain {
         };
         let mut bytes = Vec::with_capacity(resolution as usize * resolution as usize * channels);
         for y in 0..resolution {
+            if cancelled() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "heightmap cancelled",
+                ));
+            }
             for x in 0..resolution {
                 let height = self.height_at(
                     x as f32 / (resolution - 1) as f32,

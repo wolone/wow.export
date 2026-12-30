@@ -172,6 +172,12 @@ impl Language {
             "Global WMO: {0}" => "全局 WMO：{0}",
             "Export Global WMO" => "导出全局 WMO",
             "Export WMO Minimap" => "导出 WMO 小地图",
+            "Terrain texture quality" => "地形纹理质量",
+            "Heightmap resolution" => "高度图分辨率",
+            "None (geometry)" => "无纹理（几何）",
+            "Minimap (512)" => "小地图（512）",
+            "ADT LoD (1k)" => "ADT LoD（1K）",
+            "Medium (4k CPU)" => "中等（4K CPU）",
             "Export RAW tile files" => "导出地形原始分块文件",
             "Exported {0} tiles | Unavailable or skipped files: {1}" => {
                 "已导出 {0} 个瓦片 | 不可用或跳过的文件：{1}"

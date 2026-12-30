@@ -3218,6 +3218,7 @@ fn verify_source(
         let mut style_step=0;
         let mut map_step = 0;
         let mut raw_map_step = 0;
+        let mut quality_step = 0;
         let mut minimap_step=0;
         let mut map_directory_step=0;
         let mut mpq_step=0;
@@ -3747,6 +3748,17 @@ fn verify_source(
                                 println!("ADT RAW SMOKE PASS: MAID and named fallback, both split tiles, OBJ1/LOD, WDT auxiliary, byte-exact 12 files");
                             }
                             raw_map_step+=1;return false;
+                        }
+                        if view.installation.as_ref().is_some_and(|p|p.join("quality.fixture").is_file())&&quality_step<5{
+                            use map_export::{TextureQuality,TerrainOptions};
+                            match quality_step{
+                                0=>{let ids=asset.map.as_ref().unwrap().0.tiles.iter().map(|t|t.root_adt).collect::<Vec<_>>();for id in ids{view.toggle_map_tile(id,_cx);}view.prefs.remember_terrain(TerrainOptions{texture:TextureQuality::Diffuse1k,height_resolution:128});let output=path.join("quality-height");std::fs::create_dir(&output).unwrap();view.export_map(MapExport::Height(HeightFormat::Gray16),Some(output),_cx);}
+                                1=>{let left=image::open(path.join("quality-height/adt_2_3_height16.png")).unwrap().to_luma16();let right=image::open(path.join("quality-height/adt_2_4_height16.png")).unwrap().to_luma16();assert_eq!(left.dimensions(),(128,128));for y in 0..128{assert_eq!(left.get_pixel(127,y),right.get_pixel(0,y));}view.map_selected.clear();view.toggle_map_tile(43,_cx);view.prefs.remember_terrain(TerrainOptions{texture:TextureQuality::None,height_resolution:128});let output=path.join("quality-none");std::fs::create_dir(&output).unwrap();view.export_map(MapExport::Scene,Some(output),_cx);}
+                                2=>{assert!(path.join("quality-none/adt_2_3/adt_2_3.obj").is_file());assert!(!path.join("quality-none/adt_2_3/tex_adt_2_3.png").exists());view.prefs.remember_terrain(TerrainOptions{texture:TextureQuality::Minimap,height_resolution:128});let output=path.join("quality-minimap");std::fs::create_dir(&output).unwrap();view.export_map(MapExport::Scene,Some(output),_cx);}
+                                3=>{let image=image::open(path.join("quality-minimap/adt_2_3/tex_adt_2_3.png")).unwrap().into_rgba8();assert_eq!(image.dimensions(),(512,512));assert!(image.pixels().all(|p|p.0==[230,20,10,255]));view.prefs.remember_terrain(TerrainOptions{texture:TextureQuality::Diffuse4k,height_resolution:128});let output=path.join("quality-medium");std::fs::create_dir(&output).unwrap();view.export_map(MapExport::Scene,Some(output),_cx);}
+                                _=>{let image=image::open(path.join("quality-medium/adt_2_3/tex_adt_2_3.png")).unwrap().into_rgba8();assert_eq!(image.dimensions(),(4096,4096));assert_eq!(image.get_pixel(256,1).0,[230,20,10,255]);view.prefs.remember_terrain(TerrainOptions::default());view.map_selected.clear();println!("TERRAIN QUALITY SMOKE PASS: 128 height seam, geometry-only, original minimap 512 and 4K CPU atlas");}
+                            }
+                            quality_step+=1;return false;
                         }
                         match map_step {
                             0 => {

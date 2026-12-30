@@ -1,4 +1,7 @@
-use crate::i18n::Language;
+use crate::{
+    i18n::Language,
+    map_export::{HEIGHT_RESOLUTIONS, TerrainOptions, TextureQuality},
+};
 use serde_json::{Value, json};
 use std::{
     io::{self, Read, Write},
@@ -11,6 +14,7 @@ pub(super) struct Preferences {
     pub recent: Option<PathBuf>,
     pub schema_dir: Option<PathBuf>,
     pub language: Language,
+    pub terrain: TerrainOptions,
     pub listfile_path: Option<PathBuf>,
     pub tact_keys_path: Option<PathBuf>,
 }
@@ -50,6 +54,16 @@ impl Preferences {
                 recent: path("recent"),
                 schema_dir: path("schema_dir"),
                 language: Language::from_code(data["ui_language"].as_str().unwrap_or_default()),
+                terrain: TerrainOptions {
+                    texture: TextureQuality::from_code(
+                        data["terrain_quality"].as_i64().unwrap_or(-2),
+                    ),
+                    height_resolution: data["height_resolution"]
+                        .as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .filter(|n| HEIGHT_RESOLUTIONS.contains(n))
+                        .unwrap_or(1024),
+                },
                 tact_keys_path: data["tact_keys_path"]
                     .as_str()
                     .map(PathBuf::from)
@@ -99,6 +113,10 @@ impl Preferences {
         self.language = language;
         self.save();
     }
+    pub fn remember_terrain(&mut self, options: TerrainOptions) {
+        self.terrain = options;
+        self.save();
+    }
     fn save(&self) {
         if let Err(e) = self.write() {
             eprintln!("Unable to save local preferences: {e}");
@@ -113,7 +131,7 @@ impl Preferences {
             .ok_or_else(|| io::Error::other("Missing preference parent"))?;
         std::fs::create_dir_all(dir)?;
         let mut temporary = tempfile::NamedTempFile::new_in(dir)?;
-        let document = json!({"version":1,"recent":self.recent,"schema_dir":self.schema_dir,"ui_language":self.language.code(),"listfile_path":self.listfile_path,"tact_keys_path":self.tact_keys_path});
+        let document = json!({"version":1,"recent":self.recent,"schema_dir":self.schema_dir,"ui_language":self.language.code(),"terrain_quality":self.terrain.texture.code(),"height_resolution":self.terrain.height_resolution,"listfile_path":self.listfile_path,"tact_keys_path":self.tact_keys_path});
         serde_json::to_writer_pretty(&mut temporary, &document)?;
         temporary.flush()?;
         temporary.as_file().sync_all()?;
@@ -133,6 +151,10 @@ mod tests {
         prefs.remember_schema(dir.path());
         assert_eq!(prefs.language, Language::English);
         prefs.remember_language(Language::Chinese);
+        prefs.remember_terrain(TerrainOptions {
+            texture: TextureQuality::Diffuse4k,
+            height_resolution: 128,
+        });
         prefs.remember_listfile(dir.path());
         let keys = dir.path().join("keys.txt");
         std::fs::write(&keys, "synthetic").unwrap();
@@ -141,6 +163,13 @@ mod tests {
         assert_eq!(loaded.recent, prefs.recent);
         assert_eq!(loaded.schema_dir, prefs.schema_dir);
         assert_eq!(loaded.language, Language::Chinese);
+        assert_eq!(
+            loaded.terrain,
+            TerrainOptions {
+                texture: TextureQuality::Diffuse4k,
+                height_resolution: 128
+            }
+        );
         assert_eq!(loaded.tact_keys_path, prefs.tact_keys_path);
         assert!(
             !std::fs::read_to_string(&file)
