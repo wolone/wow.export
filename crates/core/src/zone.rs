@@ -115,10 +115,25 @@ pub struct ArtTile {
     row: u32,
     col: u32,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Options {
+    pub base: bool,
+    pub overlays: bool,
+}
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            base: true,
+            overlays: true,
+        }
+    }
+}
 pub struct Plan {
     pub width: u32,
     pub height: u32,
     pub tiles: Vec<ArtTile>,
+    pub overlay_unavailable: bool,
+    empty_allowed: bool,
 }
 const MAX_CANVAS_PIXELS: u64 = 16 * 1024 * 1024;
 const MAX_DECODED_PIXELS: u64 = 64 * 1024 * 1024;
@@ -127,6 +142,7 @@ const MAX_DECODED_PIXELS: u64 = 64 * 1024 * 1024;
 pub fn load_plan(
     ui_map: u32,
     phase: &Phase,
+    options: Options,
     mut read: impl FnMut(&str, &[&str]) -> io::Result<Table>,
 ) -> io::Result<Plan> {
     if !read("UiMap", &[])?.contains_key(&ui_map) {
@@ -144,19 +160,8 @@ pub fn load_plan(
             "TileHeight",
         ],
     )?;
-    let tiles = match read(
-        "UiMapArtTile",
-        &[
-            "UiMapArtID",
-            "LayerIndex",
-            "RowIndex",
-            "ColIndex",
-            "FileDataID",
-            "OffsetX",
-            "OffsetY",
-        ],
-    ) {
-        Err(e) if e.to_string().contains("missing column Offset") => read(
+    let tiles = if options.base {
+        match read(
             "UiMapArtTile",
             &[
                 "UiMapArtID",
@@ -164,9 +169,24 @@ pub fn load_plan(
                 "RowIndex",
                 "ColIndex",
                 "FileDataID",
+                "OffsetX",
+                "OffsetY",
             ],
-        )?,
-        result => result?,
+        ) {
+            Err(e) if e.to_string().contains("missing column Offset") => read(
+                "UiMapArtTile",
+                &[
+                    "UiMapArtID",
+                    "LayerIndex",
+                    "RowIndex",
+                    "ColIndex",
+                    "FileDataID",
+                ],
+            )?,
+            result => result?,
+        }
+    } else {
+        Table::new()
     };
     let styles: BTreeMap<_, _> = layers
         .values()
@@ -272,14 +292,103 @@ pub fn load_plan(
         });
     }
     plan.sort_by_key(|tile| (tile.layer, tile.row, tile.col, tile.file));
-    if plan.is_empty() {
+    let mut overlay_unavailable = false;
+    if options.overlays {
+        match overlay_tiles(&art_styles, &styles, width, height, &mut read)? {
+            Some(tiles) => {
+                if plan.len() + tiles.len() > 1024 {
+                    return Err(io::Error::other("Zone art tile budget exceeded"));
+                }
+                plan.extend(tiles);
+            }
+            None => overlay_unavailable = true,
+        }
+    }
+    if plan.is_empty() && options.base {
         return Err(io::Error::other("No zone map art tiles available"));
     }
     Ok(Plan {
         width,
         height,
         tiles: plan,
+        overlay_unavailable,
+        empty_allowed: !options.base,
     })
+}
+fn overlay_tiles(
+    art_styles: &BTreeMap<u32, u32>,
+    styles: &BTreeMap<(u32, u32), Style>,
+    width: u32,
+    height: u32,
+    read: &mut impl FnMut(&str, &[&str]) -> io::Result<Table>,
+) -> io::Result<Option<Vec<ArtTile>>> {
+    let overlays = match read("WorldMapOverlay", &["UiMapArtID", "OffsetX", "OffsetY"]) {
+        Ok(rows) => rows,
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => return Err(e),
+        Err(_) => return Ok(None),
+    };
+    let rows = match read(
+        "WorldMapOverlayTile",
+        &["WorldMapOverlayID", "RowIndex", "ColIndex", "FileDataID"],
+    ) {
+        Ok(rows) => rows,
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => return Err(e),
+        Err(_) => return Ok(None),
+    };
+    let mut plan = Vec::new();
+    for tile in rows.values() {
+        let (Some(overlay_id), Some(row), Some(col), Some(file)) =
+            (num(tile, 0), num(tile, 1), num(tile, 2), num(tile, 3))
+        else {
+            continue;
+        };
+        let Some(o) = overlays.get(&overlay_id) else {
+            continue;
+        };
+        let Some(&style_id) = num(o, 0).and_then(|art| art_styles.get(&art)) else {
+            continue;
+        };
+        let Some(style) = styles.get(&(style_id, 0)) else {
+            continue;
+        };
+        let offset = |i| {
+            o.get(i)
+                .and_then(|s: &String| s.parse::<i32>().ok())
+                .map(i64::from)
+                .unwrap_or(0)
+        };
+        let (Some(x), Some(y)) = (
+            i64::from(col)
+                .checked_mul(i64::from(style.tile_width))
+                .and_then(|x| x.checked_add(offset(1))),
+            i64::from(row)
+                .checked_mul(i64::from(style.tile_height))
+                .and_then(|y| y.checked_add(offset(2))),
+        ) else {
+            continue;
+        };
+        if file == 0
+            || x >= i64::from(width)
+            || y >= i64::from(height)
+            || x < -i64::from(u32::MAX)
+            || y < -i64::from(u32::MAX)
+        {
+            continue;
+        }
+        if plan.len() >= 1024 {
+            return Err(io::Error::other("Zone overlay tile budget exceeded"));
+        }
+        plan.push(ArtTile {
+            file,
+            x,
+            y,
+            layer: overlay_id,
+            row,
+            col,
+        });
+    }
+    plan.sort_by_key(|tile| (tile.layer, tile.row, tile.col, tile.file));
+    Ok(Some(plan))
 }
 pub struct RenderedZone {
     pub image: RgbaImage,
@@ -327,7 +436,7 @@ pub fn render(
         }
     }
     check(cancel)?;
-    if loaded == 0 {
+    if loaded == 0 && !(plan.empty_allowed && plan.tiles.is_empty()) {
         return Err(io::Error::other("No zone map art tiles could be rendered"));
     }
     Ok(RenderedZone {
@@ -363,6 +472,14 @@ mod tests {
             ("UiMap", table(&[(200, &[])])),
             ("UiMapArt", table(&[(300, &["400"]), (301, &["400"])])),
             (
+                "WorldMapOverlay",
+                table(&[(500, &["300", "1", "0"]), (501, &["301", "0", "0"])]),
+            ),
+            (
+                "WorldMapOverlayTile",
+                table(&[(1, &["500", "0", "0", "44"]), (2, &["501", "0", "0", "44"])]),
+            ),
+            (
                 "UiMapArtStyleLayer",
                 table(&[(1, &["400", "0", "2", "1", "1", "1"])]),
             ),
@@ -393,24 +510,93 @@ mod tests {
             b[9] = 8;
             b[148..152].copy_from_slice(if id == 42 {
                 &[10, 20, 230, 255]
-            } else {
+            } else if id == 43 {
                 &[230, 20, 10, 255]
+            } else {
+                &[0, 255, 0, 128]
             });
             Ok(b)
         };
         let a = render(
-            &load_plan(200, &zones[0].phases[0], &mut read).unwrap(),
+            &load_plan(
+                200,
+                &zones[0].phases[0],
+                Options {
+                    base: true,
+                    overlays: false,
+                },
+                &mut read,
+            )
+            .unwrap(),
             &AtomicBool::new(false),
             read_blp,
         )
         .unwrap();
         let b = render(
-            &load_plan(200, &zones[0].phases[1], &mut read).unwrap(),
+            &load_plan(
+                200,
+                &zones[0].phases[1],
+                Options {
+                    base: true,
+                    overlays: false,
+                },
+                &mut read,
+            )
+            .unwrap(),
             &AtomicBool::new(false),
             read_blp,
         )
         .unwrap();
         assert_eq!(a.image.as_raw(), &[230, 20, 10, 255, 10, 20, 230, 255]);
         assert_eq!(b.image.as_raw(), &[10, 20, 230, 255, 230, 20, 10, 255]);
+        let both = render(
+            &load_plan(200, &zones[0].phases[0], Options::default(), &mut read).unwrap(),
+            &AtomicBool::new(false),
+            read_blp,
+        )
+        .unwrap();
+        assert_eq!(both.loaded, 3);
+        assert_eq!(both.image.get_pixel(0, 0).0, [230, 20, 10, 255]);
+        let mixed = both.image.get_pixel(1, 0).0;
+        assert!(
+            mixed[0] <= 5
+                && (136..=139).contains(&mixed[1])
+                && (113..=116).contains(&mixed[2])
+                && mixed[3] >= 254,
+            "blended pixel {:?}",
+            mixed
+        );
+        let overlays = render(
+            &load_plan(
+                200,
+                &zones[0].phases[0],
+                Options {
+                    base: false,
+                    overlays: true,
+                },
+                &mut read,
+            )
+            .unwrap(),
+            &AtomicBool::new(false),
+            read_blp,
+        )
+        .unwrap();
+        assert_eq!(overlays.image.as_raw(), &[0, 0, 0, 0, 0, 255, 0, 128]);
+        let hidden = render(
+            &load_plan(
+                200,
+                &zones[0].phases[0],
+                Options {
+                    base: false,
+                    overlays: false,
+                },
+                &mut read,
+            )
+            .unwrap(),
+            &AtomicBool::new(false),
+            read_blp,
+        )
+        .unwrap();
+        assert!(hidden.image.pixels().all(|p| p.0 == [0, 0, 0, 0]));
     }
 }

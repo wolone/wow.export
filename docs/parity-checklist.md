@@ -59,3 +59,5 @@
 - Maps minimap：真实 MAID/命名路径，原转置坐标、16px 拼图与64图块批次（首批自动），后续手动加载，选中显示半透明覆盖、512px PNG 格式导出，缺失/失败状态保留。74 项测试通过（另1在线忽略）、Clippy、GPUI 合成两种路径、512px逐像素输出及普通地图回归通过。自动可见区域流式加载及高分辨率实时预览尚未完全等价。
 
 - Zones：区域目录、资料片过滤、AreaTable/UiMapAssignment 与 UiMapXMapArt 相位关联，UiMapArt/StyleLayer/Tile 分层合成和原尺寸PNG导出已实现。75 项测试（另 1 在线忽略）、Clippy、实际 GPUI 合成两相位 Map Art 逐像素 PNG 和 Maps 回归通过；真实游戏与 WorldMapOverlay/WorldMapOverlayTile、base/overlay独立开关、批量导出仍待完成。
+
+- Zones 叠加层：75 项工作区测试通过（1 项实时网络测试忽略）、Clippy 通过，GPUI 合成验收覆盖实际关联、偏移、alpha 混合（允许 1 个通道值的舍入误差）、独立图层开关及 PNG 导出，原底图场景回归通过。真实游戏客户端及原版视觉逐像素对比尚未验收。

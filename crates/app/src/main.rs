@@ -115,6 +115,7 @@ struct SourceView {
     zone_expansion: Option<u32>,
     zone_page: usize,
     zone_menu_open: bool,
+    zone_options: wow_export_core::zone::Options,
     expansion_icons: Vec<Option<Arc<RenderImage>>>,
     nav_extra_open: bool,
     listfile: Option<Arc<Listfile>>,
@@ -210,6 +211,7 @@ impl SourceView {
             zone_expansion: None,
             zone_page: 0,
             zone_menu_open: false,
+            zone_options: Default::default(),
             expansion_icons: map_catalog::icons(),
             nav_extra_open: false,
             listfile: None,
@@ -2976,6 +2978,7 @@ fn verify_source(
             None=>(None,None,None,None,None),
         };
         let mut zone_step=0;
+        let mut zone_overlay_step=0;
         let mut language_step=0;
         let mut source_restore=None;
         let mut source_roundtrip=false;
@@ -3072,6 +3075,15 @@ fn verify_source(
                         }
                     }
                     if let Some(path)=zone_output.as_ref(){
+                        if zone_step==2 && zone_overlay_step<5 && view.installation.as_ref().is_some_and(|p|p.join("zone-overlay.fixture").is_file()){
+                            let p=view.zone_preview.as_ref().unwrap();match zone_overlay_step{
+                                0=>{let mixed=p.source.get_pixel(1,0).0;assert_eq!(p.source.get_pixel(0,0).0,[230,20,10,255]);assert!(mixed[0]<=5&&(136..=139).contains(&mixed[1])&&(113..=116).contains(&mixed[2])&&mixed[3]>=254);view.export_zone_png(Some(path.join("overlays.png")),_cx);},
+                                1=>{assert_eq!(image::open(path.join("overlays.png")).unwrap().to_rgba8().as_raw(),p.source.as_raw());view.set_zone_options(wow_export_core::zone::Options{base:false,overlays:true},_cx);},
+                                2=>{assert_eq!(p.source.as_raw(),&[0,0,0,0,0,255,0,128]);view.set_zone_options(wow_export_core::zone::Options{base:false,overlays:false},_cx);},
+                                3=>{assert!(p.source.pixels().all(|p|p.0==[0,0,0,0]));view.set_zone_options(wow_export_core::zone::Options{base:true,overlays:false},_cx);},
+                                _=>{assert_eq!(p.source.as_raw(),&[230,20,10,255,10,20,230,255]);println!("ZONE OVERLAY SMOKE PASS: relation offsets, alpha blend, independent layer switches and PNG");}
+                            }zone_overlay_step+=1;return false;
+                        }
                         match zone_step {
                             0=>view.load_zones(_cx),
                             1=>{let zones=view.zone_catalog.as_ref().unwrap();assert_eq!(zones.len(),1);assert_eq!(zones[0].id,100);assert_eq!(zones[0].phases.iter().map(|p|p.id).collect::<Vec<_>>(),[0,7]);view.search_query="100".into();view.apply_filter(_cx); assert_eq!(view.filtered_zones().len(),1);view.select_zone(100,Some(0),_cx);},

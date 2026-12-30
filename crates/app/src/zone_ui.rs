@@ -25,6 +25,7 @@ pub(super) struct ZonePreview {
     pub image: Arc<RenderImage>,
     loaded: usize,
     missing: usize,
+    overlay_unavailable: bool,
 }
 impl SourceView {
     fn clear_zone_preview(&mut self) {
@@ -120,6 +121,7 @@ impl SourceView {
             return;
         };
         let ui_map = entry.ui_map;
+        let options = self.zone_options;
         let (Some(build), Some(list)) = (self.active_build.clone(), self.listfile.clone()) else {
             return;
         };
@@ -153,7 +155,7 @@ impl SourceView {
                         locale,
                         cancel: &token,
                     };
-                    let plan = zone::load_plan(ui_map, &phase, |table, fields| {
+                    let plan = zone::load_plan(ui_map, &phase, options, |table, fields| {
                         read_table(&context, table, fields)
                     })?;
                     let rendered =
@@ -169,6 +171,7 @@ impl SourceView {
                         image: Arc::new(RenderImage::new([Frame::new(preview)])),
                         loaded: rendered.loaded,
                         missing: rendered.missing,
+                        overlay_unavailable: plan.overlay_unavailable,
                     })
                 })
                 .await;
@@ -249,6 +252,17 @@ impl SourceView {
             })
             .ok();
         }));
+    }
+    pub(super) fn set_zone_options(&mut self, options: zone::Options, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        self.zone_options = options;
+        if let Some(area) = self.zone_area {
+            self.select_zone(area, self.zone_phase, cx);
+        } else {
+            cx.notify();
+        }
     }
     pub(super) fn select_zone_expansion(&mut self, expansion: Option<u32>, cx: &mut Context<Self>) {
         if self.loading {
@@ -468,6 +482,47 @@ impl SourceView {
                                 })
                             },
                         )
+                        .child(
+                            div().flex().items_center().gap_2().flex_wrap().children(
+                                [
+                                    (
+                                        "Show Base Map",
+                                        self.zone_options.base,
+                                        zone::Options {
+                                            base: !self.zone_options.base,
+                                            ..self.zone_options
+                                        },
+                                    ),
+                                    (
+                                        "Show Overlays",
+                                        self.zone_options.overlays,
+                                        zone::Options {
+                                            overlays: !self.zone_options.overlays,
+                                            ..self.zone_options
+                                        },
+                                    ),
+                                ]
+                                .into_iter()
+                                .enumerate()
+                                .map(
+                                    |(i, (label, active, options))| {
+                                        div()
+                                            .id(("zone-layer-option", i))
+                                            .role(Role::Button)
+                                            .cursor_pointer()
+                                            .text_sm()
+                                            .child(format!(
+                                                "{} {}",
+                                                if active { "[x]" } else { "[ ]" },
+                                                self.t(label)
+                                            ))
+                                            .on_click(cx.listener(move |view, _, _, cx| {
+                                                view.set_zone_options(options, cx)
+                                            }))
+                                    },
+                                ),
+                            ),
+                        )
                         .when_some(self.zone_preview.as_ref(), |p, preview| {
                             p.child(
                                 div().flex_1().min_h_0().w_full().bg(rgb(0x2c3136)).child(
@@ -486,6 +541,14 @@ impl SourceView {
                                     &preview.missing,
                                 ],
                             )))
+                            .when(preview.overlay_unavailable, |p| {
+                                p.child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(rgb(0xefab85))
+                                        .child(self.t("Zone overlay metadata unavailable")),
+                                )
+                            })
                             .child(div().flex().justify_end().child(
                                 button("zone-export", "Export Map", true).on_click(
                                     cx.listener(|view, _, _, cx| view.export_zone_png(None, cx)),

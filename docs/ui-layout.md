@@ -46,3 +46,5 @@
 - Maps minimap：自动加载首批 64 个真实 WDT 地块的小地图，优先 MAID minimap FDID、回退原版 world/minimaps/{dir}/mapXX_YY.blp；16px 低分辨率拼图限制预览内存，按需继续加载后续批次，缺失保留网格并显示数量。选中实际图块使用原版半透明绿色覆盖，保留缩放和返回状态。选择导出原版 512×512 PNG（RGB、无 alpha 遮罩），原始图像可从纹理页导出。
 
 - Zones 原版独立入口已经恢复：AreaTable 区域名、内部名和真实 Map 资料片，UiMapAssignment/UiMapXMapArt 相位映射；共享原13个资料片图标，独立区域ID/名称搜索，左区域列表、右相位下拉和实际地图预览/PNG导出。Map art style/layer/tile 关系按原字段处理，16M画布/64M解码/1024图块限制，原分辨率RGBA合成，预览有界。显示叠加层和批量导出仍待后续。
+
+- Zones 叠加层已恢复：依据 WorldMapOverlay / WorldMapOverlayTile 的实际关联、偏移与行列组合，支持底图与叠加层独立开关、透明图层和原尺寸 PNG 导出；缺少可选叠加层元数据时保留底图并显示提示。
