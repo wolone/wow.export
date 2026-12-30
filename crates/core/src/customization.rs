@@ -744,17 +744,49 @@ pub fn npc_equipment_models(
     }
     Ok(result)
 }
+#[derive(Default, Debug)]
+pub struct NpcGeometryRules {
+    pub targets: Vec<u32>,
+    pub hide_groups: BTreeSet<u32>,
+}
+
+impl NpcGeometryRules {
+    pub fn hidden(
+        &self,
+        names: impl IntoIterator<Item = impl AsRef<str>>,
+        base: &BTreeSet<usize>,
+    ) -> BTreeSet<usize> {
+        let names: Vec<_> = names.into_iter().collect();
+        let mut hidden = hidden_groups_on_base(
+            names.iter().map(|name| name.as_ref()),
+            self.targets.iter().copied(),
+            base,
+        );
+        hidden.extend(names.iter().enumerate().filter_map(|(index, name)| {
+            let id = name
+                .as_ref()
+                .strip_prefix("geoset_")?
+                .split('_')
+                .next()?
+                .parse::<u32>()
+                .ok()?;
+            (id % 100 != 0 && self.hide_groups.contains(&(id / 100))).then_some(index)
+        }));
+        hidden
+    }
+}
 /** Read armor geoset choices for an NPC display; attachment models, texture
  * composition, and helmet/race visibility rules are handled separately. */
-pub fn npc_equipment_targets(
+pub fn npc_equipment_rules(
     display: u32,
     mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
-) -> io::Result<Vec<u32>> {
-    let (_, slots) = npc_equipment_slots(display, &mut load)?;
+) -> io::Result<NpcGeometryRules> {
+    let (extra, slots) = npc_equipment_slots(display, &mut load)?;
     if slots.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Default::default());
     }
-    let groups = load("ItemDisplayInfo", &["GeosetGroup"])?;
+    let groups = load("ItemDisplayInfo", &["GeosetGroup", "HelmetGeosetVis"])
+        .or_else(|_| load("ItemDisplayInfo", &["GeosetGroup"]))?;
     // Original NPC slot order, with shirt and legs before chest to resolve
     // conflicts in favor of chest. Glove, shoe, cloak and other groups are distinct.
     let mut targets = BTreeMap::new();
@@ -796,7 +828,41 @@ pub fn npc_equipment_targets(
             }
         }
     }
-    Ok(targets.into_values().collect())
+    let mut hide_groups = BTreeSet::new();
+    if let Some(row) = slots.get(&0).and_then(|id| groups.get(id))
+        && let Some(visibility) = row.get(1)
+        && let Ok(extras) = load(
+            "CreatureDisplayInfoExtra",
+            &["DisplayRaceID", "DisplaySexID"],
+        )
+        && let Some(identity) = extras.get(&extra)
+        && let Some(sex) = identity
+            .get(1)
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|&sex| sex <= 1)
+        && let Some(vis) = visibility
+            .split(',')
+            .nth(sex)
+            .and_then(|value| value.parse::<u32>().ok())
+            .filter(|&vis| vis != 0)
+        && let Ok(rules) = load(
+            "HelmetGeosetData",
+            &["HelmetGeosetVisDataID", "RaceID", "HideGeosetGroup"],
+        )
+    {
+        let race = number(identity, 0);
+        hide_groups.extend(
+            rules
+                .values()
+                .filter(|row| number(row, 0) == vis && number(row, 1) == race)
+                .filter_map(|row| row.get(2)?.parse::<u32>().ok())
+                .filter(|&group| group < 655),
+        );
+    }
+    Ok(NpcGeometryRules {
+        targets: targets.into_values().collect(),
+        hide_groups,
+    })
 }
 
 /// Match source geoset numbers, not display indices, so repeated submeshes stay in sync.
@@ -843,6 +909,35 @@ pub fn hidden_groups_on_base(
 mod tests {
     use super::*;
 
+    #[test]
+    fn npc_helmet_visibility_uses_exact_race_and_gender_and_hides_body_only() {
+        let rules = npc_equipment_rules(12, |table, _| {
+            Ok(match table {
+                "CreatureDisplayInfo" => Table::from([row(12, &["77"])]),
+                "CreatureDisplayInfoExtra" => Table::from([row(77, &["3", "1"])]),
+                "NPCModelItemSlotDisplayInfo" => Table::from([row(1, &["77", "0", "18"])]),
+                "ItemDisplayInfo" => Table::from([row(18, &["1,0", "98,99"])]),
+                "HelmetGeosetData" => Table::from([
+                    row(1, &["99", "3", "1"]),
+                    row(2, &["99", "4", "27"]),
+                    row(3, &["98", "3", "21"]),
+                ]),
+                _ => unreachable!(),
+            })
+        })
+        .unwrap();
+        assert_eq!(rules.hide_groups, BTreeSet::from([1]));
+        let names = [
+            "geoset_2701_0",
+            "geoset_2702_1",
+            "geoset_101_2",
+            "attachment_45_geoset_101_0",
+        ];
+        assert_eq!(
+            rules.hidden(names, &BTreeSet::from([1])),
+            BTreeSet::from([0, 2])
+        );
+    }
     #[test]
     fn npc_held_items_keep_concrete_creature_identity_and_default_modifier() {
         let models = npc_equipment_models(12, Some(13), |table, _| {
@@ -1117,7 +1212,7 @@ mod tests {
     }
     #[test]
     fn npc_equipment_resolves_display_slots_priorities_and_boots() {
-        let targets = npc_equipment_targets(12, |table, _| {
+        let rules = npc_equipment_rules(12, |table, _| {
             Ok(match table {
                 "CreatureDisplayInfo" => Table::from([row(12, &["77"])]),
                 "NPCModelItemSlotDisplayInfo" => Table::from([
@@ -1140,6 +1235,7 @@ mod tests {
             })
         })
         .unwrap();
+        let targets = rules.targets;
         assert!(targets.contains(&802));
         assert!(targets.contains(&1003));
         assert!(targets.contains(&1304));

@@ -14,7 +14,7 @@ use wow_export_core::{
     customization::{
         NpcBinding, active_direct_materials, active_skin_layers, hidden_groups,
         hidden_groups_on_base, load_options, npc_appearance, npc_equipment_models,
-        npc_equipment_targets,
+        npc_equipment_rules,
     },
     model::{M2, Mesh, Rig, attachment_points},
 };
@@ -317,19 +317,19 @@ impl SourceView {
                         locale,
                         cancel: &token,
                     };
-                    let targets = npc_equipment_targets(display, |table, fields| {
+                    let rules = npc_equipment_rules(display, |table, fields| {
                         read_table(&context, table, fields)
                     });
                     let attachments = attached_equipment(
                         &context, display, creature, &bytes, base_mesh, &generated,
                     );
-                    (targets, attachments)
+                    (rules, attachments)
                 })
                 .await;
             this.update(cx, |view, cx| {
                 view.loading = false;
                 view.cancel_token = None;
-                let (targets, attachments) = result;
+                let (rules, attachments) = result;
                 let (attached, skipped) = match attachments {
                     Ok(result) => result,
                     Err(error) => {
@@ -337,22 +337,25 @@ impl SourceView {
                         (None, 0)
                     }
                 };
-                match targets {
-                    Ok(targets) if targets.is_empty() && attached.is_none() => {
+                match rules {
+                    Ok(rules)
+                        if rules.targets.is_empty()
+                            && rules.hide_groups.is_empty()
+                            && attached.is_none() =>
+                    {
                         if view.error.is_none() {
                             view.error = Some("No supported NPC equipment geometry found".into());
                         }
                     }
-                    Ok(targets) => {
+                    Ok(rules) => {
                         if let Some(asset) = view.inspected.as_mut()
                             && let Some(mut model) = asset.model.take()
                         {
                             let (yaw, zoom, pose, options) =
                                 (model.yaw, model.zoom, model.pose, model.options);
                             if let Some(mut combined) = attached {
-                                combined.hidden = Arc::new(hidden_groups_on_base(
+                                combined.hidden = Arc::new(rules.hidden(
                                     combined.mesh.primitives.iter().map(|p| &p.name),
-                                    targets,
                                     &asset.npc_fixed_hidden,
                                 ));
                                 Arc::make_mut(&mut combined.textures).extend(
@@ -378,9 +381,8 @@ impl SourceView {
                                     view.retired_images.push(texture.image);
                                 }
                             } else {
-                                model.hidden = Arc::new(hidden_groups_on_base(
+                                model.hidden = Arc::new(rules.hidden(
                                     model.mesh.primitives.iter().map(|p| &p.name),
-                                    targets,
                                     &asset.npc_fixed_hidden,
                                 ));
                             }
@@ -406,7 +408,7 @@ impl SourceView {
             .child(div().id("npc-equipment").role(Role::Button).cursor_pointer()
                 .child(self.t(if self.npc_equipment_applied {"Reset NPC equipment"} else {"Apply NPC equipment"}))
                 .on_click(cx.listener(|view,_,_,cx| view.toggle_npc_equipment(cx))))
-            .child(div().text_sm().child(self.t("Geosets, supported rigid attachments and skinned collection models. Skin composition and helmet visibility rules are not applied.")))
+            .child(div().text_sm().child(self.t("Geosets, supported rigid attachments, collection models and helmet visibility. Equipment texture layering is not applied.")))
     }
 
     pub(super) fn load_character_options(&mut self, cx: &mut Context<Self>) {

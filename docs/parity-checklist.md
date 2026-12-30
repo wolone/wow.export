@@ -1,12 +1,12 @@
 # Rust 与原版功能等价清单
 
-基线：Rust M0–M7 本地候选已完成；持续补齐原版 UI 与功能等价。当前 87 项离线测试通过，另 1 项在线测试忽略，合成 GPUI 验收已按阶段执行。此清单描述实际实现范围，不代表真实客户端功能覆盖率。
+基线：Rust M0–M7 本地候选已完成；持续补齐原版 UI 与功能等价。当前 88 项离线测试通过，另 1 项在线测试忽略，合成 GPUI 验收已按阶段执行。此清单描述实际实现范围，不代表真实客户端功能覆盖率。
 
 | 优先级 | 原版入口或模块 | 已实现 | 仍待迁移 / 验收 |
 | --- | --- | --- | --- |
 | P0 | CASC 初始化与 DB2 | 本地/CDN 读取、Listfile 和 TACT 自动加载、目录/角色/Data 自动 DBD 与 manifest，手工覆盖与缓存 | 真实在线元数据与游戏版本验收（遵守授权原始数据边界） |
 | P0 | 资源浏览 | 原版源选择/图标导航、Data/Textures/Text/Fonts/Models/Maps 专用工作区及目录 | 未知文件识别、原始文件细节与真实视觉对比 |
-| P0 | Character / Creature / ItemSet | 角色/NPC/物品/套装/装饰目录、角色几何组/直接材质/皮肤合成、NPC 固定模型和烘焙、刚性及集合装备、具体NPC手持游戏物品 | 角色装备组合、NPC 逐槽开关、头盔隐藏规则、其他条件模型及真实游戏验收 |
+| P0 | Character / Creature / ItemSet | 角色/NPC/物品/套装/装饰目录、角色几何组/直接材质/皮肤合成、NPC 固定模型和烘焙、刚性及集合装备、具体NPC手持游戏物品 | 角色装备组合、NPC 逐槽开关、其他条件模型及真实游戏验收 |
 | P1 | Zones | Area/UiMap 目录、资料片筛选、相位切换、底图与叠加层透明拼接及原尺寸 PNG | 批量导出、真实客户端数据与截图验收 |
 | P1 | Blender | OBJ、glTF、GLB、STL 和放置 CSV 等输出 | Blender addon 安装/检测/导入工作流，真实 Blender 和 UE 场景验证 |
 | P1 | Audio / Video / Fonts / Text | 资源签名和本地系统查看器、RAW；Text 等宽分页、Fonts 实际字形与进程内预览 | 应用内音视频播放、VP9 AVI 解码、完整字体输入法与字体覆盖、真实资源验收（不下载未授权音乐） |
@@ -77,3 +77,5 @@
 - 固定 NPC 外观：CreatureDisplayInfoExtra 种族/性别→ChrRaceXChrModel→ChrModel→实际身体模型，保留原 NPC display ID；固定 CreatureDisplayInfoOption 选择、HD 烘焙材质资源优先（唯一 UsageType0 FDID，普通资源备用）和原版布局完整皮肤图层，初始几何组选项自动应用。装备几何组选项和附着模型保留固定肤色/纹理，重置恢复固定外观。86 项测试（1 项实时联网忽略）、Clippy、24资源真实 GPUI 合成场景验证身体模型42而原显示模型45、固定几何组、HD纹理48的实像素、装备切换/复位与OBJ/MTL PNG，22/8 NPC和18皮肤回归通过。实际WoW客户端/高级头盔及手持物品仍待验收或迁移。
 
 - NPC 手持游戏物品：保留具体 Creature ID（共享 display 时不混用），Creature.AlwaysItem 数组→ItemModifiedAppearance 默认0/最低 modifier→ItemAppearance→ItemDisplayInfo 实际模型与材质；原版主手1（游戏内弓类按原版左手2）、副手2/0附件映射。87 项测试（1 项实时联网忽略）、Clippy、20资源实际 WDC 数值数组合成 GPUI 场景验证模型48/49/50、手部/副手附件坐标、STL和复位，24/22/8旧NPC场景回归通过。用户正在运行旧根exe，编译链接成功的新中间exe独立验收，根exe未覆盖。
+
+- NPC 头盔可见性：ItemDisplayInfo HelmetGeosetVis[性别] 与 CreatureDisplayInfoExtra 种族/性别、HelmetGeosetData 的真实规则关联，精确隐藏身体 group*100+1..99，保留附加模型并在复位恢复固定 NPC 外观。88 项测试（1项实时联网忽略）、Clippy、新独立程序25资源GPUI实际 female/race 规则隐藏头发及保留其他几何组、HD纹理及OBJ导出、24/20/22/8旧NPC回归通过。用户运行中的根exe未覆盖。
