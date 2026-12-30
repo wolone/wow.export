@@ -138,6 +138,7 @@ pub struct Asset {
     pub text_page: usize,
     pub font: Option<crate::font_ui::FontPreview>,
     pub model: Option<ModelPreview>,
+    pub wmo_doodads: Option<crate::wmo_ui::WmoPreview>,
     pub ribbon: Vec<(u32, Arc<RenderImage>)>,
     pub ribbon_texture: Option<(u32, Texture)>,
     pub map: Option<(wow_export_core::terrain::Wdt, Arc<RenderImage>)>,
@@ -244,6 +245,15 @@ impl Asset {
         } else {
             (None, None)
         };
+        let (wmo_doodads, doodad_error) =
+            if let Some(model) = model.as_ref().filter(|_| bytes.starts_with(b"REVM")) {
+                match crate::wmo_ui::WmoPreview::new(&bytes, model) {
+                    Ok(value) => (value, None),
+                    Err(error) => (None, Some(error.to_string())),
+                }
+            } else {
+                (None, None)
+            };
         let ribbon = model
             .as_ref()
             .map(crate::model_ui::texture_ribbon)
@@ -273,13 +283,17 @@ impl Asset {
             text_page: 0,
             font: None,
             model,
+            wmo_doodads,
             ribbon,
             ribbon_texture: None,
             map,
             minimap: None,
             terrain,
             map_tile: None,
-            preview_error: preview_error.or(model_error).or(data_error),
+            preview_error: preview_error
+                .or(model_error)
+                .or(data_error)
+                .or(doodad_error),
             data,
             schema: None,
         }

@@ -142,7 +142,7 @@ impl Mesh {
         self.append_equipment(equipment, &format!("collection_{name}"))
     }
 
-    fn append_equipment(&mut self, mut equipment: Mesh, name: &str) -> io::Result<()> {
+    pub(super) fn append_equipment(&mut self, mut equipment: Mesh, name: &str) -> io::Result<()> {
         if self.vertices.len().saturating_add(equipment.vertices.len()) > MAX_VERTICES
             || self
                 .triangle_count()

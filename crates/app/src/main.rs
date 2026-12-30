@@ -27,6 +27,7 @@ mod texture_atlas_ui;
 mod texture_ui;
 mod ui_nav;
 mod ui_source;
+mod wmo_ui;
 mod zone_ui;
 
 use assets::{Asset, ExportFormat, ExportOptions, Texture};
@@ -2210,6 +2211,9 @@ impl SourceView {
                     .when_some(asset.model.as_ref(), |panel, model| {
                         panel
                             .child(self.model_controls(model, cx, true))
+                            .when_some(asset.wmo_doodads.as_ref(), |panel, doodads| {
+                                panel.child(self.wmo_controls(doodads, cx))
+                            })
                             .when(
                                 asset.character_model.is_some() && asset.npc_display.is_none(),
                                 |panel| {
@@ -3384,7 +3388,19 @@ fn verify_source(
                         let character_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/ChrModel.dbd").is_file());
                         let itemset_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/ItemSet.dbd").is_file());
                         let npc_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/NPCModelItemSlotDisplayInfo.dbd").is_file());
-                        if npc_fixture {
+                        if view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-wmo-doodads")) {
+                            match catalog_step {
+                                0=>{view.inspect_variant(42,None,Vec::new(),None,None,_cx);}
+                                1=>{let asset=view.inspected.as_ref().unwrap();let wmo=asset.wmo_doodads.as_ref().unwrap();assert_eq!(wmo.data.sets.len(),2);assert!(wmo.selected.is_empty());assert_eq!(asset.model.as_ref().unwrap().mesh.vertices.len(),3);view.toggle_wmo_doodad_set(0,_cx);}
+                                2=>{let asset=view.inspected.as_ref().unwrap();let model=asset.model.as_ref().unwrap();assert_eq!(asset.wmo_doodads.as_ref().unwrap().selected,BTreeSet::from([0]));assert_eq!(model.mesh.vertices.len(),6);assert_eq!(model.mesh.vertices[3].position,[1.,3.,-2.]);assert!(model.mesh.primitives[1].name.starts_with("doodad_0_45_"));view.toggle_wmo_doodad_set(1,_cx);}
+                                3=>{let asset=view.inspected.as_ref().unwrap();let model=asset.model.as_ref().unwrap();assert_eq!(model.mesh.vertices.len(),9);assert_eq!(model.mesh.vertices[6].position,[4.,6.,-5.]);assert!(model.mesh.primitives[2].name.starts_with("doodad_1_45_"));view.export_model(ModelFormat::Glb,Some(path.clone()),_cx);}
+                                4=>{assert_eq!(&std::fs::read(path.join("file_42.glb")).unwrap()[..4],b"glTF");view.toggle_wmo_doodad_set(0,_cx);}
+                                5=>{let asset=view.inspected.as_ref().unwrap();let model=asset.model.as_ref().unwrap();assert_eq!(model.mesh.vertices.len(),6);assert_eq!(model.mesh.vertices[3].position,[4.,6.,-5.]);view.toggle_wmo_doodad_set(1,_cx);}
+                                _=>{let asset=view.inspected.as_ref().unwrap();assert!(asset.wmo_doodads.as_ref().unwrap().selected.is_empty());assert_eq!(asset.model.as_ref().unwrap().mesh.vertices.len(),3);println!("WMO DOODAD SMOKE PASS: actual MODS/MODD/MODI, independent selections, repeated model instances, transform, GLB and reset");}
+                            }
+                            catalog_step+=1;
+                            if catalog_step<=6{return false;}
+                        } else if npc_fixture {
                             let attachment_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/ModelFileData.dbd").is_file());
                             let shoulder_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/ComponentModelFileData.dbd").is_file());
                             let collection_fixture=view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-npc-collection"));

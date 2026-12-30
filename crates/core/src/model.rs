@@ -1,6 +1,7 @@
 //! Bounded static mesh data shared by the M2 and WMO readers.
 use std::io;
 mod attachment;
+pub mod doodads;
 pub use attachment::{Attachment, attachment_points};
 mod legacy;
 mod m3;

@@ -93,3 +93,5 @@
 - Characters 外部蒙皮模型：按实际 ChrCustomizationElement → ChrCustomizationSkinnedModel 累积同一 CollectionsFileDataID 的 geoset，合并选中组及 ID0，隐藏基础模型的被替换组；复用 CRC/枢轴骨骼重映射、直接材质和合成皮肤（type8 缺失回退 type1），切换时重新计算并保留装备流程。92 个测试（1 个实时网络忽略）、Clippy、25 资源 GPUI 实际 DB2 合成夹具验证基础组隐藏、权重/关节、直接纹理、GLB 和复位；24/18/28 资源装备/皮肤回归通过。真实客户端和复合组合仍待验收。
 
 - Characters 条件身体模型：按实际 ChrCustomizationCondModel → CreatureModelData → FileDataID，首个活动选项触发替代身体；加载新骨架并重置旧动画，继承选择/材质/装备，取消选项恢复基础身体；RAW 保持原始文件，模型导出使用当前实际 ID。93 个测试、Clippy，27 资源 GPUI 验证真实 DB2 切换、装备挂点随身体从 x=2 移至 x=7、GLB 与恢复，25/24/28 资源回归通过。真实 WoW 客户端仍待验收。
+
+- WMO 附属模型组：读取 MODS/MODD/MODI/MODN，独立多选、同一 FileDataID 多实例、姿态四元数与位置/缩放转换，基础组保持，当前合并模型可导出，现代 CASC 与按名旧版 M2 路径复用现有解析器；限制 4096 个预览实例和顶点/索引预算，缺失资源明确报告。95 个测试、Clippy、5 资源 GPUI 验证两组实例、GLB 与复位，27 资源条件模型回归通过。原版独立模型文件及 placement CSV 的导出待下一阶段，实际客户端仍未验收。

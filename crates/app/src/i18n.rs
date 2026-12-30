@@ -168,6 +168,8 @@ impl Language {
                 "所选选项更新模型组、纹理及支持的身体模型，同时保留装备。"
             }
             "Conditional model: {0}" => "条件模型：{0}",
+            "Doodad sets {0}/{1}" => "附属模型组 {0}/{1}",
+            "{0} {1} ({2} instances)" => "{0} {1}（{2} 个实例）",
             "Select local WoWDBDefs directory" => "选择本地 WoWDBDefs 目录",
             "Select matching local DBD schema" => "选择匹配的本地 DBD 定义",
             "Export install files to directory" => "选择安装文件导出目录",
