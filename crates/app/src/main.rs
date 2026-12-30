@@ -98,6 +98,7 @@ struct SourceView {
     character_options: Vec<wow_export_core::customization::OptionGroup>,
     character_choices: std::collections::BTreeMap<usize, usize>,
     character_page: usize,
+    npc_equipment_applied: bool,
     catalog: Option<wow_export_core::catalog::Catalog>,
     catalog_page: usize,
     install_catalog: Option<Arc<install_ui::Catalog>>,
@@ -164,6 +165,7 @@ impl SourceView {
             character_options: Vec::new(),
             character_choices: Default::default(),
             character_page: 0,
+            npc_equipment_applied: false,
             catalog: None,
             catalog_page: 0,
             install_catalog: None,
@@ -506,7 +508,7 @@ impl SourceView {
         tile: Option<map_export::MapTile>,
         cx: &mut Context<Self>,
     ) {
-        self.inspect_variant(id, tile, Vec::new(), None, cx);
+        self.inspect_variant(id, tile, Vec::new(), None, None, cx);
     }
 
     fn inspect_variant(
@@ -515,6 +517,7 @@ impl SourceView {
         tile: Option<map_export::MapTile>,
         variants: Vec<u32>,
         character_model: Option<u32>,
+        npc_display: Option<u32>,
         cx: &mut Context<Self>,
     ) {
         if self.loading {
@@ -546,6 +549,7 @@ impl SourceView {
                         );
                         asset.map_tile = tile;
                         asset.character_model = character_model;
+                        asset.npc_display = npc_display;
                         asset
                     })
                 })
@@ -573,6 +577,7 @@ impl SourceView {
         self.character_options.clear();
         self.character_choices.clear();
         self.character_page = 0;
+        self.npc_equipment_applied = false;
         self.map_selected.clear();
         if let Some(asset) = self.inspected.take() {
             if let Some((_, image)) = asset.map {
@@ -1753,6 +1758,9 @@ impl SourceView {
                             .when(asset.character_model.is_some(), |panel| {
                                 panel.child(self.character_controls(cx))
                             })
+                            .when(asset.npc_display.is_some(), |panel| {
+                                panel.child(self.npc_equipment_controls(cx))
+                            })
                     })
                     .when_some(asset.texture.as_ref(), |panel, texture| {
                         let (level, mask, mips) = (texture.level, texture.mask, texture.mips);
@@ -2610,7 +2618,26 @@ fn verify_source(
                         use wow_export_core::catalog::CatalogKind;
                         let character_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/ChrModel.dbd").is_file());
                         let itemset_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/ItemSet.dbd").is_file());
-                        if itemset_fixture {
+                        let npc_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/NPCModelItemSlotDisplayInfo.dbd").is_file());
+                        if npc_fixture {
+                            match catalog_step {
+                                0=>{view.schema_dir=view.installation.as_ref().map(|p|p.join("definitions"));view.load_catalog(CatalogKind::Creatures,false,_cx);}
+                                1=>{
+                                    let catalog=view.catalog.as_ref().expect("DB2 creature catalog");
+                                    assert_eq!(catalog.entries.len(),1);
+                                    let entry=&catalog.entries[0];
+                                    assert_eq!(entry.name,"Test NPC");
+                                    assert_eq!(entry.display_id,12);
+                                    view.inspect_variant(42,None,entry.textures.clone(),None,Some(entry.display_id),_cx);
+                                }
+                                2=>{assert_eq!(view.inspected.as_ref().unwrap().model.as_ref().unwrap().mesh.primitives.len(),2);view.toggle_npc_equipment(_cx);}
+                                3=>{assert!(view.npc_equipment_applied);assert_eq!(*view.inspected.as_ref().unwrap().model.as_ref().unwrap().hidden,BTreeSet::from([0]));view.export_model(ModelFormat::Stl,Some(path.clone()),_cx);}
+                                4=>{assert_eq!(std::fs::read(path.join("file_42.stl")).unwrap().len(),134);view.toggle_npc_equipment(_cx);}
+                                _=>{assert!(!view.npc_equipment_applied);assert!(view.inspected.as_ref().unwrap().model.as_ref().unwrap().hidden.is_empty());println!("NPC EQUIPMENT SMOKE PASS: display slots, selected geoset, filtered STL and reset");}
+                            }
+                            catalog_step+=1;
+                            if catalog_step<=5{return false;}
+                        } else if itemset_fixture {
                             match catalog_step {
                                 0=>{view.schema_dir=view.installation.as_ref().map(|p|p.join("definitions"));view.load_catalog(CatalogKind::ItemSets,false,_cx);}
                                 1=>{
@@ -2621,7 +2648,7 @@ fn verify_source(
                                     assert_eq!(entry.item_members,[16]);
                                     assert_eq!(entry.models,[42]);
                                     assert_eq!(entry.textures,[44]);
-                                    view.inspect_variant(42,None,entry.textures.clone(),None,_cx);
+                                    view.inspect_variant(42,None,entry.textures.clone(),None,None,_cx);
                                 }
                                 2=>{assert_eq!(view.inspected.as_ref().unwrap().model.as_ref().unwrap().mesh.primitives.len(),2);view.export_model(ModelFormat::Glb,Some(path.clone()),_cx);}
                                 _=>{assert_eq!(&std::fs::read(path.join("file_42.glb")).unwrap()[..4],b"glTF");println!("ITEM SET SMOKE PASS: DB2 member, model and texture links, GLB");}
@@ -2634,7 +2661,7 @@ fn verify_source(
                                 1=>{
                                     let entry=&view.catalog.as_ref().unwrap().entries[0];
                                     assert_eq!(entry.name,"Test Race / Male");assert_eq!(entry.character_model,Some(13));
-                                    view.inspect_variant(42,None,entry.textures.clone(),entry.character_model,_cx);
+                                    view.inspect_variant(42,None,entry.textures.clone(),entry.character_model,None,_cx);
                                 }
                                 2=>{assert_eq!(view.inspected.as_ref().unwrap().model.as_ref().unwrap().mesh.primitives.len(),2);view.load_character_options(_cx);}
                                 3=>{assert_eq!(view.character_options[0].name,"Hair");view.cycle_character_choice(0,_cx);}
@@ -2657,7 +2684,7 @@ fn verify_source(
                                 let entry=&catalog.entries[0];
                                 assert_eq!(entry.name,"Test Chair");
                                 assert_eq!(entry.models,[42]);
-                                view.inspect_variant(42,None,Vec::new(),None,_cx);
+                                view.inspect_variant(42,None,Vec::new(),None,None,_cx);
                             }
                             2=>{
                                 assert_eq!(view.inspected.as_ref().unwrap().model.as_ref().unwrap().mesh.triangle_count(),1);

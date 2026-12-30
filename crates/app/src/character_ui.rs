@@ -4,9 +4,97 @@ use crate::{
 };
 use gpui::{AppContext, Context, IntoElement, Role, div, prelude::*, rgb};
 use std::sync::{Arc, atomic::AtomicBool};
-use wow_export_core::customization::{hidden_groups, load_options};
+use wow_export_core::customization::{hidden_groups, load_options, npc_equipment_targets};
 
 impl SourceView {
+    pub(super) fn toggle_npc_equipment(&mut self, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        if self.npc_equipment_applied {
+            self.npc_equipment_applied = false;
+            if let Some(model) = self.inspected.as_mut().and_then(|a| a.model.as_mut()) {
+                model.hidden = Arc::new(Default::default());
+                let (yaw, zoom, pose) = (model.yaw, model.zoom, model.pose);
+                self.render_model(yaw, zoom, pose, cx);
+            }
+            return;
+        }
+        let Some(display) = self.inspected.as_ref().and_then(|a| a.npc_display) else {
+            return;
+        };
+        let (Some(build), Some(list), Some(dir)) = (
+            self.active_build.clone(),
+            self.listfile.clone(),
+            self.schema_dir.clone(),
+        ) else {
+            self.error = Some("Load a creature catalog with local DBD definitions first".into());
+            cx.notify();
+            return;
+        };
+        let version = if self.builds.len() == 1 {
+            Some(self.builds[0].version.clone())
+        } else {
+            None
+        };
+        let locale = self.locale;
+        let token = Arc::new(AtomicBool::new(false));
+        self.cancel_token = Some(token.clone());
+        self.stop_animation();
+        self.loading = true;
+        self.error = None;
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let context = TableContext {
+                        build: &build,
+                        list: &list,
+                        dir: &dir,
+                        version: version.as_deref(),
+                        locale,
+                        cancel: &token,
+                    };
+                    npc_equipment_targets(display, |table, fields| {
+                        read_table(&context, table, fields)
+                    })
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                view.loading = false;
+                view.cancel_token = None;
+                match result {
+                    Ok(targets) if targets.is_empty() => {
+                        view.error = Some("No supported NPC equipment geometry found".into())
+                    }
+                    Ok(targets) => {
+                        if let Some(model) = view.inspected.as_mut().and_then(|a| a.model.as_mut())
+                        {
+                            model.hidden = Arc::new(hidden_groups(
+                                model.mesh.primitives.iter().map(|p| &p.name),
+                                targets,
+                            ));
+                            view.npc_equipment_applied = true;
+                            let (yaw, zoom, pose) = (model.yaw, model.zoom, model.pose);
+                            view.render_model(yaw, zoom, pose, cx);
+                        }
+                    }
+                    Err(e) => view.error = Some(e.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    pub(super) fn npc_equipment_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div().flex().flex_col().gap_1().p_1()
+            .child(div().id("npc-equipment").role(Role::Button).cursor_pointer()
+                .child(self.t(if self.npc_equipment_applied {"Reset NPC equipment geometry"} else {"Apply NPC equipment geometry"}))
+                .on_click(cx.listener(|view,_,_,cx| view.toggle_npc_equipment(cx))))
+            .child(div().text_sm().child(self.t("Geometry only; equipment resets manual group visibility. Attachments, textures and helmet rules are not applied.")))
+    }
+
     pub(super) fn load_character_options(&mut self, cx: &mut Context<Self>) {
         if self.loading {
             return;

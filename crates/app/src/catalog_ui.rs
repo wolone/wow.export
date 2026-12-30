@@ -350,6 +350,8 @@ impl SourceView {
                         }
                         for (j, &id) in entry.models.iter().take(8).enumerate() {
                             let character = entry.character_model;
+                            let npc_display =
+                                (kind == CatalogKind::Creatures).then_some(entry.display_id);
                             let variants = if entry.creature_variants {
                                 entry.textures.clone()
                             } else {
@@ -369,6 +371,7 @@ impl SourceView {
                                             None,
                                             variants.clone(),
                                             character,
+                                            npc_display,
                                             cx,
                                         )
                                     })),

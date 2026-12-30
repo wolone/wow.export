@@ -116,3 +116,5 @@ M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立
 - 多语言第二阶段：编号占位符和 Notice 原始参数分离，模型／目录计数、角色／安装／地图信息、批量及单项导出结果在语言切换时重新渲染，固定错误翻译、原始底层诊断保留。58 项 workspace tests、fmt/check/Clippy 和实际 GPUI 纹理（批量失败重试与覆盖）、模型（OBJ/glTF/GLB/STL）、地图（边缘、OBJ/CSV/JSON）及语言切换通过。用户正在运行旧版调试 exe，Cargo 已编译新版中间产物但无法覆盖旧文件；用同一新版中间 exe 运行回归，未关闭用户程序。
 
 - 多语言静态收尾：CDN 产品显示名称、媒体类型、MPQ 状态和旧版版本提示、预览上限提示完成翻译；删除过时的未迁移侧栏提示。58 项 tests、Clippy、实际 GPUI --smoke-source 语言即时切换及两个合成版本通过。原始资源名称、地区／产品 ID、底层诊断和导出数据不翻译。后续语言包可独立扩展；继续装备等原功能等价。
+
+- NPC 装备几何：关联 CreatureDisplayInfo.ExtendedDisplayInfoID、NPCModelItemSlotDisplayInfo、ItemDisplayInfo.GeosetGroup，按原版槽位映射、胸甲优先和鞋部规则选择存在的几何组件，忽略无效槽位。GPUI 明确应用或恢复装备几何，提示会重置手动分组，尚未迁移附着模型、材质合成、头盔种族规则。59 项 workspace tests、Clippy、真实 GPUI 8 个合成 CASC 资源 smoke（选中并导出单三角形 STL、恢复）通过，未验证真实客户端。

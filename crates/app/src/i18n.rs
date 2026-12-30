@@ -233,6 +233,15 @@ impl Language {
             "Unrecognized media or font signature" => "无法识别媒体或字体签名",
             "Item texture material tables unavailable" => "物品纹理材质表不可用",
             "Legacy MPQ (version unverified)" => "旧版 MPQ（版本未验证）",
+            "Load a creature catalog with local DBD definitions first" => {
+                "请先使用本地 DBD 定义加载生物目录"
+            }
+            "No supported NPC equipment geometry found" => "未找到受支持的 NPC 装备几何组件",
+            "Reset NPC equipment geometry" => "重置 NPC 装备几何组件",
+            "Apply NPC equipment geometry" => "应用 NPC 装备几何组件",
+            "Geometry only; equipment resets manual group visibility. Attachments, textures and helmet rules are not applied." => {
+                "仅调整几何组件；装备会重置手动分组可见性。不应用附着模型、纹理和头盔规则。"
+            }
             _ => english,
         }
     }

@@ -95,6 +95,75 @@ pub fn load_options(
     result.sort_by_key(|(order, id, _)| (*order, *id));
     Ok(result.into_iter().map(|(_, _, o)| o).collect())
 }
+
+/** Read armor geoset choices for an NPC display; attachment models, texture
+ * composition, and helmet/race visibility rules are handled separately. */
+pub fn npc_equipment_targets(
+    display: u32,
+    mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
+) -> io::Result<Vec<u32>> {
+    let displays = load("CreatureDisplayInfo", &["ExtendedDisplayInfoID"])?;
+    let Some(extra) = displays
+        .get(&display)
+        .map(|row| number(row, 0))
+        .filter(|&id| id != 0)
+    else {
+        return Ok(Vec::new());
+    };
+    let armor = load(
+        "NPCModelItemSlotDisplayInfo",
+        &["NpcModelID", "ItemSlot", "ItemDisplayInfoID"],
+    )?;
+    let groups = load("ItemDisplayInfo", &["GeosetGroup"])?;
+    let slots: BTreeMap<_, _> = armor
+        .values()
+        .filter(|row| number(row, 0) == extra && number(row, 2) != 0)
+        .filter_map(|row| Some((row.get(1)?.parse::<u32>().ok()?, number(row, 2))))
+        .collect();
+    // Original NPC slot order, with shirt and legs before chest to resolve
+    // conflicts in favor of chest. Glove, shoe, cloak and other groups are distinct.
+    let mut targets = BTreeMap::new();
+    for slot in [2, 5, 3, 0, 1, 4, 6, 7, 8, 9, 10] {
+        let Some(row) = slots.get(&slot).and_then(|id| groups.get(id)) else {
+            continue;
+        };
+        let Some(field) = row.first() else {
+            continue;
+        };
+        let values: Vec<_> = field.split(',').map(|v| v.parse::<u32>().ok()).collect();
+        let mapping: &[(usize, u32)] = match slot {
+            0 => &[(0, 27), (1, 21)],
+            1 => &[(0, 26)],
+            2 => &[(0, 8), (1, 10)],
+            3 => &[(0, 8), (1, 10), (2, 13), (3, 22), (4, 28)],
+            4 => &[(0, 18)],
+            5 => &[(0, 11), (1, 9), (2, 13)],
+            6 => &[(0, 5), (1, 20)],
+            8 => &[(0, 4), (1, 23)],
+            9 => &[(0, 12)],
+            10 => &[(0, 15)],
+            _ => &[],
+        };
+        for &(index, group) in mapping {
+            let Some(value) = values.get(index).copied().unwrap_or(Some(0)) else {
+                continue;
+            };
+            let value = if group == 20 {
+                if value == 0 { 2 } else { value }
+            } else {
+                let Some(value) = value.checked_add(1) else {
+                    continue;
+                };
+                value
+            };
+            if (1..100).contains(&value) {
+                targets.insert(group, group * 100 + value);
+            }
+        }
+    }
+    Ok(targets.into_values().collect())
+}
+
 /// Match source geoset numbers, not display indices, so repeated submeshes stay in sync.
 pub fn hidden_groups(
     names: impl IntoIterator<Item = impl AsRef<str>>,
@@ -131,6 +200,43 @@ pub fn hidden_groups(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn npc_equipment_resolves_display_slots_priorities_and_boots() {
+        let targets = npc_equipment_targets(12, |table, _| {
+            Ok(match table {
+                "CreatureDisplayInfo" => Table::from([row(12, &["77"])]),
+                "NPCModelItemSlotDisplayInfo" => Table::from([
+                    row(1, &["77", "2", "21"]), // shirt lower priority
+                    row(2, &["77", "3", "22"]), // chest overrides shirt and pants
+                    row(3, &["77", "5", "23"]),
+                    row(4, &["77", "6", "24"]), // boots special feet
+                    row(5, &["99", "0", "25"]), // different NPC
+                    row(6, &["77", "99", "25"]),
+                    row(7, &["77", "bad", "25"]), // unknown slot
+                ]),
+                "ItemDisplayInfo" => Table::from([
+                    row(21, &["3,4"]),
+                    row(22, &["1,2,3,0,0"]),
+                    row(23, &["4,0,7"]),
+                    row(24, &["0,0"]),
+                    row(25, &["1"]),
+                ]),
+                _ => unreachable!(),
+            })
+        })
+        .unwrap();
+        assert!(targets.contains(&802));
+        assert!(targets.contains(&1003));
+        assert!(targets.contains(&1304));
+        assert!(targets.contains(&2002));
+        assert!(!targets.contains(&2702));
+        assert_eq!(
+            hidden_groups(["geoset_801_0", "geoset_802_1", "geoset_999_2"], targets),
+            BTreeSet::from([0])
+        );
+    }
+
     fn row(id: u32, fields: &[&str]) -> (u32, Vec<String>) {
         (id, fields.iter().map(|v| (*v).to_owned()).collect())
     }
