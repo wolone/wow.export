@@ -5,6 +5,7 @@ mod data_ui;
 mod group_ui;
 mod i18n;
 mod install_ui;
+mod listfile_source;
 mod map_export;
 mod map_ui;
 mod media;
@@ -328,6 +329,8 @@ impl SourceView {
             return;
         };
         let legacy = info.product == "legacy-mpq";
+        let listfile_path = self.prefs.listfile_path.clone();
+        let listfile_cache = self.prefs.listfile_cache();
         let key = info.build_key.clone();
         if !legacy && key.is_none() {
             self.error = Some("Selected build has no Build Key in .build.info".into());
@@ -368,6 +371,19 @@ impl SourceView {
                         )
                     };
                     let ids = build.file_ids(locale)?;
+                    let listfile = if legacy {
+                        listfile
+                    } else {
+                        listfile_source::load(
+                            listfile_path.as_deref(),
+                            Some(&path),
+                            listfile_cache.as_deref(),
+                            &token,
+                        )
+                        .map(Arc::new)
+                        .map_err(|error| eprintln!("Automatic listfile unavailable: {error}"))
+                        .ok()
+                    };
                     Ok::<_, std::io::Error>((build, ids, listfile))
                 })
                 .await;
@@ -400,6 +416,8 @@ impl SourceView {
         if self.loading {
             return;
         }
+        let listfile_path = self.prefs.listfile_path.clone();
+        let listfile_cache = self.prefs.listfile_cache();
         let product = self.remote_product;
         let region = self.remote_region;
         let keys = self.tact_keys.clone();
@@ -414,14 +432,23 @@ impl SourceView {
                 .background_spawn(async move {
                     let (build, summary) = ActiveBuild::remote(product, region, &token, keys)?;
                     let ids = build.file_ids(locale)?;
-                    Ok::<_, std::io::Error>((build, summary, ids))
+                    let listfile = listfile_source::load(
+                        listfile_path.as_deref(),
+                        None,
+                        listfile_cache.as_deref(),
+                        &token,
+                    )
+                    .map(Arc::new)
+                    .map_err(|error| eprintln!("Automatic listfile unavailable: {error}"))
+                    .ok();
+                    Ok::<_, std::io::Error>((build, summary, ids, listfile))
                 })
                 .await;
             this.update(cx, |view, cx| {
                 view.loading = false;
                 view.cancel_token = None;
                 match result {
-                    Ok((build, summary, ids)) => {
+                    Ok((build, summary, ids, listfile)) => {
                         view.active_build = Some(build);
                         view.remote_summary = Some(summary);
                         view.installation = None;
@@ -434,7 +461,7 @@ impl SourceView {
                         view.catalog_page = 0;
                         view.clear_install();
                         view.batch_status = None;
-                        view.listfile = None;
+                        view.listfile = listfile;
                     }
                     Err(error) => view.error = Some(error.to_string()),
                 }
@@ -1452,6 +1479,50 @@ impl SourceView {
         self.page = 0;
     }
 
+    fn retry_automatic_listfile(&mut self, cx: &mut Context<Self>) {
+        if self.loading || matches!(self.active_build, None | Some(ActiveBuild::Mpq(_))) {
+            return;
+        }
+        let preferred = self.prefs.listfile_path.clone();
+        let install = self.installation.clone();
+        let cache = self.prefs.listfile_cache();
+        let token = Arc::new(AtomicBool::new(false));
+        self.cancel_token = Some(token.clone());
+        self.loading = true;
+        self.error = None;
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    listfile_source::load(
+                        preferred.as_deref(),
+                        install.as_deref(),
+                        cache.as_deref(),
+                        &token,
+                    )
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                view.loading = false;
+                view.cancel_token = None;
+                match result {
+                    Ok(list) => {
+                        view.listfile = Some(Arc::new(list));
+                        view.clear_filter();
+                    }
+                    Err(error) => {
+                        view.error = Some(format!(
+                            "{}: {error}",
+                            view.t("Automatic listfile unavailable; import manually")
+                        ))
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
     fn load_listfile(&mut self, path: Option<PathBuf>, binary: bool, cx: &mut Context<Self>) {
         if matches!(self.active_build, Some(ActiveBuild::Mpq(_))) {
             self.error = Some("MPQ uses its own named file catalog".into());
@@ -1493,7 +1564,7 @@ impl SourceView {
                 Ok(Some(path)) => {
                     cx.background_spawn(async move {
                         Listfile::read(&path, 256 * 1024 * 1024, 4_000_000)
-                            .map(|listfile| Some(Arc::new(listfile)))
+                            .map(|listfile| Some((path, Arc::new(listfile))))
                             .map_err(|error| error.to_string())
                     })
                     .await
@@ -1504,7 +1575,8 @@ impl SourceView {
             this.update(cx, |view, cx| {
                 view.loading = false;
                 match result {
-                    Ok(Some(listfile)) => {
+                    Ok(Some((path, listfile))) => {
+                        view.prefs.remember_listfile(&path);
                         view.listfile = Some(listfile);
                         view.clear_filter();
                     }
@@ -1918,6 +1990,33 @@ impl SourceView {
                                 view.resource_options_open = !view.resource_options_open;
                                 cx.notify();
                             })),
+                    )
+                    .when(
+                        !matches!(self.active_build, Some(ActiveBuild::Mpq(_))),
+                        |row| {
+                            row.child(div().text_sm().text_color(rgb(0x9caab8)).child(
+                                self.listfile.as_ref().map_or_else(
+                                    || self.t("No names loaded").to_owned(),
+                                    |list| self.fmt("Listfile: {0} names", &[&list.count()]),
+                                ),
+                            ))
+                            .when(self.listfile.is_none(), |row| {
+                                row.child(
+                                    div()
+                                        .id("retry-listfile")
+                                        .role(Role::Button)
+                                        .cursor_pointer()
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_md()
+                                        .bg(rgb(0x343c46))
+                                        .child(self.t("Load Listfile automatically"))
+                                        .on_click(cx.listener(|view, _, _, cx| {
+                                            view.retry_automatic_listfile(cx)
+                                        })),
+                                )
+                            })
+                        },
                     ),
             )
             .when(self.resource_options_open, |panel| {
@@ -2751,8 +2850,9 @@ fn verify_source(
                             }
                         }) {
                             let binary = path.is_dir();
-                            view.load_listfile(Some(path), binary, _cx);
-                            return false;
+                            assert!(view.listfile.is_some(), "local CASC listfile should load automatically");
+                            if binary { assert!(path.is_dir()); }
+                            println!("AUTO LISTFILE SMOKE PASS: local fixture names loaded with source");
                         }
                     }
                     if view.listfile.is_some() && !attempted_search {

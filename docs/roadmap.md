@@ -120,3 +120,5 @@ M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立
 - NPC 装备几何：关联 CreatureDisplayInfo.ExtendedDisplayInfoID、NPCModelItemSlotDisplayInfo、ItemDisplayInfo.GeosetGroup，按原版槽位映射、胸甲优先和鞋部规则选择存在的几何组件，忽略无效槽位。GPUI 明确应用或恢复装备几何，提示会重置手动分组，尚未迁移附着模型、材质合成、头盔种族规则。59 项 workspace tests、Clippy、真实 GPUI 8 个合成 CASC 资源 smoke（选中并导出单三角形 STL、恢复）通过，未验证真实客户端。
 
 - GPUI 布局优化首轮：移除空占空间的固定侧栏；独立来源页、紧凑顶部栏和全局状态/取消；资源工作区宽窗独立滚动双栏、窄窗资源/预览单面板切换（980px 阈值），折叠数据选项，当前资源高亮/长路径省略，模型/纹理/地图适配256px预览，保留中英文及所有业务。59 项测试、Clippy、实际 GPUI 720×520 ↔ 1040×680 自适应切换、模型/安装清单/地图/纹理完整合成回归通过。未完成截图级视觉验收；后续按用户反馈调整。见 ui-layout.md。
+
+- CASC Listfile 自动加载：本地/远程 CASC 版本自动读取记忆路径、安装目录文本/二进制索引、三天缓存及原版已存在缓存；缺少或过期时使用原版公开 CSV 主站和镜像，解析后原子缓存，失败回退旧缓存，仍可数字 ID 浏览/自动重试/手动导入。MPQ 不受影响。60 项 tests、Clippy、正常 debug build，以及实际 GPUI 模型和 NPC 目录自动加载本地合成文件名回归通过；真实在线大文件下载未在合成 smoke 中执行。见 listfile.md。

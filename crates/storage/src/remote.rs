@@ -295,6 +295,38 @@ fn get_bytes(
     Ok(bytes)
 }
 
+/// Download public community filename metadata using the original defaults.
+/// No archive or game-resource payload is fetched by this helper.
+pub fn download_community_listfile(cancel: &AtomicBool, max_bytes: usize) -> io::Result<Vec<u8>> {
+    const SOURCES: [&str; 2] = [
+        "https://github.com/wowdev/wow-listfile/releases/latest/download/community-listfile.csv",
+        "https://www.kruithne.net/wow.export/data/listfile/master",
+    ];
+    let agent = https_agent();
+    let mut last = io::Error::other("Listfile unavailable");
+    for url in SOURCES {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "listfile loading cancelled",
+            ));
+        }
+        match get_bytes(&agent, url, None, max_bytes) {
+            Ok(bytes) => {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::Interrupted,
+                        "listfile loading cancelled",
+                    ));
+                }
+                return Ok(bytes);
+            }
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
+}
+
 const MAX_ARCHIVE_INDEX_BYTES: usize = 64 * 1024 * 1024;
 
 /// Content-addressed, bounded, best-effort disk cache.

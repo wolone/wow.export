@@ -17,6 +17,7 @@
 | [export-contract.md](export-contract.md) | 导出格式、地图、坐标、文件与配置契约 |
 | [development.md](development.md) | 工具链、构建、调试、CI、分支协作 |
 | [testing.md](testing.md) | 测试矩阵、样本、性能基准、验收标准 |
+| [listfile.md](listfile.md) | CASC 文件名索引自动加载与缓存 |
 | [ui-layout.md](ui-layout.md) | GPUI 自适应工作区布局与验证 |
 | [localization.md](localization.md) | 界面语言、回退与翻译维护规范 |
 | [roadmap.md](roadmap.md) | 里程碑、准入/退出标准、实施顺序 |

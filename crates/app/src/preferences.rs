@@ -11,6 +11,7 @@ pub(super) struct Preferences {
     pub recent: Option<PathBuf>,
     pub schema_dir: Option<PathBuf>,
     pub language: Language,
+    pub listfile_path: Option<PathBuf>,
 }
 impl Preferences {
     pub fn load(enabled: bool) -> Self {
@@ -25,7 +26,7 @@ impl Preferences {
         file.map_or_else(Self::default, Self::read)
     }
     fn read(file: PathBuf) -> Self {
-        let pair = (|| -> io::Result<(Option<PathBuf>, Option<PathBuf>, Language)> {
+        (|| -> io::Result<Self> {
             let mut bytes = Vec::new();
             std::fs::File::open(&file)?
                 .take(65537)
@@ -43,26 +44,36 @@ impl Preferences {
                     .map(PathBuf::from)
                     .filter(|p| p.is_absolute() && p.is_dir())
             };
-            Ok((
-                path("recent"),
-                path("schema_dir"),
-                Language::from_code(data["ui_language"].as_str().unwrap_or_default()),
-            ))
+            Ok(Self {
+                file: Some(file.clone()),
+                recent: path("recent"),
+                schema_dir: path("schema_dir"),
+                language: Language::from_code(data["ui_language"].as_str().unwrap_or_default()),
+                listfile_path: data["listfile_path"]
+                    .as_str()
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute() && (p.is_file() || p.is_dir())),
+            })
         })()
-        .unwrap_or_default();
-        Self {
+        .unwrap_or_else(|_| Self {
             file: Some(file),
-            recent: pair.0,
-            schema_dir: pair.1,
-            language: pair.2,
-        }
+            ..Self::default()
+        })
     }
+
     pub fn remember_installation(&mut self, path: &Path) {
         self.recent = path.canonicalize().ok();
         self.save();
     }
     pub fn remember_schema(&mut self, path: &Path) {
         self.schema_dir = path.canonicalize().ok();
+        self.save();
+    }
+    pub fn listfile_cache(&self) -> Option<PathBuf> {
+        Some(self.file.as_ref()?.parent()?.join("casc/listfile"))
+    }
+    pub fn remember_listfile(&mut self, path: &Path) {
+        self.listfile_path = path.canonicalize().ok();
         self.save();
     }
     pub fn remember_language(&mut self, language: Language) {
@@ -83,7 +94,7 @@ impl Preferences {
             .ok_or_else(|| io::Error::other("Missing preference parent"))?;
         std::fs::create_dir_all(dir)?;
         let mut temporary = tempfile::NamedTempFile::new_in(dir)?;
-        let document = json!({"version":1,"recent":self.recent,"schema_dir":self.schema_dir,"ui_language":self.language.code()});
+        let document = json!({"version":1,"recent":self.recent,"schema_dir":self.schema_dir,"ui_language":self.language.code(),"listfile_path":self.listfile_path});
         serde_json::to_writer_pretty(&mut temporary, &document)?;
         temporary.flush()?;
         temporary.as_file().sync_all()?;
@@ -103,10 +114,12 @@ mod tests {
         prefs.remember_schema(dir.path());
         assert_eq!(prefs.language, Language::English);
         prefs.remember_language(Language::Chinese);
+        prefs.remember_listfile(dir.path());
         let loaded = Preferences::read(file.clone());
         assert_eq!(loaded.recent, prefs.recent);
         assert_eq!(loaded.schema_dir, prefs.schema_dir);
         assert_eq!(loaded.language, Language::Chinese);
+        assert_eq!(loaded.listfile_path, prefs.listfile_path);
         let doc = std::fs::read_to_string(&file).unwrap();
         assert!(!doc.contains("overwrite") && !doc.contains("key"));
         std::fs::write(&file, b"corrupt").unwrap();

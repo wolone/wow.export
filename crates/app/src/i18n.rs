@@ -248,6 +248,11 @@ impl Language {
             "Preview and export" => "预览与导出",
             "Select a resource to preview and export." => "选择资源进行预览和导出。",
             "Resource workspace" => "资源工作区",
+            "Listfile: {0} names" => "Listfile：{0} 个名称",
+            "Load Listfile automatically" => "自动加载 Listfile",
+            "Automatic listfile unavailable; import manually" => {
+                "无法自动加载 Listfile；请手动导入"
+            }
             _ => english,
         }
     }
