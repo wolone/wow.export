@@ -39,7 +39,6 @@ impl Language {
             "Source" => "资源来源",
             "Choose a source" => "选择资源来源",
             "Models · Maps · Textures" => "模型 · 地图 · 纹理",
-            "Unavailable until migrated" => "功能正在迁移",
             "Browse local installations or public Battle.net CDN." => {
                 "浏览本地安装目录或公开的 Battle.net CDN。"
             }
@@ -207,6 +206,33 @@ impl Language {
             "Exported {0} tiles | Missing textures/placements: {1}" => {
                 "已导出 {0} 个地块 | 缺失纹理或放置对象：{1}"
             }
+            "Retail" => "正式服",
+            "PTR" => "公开测试服",
+            "PTR 2" => "公开测试服 2",
+            "Beta" => "测试版",
+            "Classic" => "怀旧服",
+            "Classic Beta" => "怀旧服测试版",
+            "Classic PTR" => "怀旧服公开测试服",
+            "Classic Era" => "经典旧世",
+            "Era PTR" => "经典旧世测试服",
+            "Titan" => "泰坦",
+            "Anniversary" => "周年纪念服",
+            "Forever" => "永久服",
+            "MPQ resource catalog loaded" => "MPQ 资源目录已加载",
+            "WAV audio" => "WAV 音频",
+            "AVI video" => "AVI 视频",
+            "Ogg media" => "Ogg 媒体",
+            "MP3 audio" => "MP3 音频",
+            "MP4 media" => "MP4 媒体",
+            "WebM/Matroska video" => "WebM/Matroska 视频",
+            "OpenType font" => "OpenType 字体",
+            "TrueType font" => "TrueType 字体",
+            "Preview file limit reached. Restart the application to release temporary previews, or export RAW." => {
+                "预览文件已达上限。请重启应用释放临时预览文件，或导出 RAW。"
+            }
+            "Unrecognized media or font signature" => "无法识别媒体或字体签名",
+            "Item texture material tables unavailable" => "物品纹理材质表不可用",
+            "Legacy MPQ (version unverified)" => "旧版 MPQ（版本未验证）",
             _ => english,
         }
     }

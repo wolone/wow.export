@@ -1655,7 +1655,7 @@ impl SourceView {
                             .gap_2()
                             .child(button("export-raw", "Export RAW", ExportFormat::Raw, cx))
                             .when_some(media::kind(&asset.bytes), |row, (kind, _)| {
-                                row.child(div().text_sm().child(kind)).when(
+                                row.child(div().text_sm().child(self.t(kind))).when(
                                     matches!(
                                         self.active_build,
                                         Some(ActiveBuild::Local(_) | ActiveBuild::Mpq(_))
@@ -1866,7 +1866,7 @@ impl SourceView {
                         self.display_ids().len(),
                         self.resource_ids.len(),
                         if matches!(self.active_build, Some(ActiveBuild::Mpq(_))) {
-                            "MPQ files"
+                            self.t("MPQ files")
                         } else {
                             "FileDataIDs"
                         }
@@ -2165,6 +2165,8 @@ impl Render for SourceView {
         }
         let status = if self.loading {
             "Reading source or resource metadata…"
+        } else if matches!(self.active_build, Some(ActiveBuild::Mpq(_))) {
+            "MPQ resource catalog loaded"
         } else if self.active_build.is_some() {
             "CASC resource catalog loaded"
         } else if self.installation.is_some() {
@@ -2238,12 +2240,6 @@ impl Render for SourceView {
                             .text_sm()
                             .text_color(rgb(0x8796a5))
                             .child(self.t("Models · Maps · Textures")),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(0x8796a5))
-                            .child(self.t("Unavailable until migrated")),
                     ),
             )
             .child(
@@ -2390,7 +2386,7 @@ impl Render for SourceView {
                                         .flex()
                                         .gap_4()
                                         .child(build.product.clone())
-                                        .child(build.version.clone())
+                                        .child(self.t(&build.version).to_owned())
                                 })),
                         )
                     })
