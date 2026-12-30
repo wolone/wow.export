@@ -1,9 +1,12 @@
 //! Bounded, real typed table rows for the original Data page.
 use crate::SourceView;
-use gpui::{AppContext, Context, IntoElement, Role, div, prelude::*, px, rgb};
+use gpui::{
+    AppContext, Context, IntoElement, KeyDownEvent, Role, Window, div, prelude::*, px, rgb,
+};
 use std::{
     collections::BTreeSet,
-    io,
+    io::{self, Write},
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -14,14 +17,16 @@ const ROWS: usize = 32;
 
 pub struct TablePage {
     pub page: usize,
+    query: String,
     pub rows: Vec<Vec<String>>,
     pub more: bool,
     selected: BTreeSet<usize>,
 }
 impl TablePage {
-    fn new(page: usize) -> Self {
+    fn new(page: usize, query: &str) -> Self {
         Self {
             page,
+            query: query.to_owned(),
             rows: Vec::new(),
             more: false,
             selected: BTreeSet::new(),
@@ -63,6 +68,10 @@ impl TablePage {
         Some(text)
     }
 }
+fn matches_row(row: &[String], needle: &str) -> bool {
+    needle.is_empty() || row.iter().any(|v| v.to_lowercase().contains(needle))
+}
+
 fn check_cancel(cancel: &AtomicBool) -> io::Result<()> {
     if cancel.load(Ordering::Relaxed) {
         Err(io::Error::new(
@@ -77,40 +86,59 @@ pub(super) fn dbc_page(
     table: &Dbc,
     schema: &Schema,
     page: usize,
+    query: &str,
     cancel: &AtomicBool,
 ) -> io::Result<TablePage> {
     let start = page
         .checked_mul(ROWS)
         .ok_or_else(|| io::Error::other("Data page overflow"))?;
-    let mut result = TablePage::new(page);
-    for index in start..table.record_count.min(start.saturating_add(ROWS)) {
+    let mut result = TablePage::new(page, query);
+    let needle = query.to_lowercase();
+    let offset = if needle.is_empty() { start } else { 0 };
+    let mut matched = offset;
+    for index in offset..table.record_count {
         check_cancel(cancel)?;
-        result.rows.push(schema.dbc_row(table, index)?);
+        let row = schema.dbc_row(table, index)?;
+        if !matches_row(&row, &needle) {
+            continue;
+        }
+        if matched >= start {
+            if result.rows.len() == ROWS {
+                result.more = true;
+                break;
+            }
+            result.rows.push(row);
+        }
+        matched += 1;
     }
-    result.more = start.saturating_add(ROWS) < table.record_count;
     Ok(result)
 }
 pub(super) fn wdc_page(
     table: &Wdc,
     schema: &Schema,
     page: usize,
+    query: &str,
     cancel: &AtomicBool,
 ) -> io::Result<TablePage> {
     let start = page
         .checked_mul(ROWS)
         .ok_or_else(|| io::Error::other("Data page overflow"))?;
-    let mut result = TablePage::new(page);
-    let mut index = 0;
+    let mut result = TablePage::new(page, query);
+    let needle = query.to_lowercase();
+    let mut matched = 0;
     let visited = table.visit_typed(schema, |_, row| {
         check_cancel(cancel)?;
-        if index >= start {
+        if !matches_row(&row, &needle) {
+            return Ok(());
+        }
+        if matched >= start {
             if result.rows.len() == ROWS {
                 result.more = true;
                 return Err(io::Error::other("Data page complete"));
             }
             result.rows.push(row);
         }
-        index += 1;
+        matched += 1;
         Ok(())
     });
     if !result.more {
@@ -123,16 +151,32 @@ fn read_page(
     bytes: &[u8],
     schema: &Schema,
     page: usize,
+    query: &str,
     cancel: &AtomicBool,
 ) -> io::Result<TablePage> {
     if bytes.starts_with(b"WDBC") {
-        dbc_page(&Dbc::parse(bytes)?, schema, page, cancel)
+        dbc_page(&Dbc::parse(bytes)?, schema, page, query, cancel)
     } else {
-        wdc_page(&Wdc::parse(bytes)?, schema, page, cancel)
+        wdc_page(&Wdc::parse(bytes)?, schema, page, query, cancel)
     }
 }
 impl SourceView {
     pub(super) fn change_data_page(&mut self, page: usize, cx: &mut Context<Self>) {
+        let Some(query) = self
+            .inspected
+            .as_ref()
+            .and_then(|asset| asset.data.as_ref())
+            .and_then(|data| data.table.as_ref())
+            .map(|page| page.query.clone())
+        else {
+            return;
+        };
+        self.load_data_page(page, query, cx);
+    }
+    pub(super) fn apply_data_filter(&mut self, cx: &mut Context<Self>) {
+        self.load_data_page(0, self.data_query.trim().to_owned(), cx);
+    }
+    fn load_data_page(&mut self, page: usize, query: String, cx: &mut Context<Self>) {
         if self.loading {
             return;
         }
@@ -145,7 +189,9 @@ impl SourceView {
         let Some(current) = asset.data.as_ref().and_then(|data| data.table.as_ref()) else {
             return;
         };
-        if page == current.page || (page > current.page && !current.more) {
+        if query == current.query
+            && (page == current.page || (page > current.page && !current.more))
+        {
             return;
         }
         let id = asset.id;
@@ -157,7 +203,7 @@ impl SourceView {
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move { read_page(&bytes, &schema, page, &cancel) })
+                .background_spawn(async move { read_page(&bytes, &schema, page, &query, &cancel) })
                 .await;
             this.update(cx, |view, cx| {
                 view.loading = false;
@@ -197,6 +243,119 @@ impl SourceView {
         {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(csv));
         }
+    }
+    fn data_filter_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.loading {
+            return;
+        }
+        let add = match event.keystroke.key.as_str() {
+            "enter" => {
+                self.apply_data_filter(cx);
+                return;
+            }
+            "escape" => {
+                window.focus(&self.focus, cx);
+                return;
+            }
+            "backspace" => {
+                self.data_query.pop();
+                None
+            }
+            "v" if event.keystroke.modifiers.control => {
+                cx.read_from_clipboard().and_then(|item| item.text())
+            }
+            _ if event.keystroke.modifiers.control => None,
+            _ => event.keystroke.key_char.clone(),
+        };
+        if let Some(text) = add {
+            let remaining = 256usize.saturating_sub(self.data_query.chars().count());
+            self.data_query
+                .extend(text.chars().filter(|c| !c.is_control()).take(remaining));
+        }
+        cx.notify();
+    }
+    pub(super) fn export_selected_rows(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        let Some(asset) = self.inspected.as_ref() else {
+            return;
+        };
+        let Some(schema) = asset.schema.as_ref() else {
+            return;
+        };
+        let Some(csv) = asset
+            .data
+            .as_ref()
+            .and_then(|data| data.table.as_ref())
+            .and_then(|page| page.copy_csv(schema))
+        else {
+            return;
+        };
+        let filename =
+            crate::assets::ExportFormat::Csv.filename(asset.id, asset.display_name.as_deref());
+        let suggested = format!(
+            "{}-selected.csv",
+            filename.strip_suffix(".csv").unwrap_or(&filename)
+        );
+        let receiver = path.is_none().then(|| {
+            let directory = std::env::var_os("USERPROFILE")
+                .map(PathBuf::from)
+                .map(|home| home.join("Documents"))
+                .filter(|p| p.is_dir())
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            cx.prompt_for_new_path(&directory, Some(&suggested))
+        });
+        let overwrite = self.overwrite;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancel_token = Some(cancel.clone());
+        self.loading = true;
+        self.error = None;
+        self.export_status = None;
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let picked = match receiver {
+                Some(receiver) => match receiver.await {
+                    Ok(Ok(path)) => Ok(path),
+                    Ok(Err(error)) => Err(error.to_string()),
+                    Err(error) => Err(error.to_string()),
+                },
+                None => Ok(path),
+            };
+            let result = match picked {
+                Ok(Some(path)) => {
+                    cx.background_spawn(async move {
+                        crate::assets::write_atomic(&path, overwrite, &cancel, |file| {
+                            file.write_all(csv.as_bytes())
+                        })
+                        .map(|()| Some(path))
+                        .map_err(|e| e.to_string())
+                    })
+                    .await
+                }
+                Ok(None) => Ok(None),
+                Err(error) => Err(error),
+            };
+            this.update(cx, |view, cx| {
+                view.loading = false;
+                view.cancel_token = None;
+                match result {
+                    Ok(Some(path)) => {
+                        view.export_status =
+                            Some(crate::i18n::Notice::new("Exported {0}", &[&path.display()]))
+                    }
+                    Ok(None) => {}
+                    Err(error) => view.error = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
     }
     pub(super) fn data_grid(
         &self,
@@ -280,6 +439,51 @@ impl SourceView {
             .child(
                 div()
                     .flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .id("data-row-search")
+                            .role(Role::TextInput)
+                            .aria_label(self.t("Filter data rows"))
+                            .track_focus(&self.data_focus)
+                            .flex_1()
+                            .min_w_0()
+                            .px_2()
+                            .py_1()
+                            .border_1()
+                            .border_color(rgb(0x6c757d))
+                            .rounded_md()
+                            .child(if self.data_query.is_empty() {
+                                self.t("Filter data rows").to_owned()
+                            } else {
+                                self.data_query.clone()
+                            })
+                            .on_click(
+                                cx.listener(|view, _, window, cx| {
+                                    window.focus(&view.data_focus, cx)
+                                }),
+                            )
+                            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                                view.data_filter_key(event, window, cx)
+                            })),
+                    )
+                    .child(
+                        btn("data-filter", "Search", true)
+                            .on_click(cx.listener(|view, _, _, cx| view.apply_data_filter(cx))),
+                    )
+                    .child(btn("data-clear", "Clear", true).on_click(cx.listener(
+                        |view, _, _, cx| {
+                            if !view.loading {
+                                view.data_query.clear();
+                                view.apply_data_filter(cx);
+                            }
+                        },
+                    ))),
+            )
+            .child(
+                div()
+                    .flex()
                     .flex_wrap()
                     .gap_2()
                     .items_center()
@@ -293,6 +497,16 @@ impl SourceView {
                     .child(
                         btn("data-copy", "Copy selected rows", !page.selected.is_empty())
                             .on_click(cx.listener(|view, _, _, cx| view.copy_data_rows(cx))),
+                    )
+                    .child(
+                        btn(
+                            "data-export-selected",
+                            "Export selected CSV",
+                            !page.selected.is_empty(),
+                        )
+                        .on_click(
+                            cx.listener(|view, _, _, cx| view.export_selected_rows(None, cx)),
+                        ),
                     ),
             )
     }
@@ -317,17 +531,26 @@ mod tests {
         )
         .unwrap();
         let token = AtomicBool::new(false);
-        let mut page = read_page(&bytes, &schema, 1, &token).unwrap();
+        let mut page = read_page(&bytes, &schema, 1, "", &token).unwrap();
         assert_eq!(page.rows.len(), 32);
         assert!(page.more);
         assert_eq!(page.rows[0], ["32"]);
         page.toggle(0);
         page.toggle(31);
         assert_eq!(page.copy_csv(&schema).unwrap(), "ID\n32\n63\n");
-        let last = read_page(&bytes, &schema, 2, &token).unwrap();
+        let last = read_page(&bytes, &schema, 2, "", &token).unwrap();
         assert_eq!(last.rows, [vec!["64".to_string()]]);
         assert!(!last.more);
+        let matching = read_page(&bytes, &schema, 0, "64", &token).unwrap();
+        assert_eq!(matching.rows, [vec!["64".to_string()]]);
+        assert!(!matching.more);
+        assert!(
+            read_page(&bytes, &schema, 0, "no match", &token)
+                .unwrap()
+                .rows
+                .is_empty()
+        );
         token.store(true, Ordering::Relaxed);
-        assert!(read_page(&bytes, &schema, 1, &token).is_err());
+        assert!(read_page(&bytes, &schema, 1, "", &token).is_err());
     }
 }

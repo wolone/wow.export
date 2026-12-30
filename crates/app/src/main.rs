@@ -74,6 +74,7 @@ struct SourceView {
     prefs: preferences::Preferences,
     brand_logo: Option<Arc<RenderImage>>,
     search_focus: FocusHandle,
+    data_focus: FocusHandle,
     installation: Option<PathBuf>,
     builds: Vec<BuildInfo>,
     error: Option<String>,
@@ -96,6 +97,7 @@ struct SourceView {
     nav_extra_open: bool,
     listfile: Option<Arc<Listfile>>,
     search_query: String,
+    data_query: String,
     filtered_ids: Option<Vec<u32>>,
     page: usize,
     inspected: Option<Asset>,
@@ -148,6 +150,7 @@ impl SourceView {
             prefs,
             brand_logo: ui_source::brand_logo(),
             search_focus: cx.focus_handle(),
+            data_focus: cx.focus_handle(),
             installation: None,
             builds: Vec::new(),
             error: None,
@@ -170,6 +173,7 @@ impl SourceView {
             nav_extra_open: false,
             listfile: None,
             search_query: String::new(),
+            data_query: String::new(),
             filtered_ids: None,
             page: 0,
             inspected: None,
@@ -661,6 +665,7 @@ impl SourceView {
     }
 
     fn clear_inspection(&mut self) {
+        self.data_query.clear();
         self.compact_preview = false;
         self.stop_animation();
         self.map_page = 0;
@@ -3102,11 +3107,15 @@ fn verify_source(
                             }
                             4=>{assert_eq!(view.display_ids(),[45]);assert!(view.resource_label(45).eq_ignore_ascii_case("HouseDecor"));view.search_query="housedecor".into();view.apply_filter(_cx);}
                             5=>{assert_eq!(view.display_ids(),[45]);view.inspect_resource(45,_cx);}
-                            6=>{let asset=view.inspected.as_ref().unwrap();assert!(asset.schema.is_some());let data=asset.data.as_ref().unwrap();assert!(data.csv);assert_eq!(data.table.as_ref().unwrap().rows[0],["7","Test Chair","42"]);view.toggle_data_row(0,_cx);view.export_asset(ExportFormat::Csv,Some(path.join("auto-data.csv")),_cx);}
+                            6=>{let asset=view.inspected.as_ref().unwrap();assert!(asset.schema.is_some());let data=asset.data.as_ref().unwrap();assert!(data.csv);assert_eq!(data.table.as_ref().unwrap().rows[0],["7","Test Chair","42"]);view.data_query="CHAIR".into();view.apply_data_filter(_cx);}
+                            7=>{assert_eq!(view.inspected.as_ref().unwrap().data.as_ref().unwrap().table.as_ref().unwrap().rows.len(),1);view.toggle_data_row(0,_cx);view.export_selected_rows(Some(path.join("selected.csv")),_cx);}
+                            8=>{assert_eq!(std::fs::read_to_string(path.join("selected.csv")).unwrap(),"ID;Name_lang;ModelFileDataID
+7;Test Chair;42
+");view.export_asset(ExportFormat::Csv,Some(path.join("auto-data.csv")),_cx);}
                             _=>{assert!(std::fs::read_to_string(path.join("auto-data.csv")).unwrap().contains("ID;"));println!("DATA AUTO DBD SMOKE PASS: category, typed preview, CSV");}
                         }
                         catalog_step+=1;
-                        if catalog_step<=7{return false} }
+                        if catalog_step<=9{return false} }
                     }
                     if let Some(path) = map_output.as_ref() {
                         use wow_export_core::terrain::HeightFormat;
