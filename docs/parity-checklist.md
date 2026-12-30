@@ -1,12 +1,12 @@
 # Rust 与原版功能等价清单
 
-基线：Rust M0–M7 本地候选已完成；持续补齐原版 UI 与功能等价。当前 79 项离线测试通过，另 1 项在线测试忽略，合成 GPUI 验收已按阶段执行。此清单描述实际实现范围，不代表真实客户端功能覆盖率。
+基线：Rust M0–M7 本地候选已完成；持续补齐原版 UI 与功能等价。当前 81 项离线测试通过，另 1 项在线测试忽略，合成 GPUI 验收已按阶段执行。此清单描述实际实现范围，不代表真实客户端功能覆盖率。
 
 | 优先级 | 原版入口或模块 | 已实现 | 仍待迁移 / 验收 |
 | --- | --- | --- | --- |
 | P0 | CASC 初始化与 DB2 | 本地/CDN 读取、Listfile 和 TACT 自动加载、目录/角色/Data 自动 DBD 与 manifest，手工覆盖与缓存 | 真实在线元数据与游戏版本验收（遵守授权原始数据边界） |
 | P0 | 资源浏览 | 原版源选择/图标导航、Data/Textures/Text/Fonts/Models/Maps 专用工作区及目录 | 未知文件识别、原始文件细节与真实视觉对比 |
-| P0 | Character / Creature / ItemSet | 角色、NPC、物品/套装、装饰 DB2 目录，geoset 自定义、NPC 装备几何、头部/肩部/背部刚性模型及纹理 | 装备 collection model、皮肤/材质合成、依赖自定义、头盔隐藏规则、武器和 NPC 烘焙 |
+| P0 | Character / Creature / ItemSet | 角色、NPC、物品/套装及装饰 DB2 目录，geoset 自定义、NPC 头肩背刚性附件与 skinned collection models | 皮肤/材质合成、依赖自定义、头盔隐藏规则、武器和 NPC 烘焙 |
 | P1 | Zones | Area/UiMap 目录、资料片筛选、相位切换、底图与叠加层透明拼接及原尺寸 PNG | 批量导出、真实客户端数据与截图验收 |
 | P1 | Blender | OBJ、glTF、GLB、STL 和放置 CSV 等输出 | Blender addon 安装/检测/导入工作流，真实 Blender 和 UE 场景验证 |
 | P1 | Audio / Video / Fonts / Text | 资源签名和本地系统查看器、RAW；Text 等宽分页、Fonts 实际字形与进程内预览 | 应用内音视频播放、VP9 AVI 解码、完整字体输入法与字体覆盖、真实资源验收（不下载未授权音乐） |
@@ -67,3 +67,5 @@
 - NPC 头部/背部装备：实际 CreatureDisplayInfo → NPCModelItemSlotDisplayInfo → ItemDisplayInfo → ModelFileData 关联，唯一模型及唯一材质纹理映射，MD21/SKA1 父骨骼刚性附着。78 项测试（1 项实时联网测试忽略）、Clippy 通过；GPUI 合成头盔验证关联、坐标、权重、替换纹理、STL 两三角形、重置及原 NPC 回归。仅支持唯一对应候选，不将种族/性别歧义、肩部、集合模型、武器和皮肤合成计为已迁移。
 
 - NPC 种族/性别与肩部：CreatureDisplayInfoExtra、ComponentModelFileData 精确种族+性别、同种族任意性别及通用种族候选匹配；肩部仅绑定明确 PositionIndex 0/1 的左右模型到附着点 6/5，不误作集合模型。79 项测试通过（1 项实时联网忽略）、Clippy、GPUI 20资源合成实际 race/sex/左右肩/模型位置/权重/纹理/STL 四三角形及旧头盔、旧 NPC 回归通过。原版复杂集合模型与真实 NPC 验收仍未完成。
+
+- NPC 装备集合模型：保留 M2/SKEL 骨骼 BoneNameCRC，并按原版 pivot epsilon 0.0001 + CRC 匹配父骨骼，唯一 pivot 回退、拒绝有权重但无法唯一映射的骨骼。真实装备槽和 AttachmentGeosetGroup 筛选集合子网格，保留权重及材质、纹理条、导出和复位。81 项测试（1 项实时联网忽略）、Clippy、22资源 GPUI 合成验收验证同 pivot 不同 CRC 的骨骼重排、双权重、实际 geoset801、材质47、STL五三角形，20/14/8资源旧NPC场景回归通过。真实游戏装备和皮肤合成尚未验收。

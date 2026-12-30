@@ -8,6 +8,7 @@ const MAX_KEYS: usize = 2_000_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bone {
+    pub name_crc: u32,
     pub parent: Option<usize>,
     pub pivot: [f32; 3],
 }
@@ -108,6 +109,7 @@ impl Rig {
                 _ => return Err(invalid("M2 bone parent out of range")),
             };
             bones.push(Bone {
+                name_crc: u32_at(bone, 12),
                 parent,
                 pivot: vector(bone, 76)?,
             });
@@ -440,6 +442,7 @@ mod tests {
     fn afid_resolves_external_afsb_and_reports_missing() {
         let mut rig = Rig {
             bones: vec![Bone {
+                name_crc: 0,
                 parent: None,
                 pivot: [0.; 3],
             }],

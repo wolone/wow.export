@@ -73,15 +73,6 @@ impl Mesh {
         if self.rig.bones.get(usize::from(joint)).is_none() {
             return Err(invalid("attachment bone outside parent skeleton"));
         }
-        if self.vertices.len().saturating_add(equipment.vertices.len()) > MAX_VERTICES
-            || self
-                .triangle_count()
-                .saturating_add(equipment.triangle_count())
-                > MAX_INDICES / 3
-        {
-            return Err(invalid("attached mesh exceeds geometry budget"));
-        }
-        let base = self.vertices.len() as u32;
         for vertex in &mut equipment.vertices {
             for (coord, offset) in vertex.position.iter_mut().zip(point.position) {
                 *coord += offset;
@@ -92,8 +83,77 @@ impl Mesh {
             vertex.weights = [255, 0, 0, 0];
             vertex.joints = [joint, 0, 0, 0];
         }
+        self.append_equipment(equipment, &format!("attachment_{name}"))
+    }
+
+    /// Merge a skinned equipment collection without translating its bind
+    /// geometry. Match WoW bone pivots and names, retaining all weights.
+    /// Refuse missing or ambiguous weighted bones rather than choosing a
+    /// different joint and corrupting animation/export.
+    pub fn merge_collection(&mut self, mut equipment: Mesh, name: &str) -> io::Result<()> {
+        let remap: Vec<_> = equipment
+            .rig
+            .bones
+            .iter()
+            .map(|child| {
+                let matching = |parent: &&super::Bone| {
+                    child
+                        .pivot
+                        .iter()
+                        .zip(parent.pivot)
+                        .all(|(a, b)| (a - b).abs() < 0.0001)
+                };
+                let candidates: Vec<_> = self
+                    .rig
+                    .bones
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, parent)| matching(parent))
+                    .collect();
+                let named: Vec<_> = candidates
+                    .iter()
+                    .filter(|(_, parent)| child.name_crc != 0 && parent.name_crc == child.name_crc)
+                    .collect();
+                let chosen = if named.len() == 1 {
+                    Some(named[0].0)
+                } else if named.is_empty() && candidates.len() == 1 {
+                    Some(candidates[0].0)
+                } else {
+                    None
+                };
+                chosen.and_then(|index| u8::try_from(index).ok())
+            })
+            .collect();
+        for vertex in &mut equipment.vertices {
+            for (joint, weight) in vertex.joints.iter_mut().zip(vertex.weights) {
+                if weight == 0 {
+                    *joint = 0;
+                    continue;
+                }
+                *joint = remap
+                    .get(usize::from(*joint))
+                    .copied()
+                    .flatten()
+                    .ok_or_else(|| {
+                        invalid("collection weighted bone has no unique parent match")
+                    })?;
+            }
+        }
+        self.append_equipment(equipment, &format!("collection_{name}"))
+    }
+
+    fn append_equipment(&mut self, mut equipment: Mesh, name: &str) -> io::Result<()> {
+        if self.vertices.len().saturating_add(equipment.vertices.len()) > MAX_VERTICES
+            || self
+                .triangle_count()
+                .saturating_add(equipment.triangle_count())
+                > MAX_INDICES / 3
+        {
+            return Err(invalid("attached mesh exceeds geometry budget"));
+        }
+        let base = self.vertices.len() as u32;
         for primitive in &mut equipment.primitives {
-            primitive.name = format!("attachment_{name}_{}", primitive.name);
+            primitive.name = format!("{name}_{}", primitive.name);
             for index in &mut primitive.indices {
                 if *index as usize >= equipment.vertices.len() {
                     return Err(invalid("equipment index outside mesh"));
@@ -139,6 +199,48 @@ mod tests {
         body[array_offset + 40..].fill(255);
         body[array_offset + 62..array_offset + 64].fill(0);
         body
+    }
+    #[test]
+    fn collection_matches_crc_and_pivot_and_preserves_weights() {
+        let bone = |name_crc| Bone {
+            name_crc,
+            parent: None,
+            pivot: [0.; 3],
+        };
+        let vertex = Vertex {
+            position: [1., 2., 3.],
+            normal: [0., 1., 0.],
+            uv: [0.; 2],
+            uv2: [0.; 2],
+            weights: [128, 127, 0, 0],
+            joints: [0, 1, 0, 0],
+        };
+        let mut parent = Mesh {
+            vertices: vec![],
+            primitives: vec![],
+            rig: Rig::default(),
+        };
+        parent.rig.bones = vec![bone(100), bone(200)];
+        let mut child = Mesh {
+            vertices: vec![vertex.clone(); 3],
+            primitives: vec![Primitive {
+                name: "geoset_1_0".into(),
+                indices: vec![0, 1, 2],
+                materials: vec![],
+            }],
+            rig: Rig::default(),
+        };
+        child.rig.bones = vec![bone(200), bone(100)];
+        let mut invalid = child.clone();
+        invalid.rig.bones[0].name_crc = 0;
+        assert!(parent.merge_collection(invalid, "bad").is_err());
+        assert!(parent.vertices.is_empty());
+        parent.merge_collection(child, "chest").unwrap();
+        assert_eq!(parent.vertices[0].position, vertex.position);
+        assert_eq!(parent.vertices[0].weights, [128, 127, 0, 0]);
+        assert_eq!(parent.vertices[0].joints, [1, 0, 0, 0]);
+        assert_eq!(parent.primitives[0].name, "collection_chest_geoset_1_0");
+        assert_eq!(parent.rig.bones.len(), 2);
     }
     #[test]
     fn m2_and_skel_lookup_and_bounds() {
@@ -187,10 +289,12 @@ mod tests {
         };
         parent.rig.bones = vec![
             Bone {
+                name_crc: 0,
                 parent: None,
                 pivot: [0.; 3],
             },
             Bone {
+                name_crc: 0,
                 parent: Some(0),
                 pivot: [9., 0., 0.],
             },

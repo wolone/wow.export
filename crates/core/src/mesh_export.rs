@@ -528,6 +528,7 @@ mod tests {
         use crate::model::{Bone, Channel, Clip};
         let mut mesh = triangle();
         mesh.rig.bones.push(Bone {
+            name_crc: 0,
             parent: None,
             pivot: [0.; 3],
         });

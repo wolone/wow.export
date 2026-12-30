@@ -8,7 +8,9 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
 };
 use wow_export_core::{
-    customization::{hidden_groups, load_options, npc_attachment_models, npc_equipment_targets},
+    customization::{
+        NpcBinding, hidden_groups, load_options, npc_equipment_models, npc_equipment_targets,
+    },
     model::{M2, Mesh, Rig, attachment_points},
 };
 
@@ -39,27 +41,50 @@ fn attached_equipment(
         }
         skeleton = Rig::from_skel(&data)?.parent_skeleton;
     }
-    if points.is_empty() {
+    if points.is_empty() && base.rig.bones.is_empty() {
         return Ok((None, 0));
     }
     let attachments =
-        npc_attachment_models(display, |table, fields| read_table(context, table, fields))?;
+        npc_equipment_models(display, |table, fields| read_table(context, table, fields))?;
     let mut combined = (*base).clone();
     let mut added = 0;
     let mut skipped = 0;
     for attachment in attachments {
-        let Some(&point) = points.get(&attachment.point) else {
-            skipped += 1;
-            continue;
-        };
         let result = (|| {
             let bytes = read(attachment.model)?;
             let mut child = M2::parse(&bytes)?;
             if let Some(id) = attachment.texture {
                 child.set_equipment_texture(id);
             }
-            let mesh = child.mesh(&read(child.skin_ids[0])?)?;
-            combined.attach(mesh, point, &attachment.model.to_string())
+            match attachment.binding {
+                NpcBinding::Attachment(id) => {
+                    let point = points
+                        .get(&id)
+                        .copied()
+                        .ok_or_else(|| io::Error::other("attachment point unavailable"))?;
+                    let mesh = child.mesh(&read(child.skin_ids[0])?)?;
+                    combined.attach(mesh, point, &attachment.model.to_string())
+                }
+                NpcBinding::Collection(geosets) => {
+                    if let Some(id) = child.skeleton_id {
+                        child.rig = crate::model_preview::load_skeleton(id, &mut |id| read(id))?;
+                    }
+                    let mut mesh = child.mesh(&read(child.skin_ids[0])?)?;
+                    if !geosets.is_empty() {
+                        mesh.primitives.retain(|p| {
+                            p.name
+                                .strip_prefix("geoset_")
+                                .and_then(|name| name.split('_').next())
+                                .and_then(|id| id.parse::<u32>().ok())
+                                .is_some_and(|id| geosets.contains(&id))
+                        });
+                    }
+                    if mesh.primitives.is_empty() {
+                        return Err(io::Error::other("collection has no matching geosets"));
+                    }
+                    combined.merge_collection(mesh, &attachment.model.to_string())
+                }
+            }
         })();
         if result.is_ok() {
             added += 1;
@@ -224,7 +249,7 @@ impl SourceView {
             .child(div().id("npc-equipment").role(Role::Button).cursor_pointer()
                 .child(self.t(if self.npc_equipment_applied {"Reset NPC equipment"} else {"Apply NPC equipment"}))
                 .on_click(cx.listener(|view,_,_,cx| view.toggle_npc_equipment(cx))))
-            .child(div().text_sm().child(self.t("Geosets and supported rigid head/shoulder/back attachments. Collection models, skin composition and helmet visibility rules are not applied.")))
+            .child(div().text_sm().child(self.t("Geosets, supported rigid attachments and skinned collection models. Skin composition and helmet visibility rules are not applied.")))
     }
 
     pub(super) fn load_character_options(&mut self, cx: &mut Context<Self>) {

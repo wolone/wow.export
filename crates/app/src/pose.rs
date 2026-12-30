@@ -135,10 +135,12 @@ mod tests {
         let mut rig = Rig::default();
         rig.bones = vec![
             Bone {
+                name_crc: 0,
                 parent: None,
                 pivot: [0.; 3],
             },
             Bone {
+                name_crc: 0,
                 parent: Some(0),
                 pivot: [1., 0., 0.],
             },

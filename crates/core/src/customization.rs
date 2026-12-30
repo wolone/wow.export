@@ -123,20 +123,26 @@ fn npc_equipment_slots(
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NpcAttachment {
-    pub point: u32,
+pub enum NpcBinding {
+    Attachment(u32),
+    Collection(Vec<u32>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NpcEquipmentModel {
+    pub binding: NpcBinding,
     pub model: u32,
     pub texture: Option<u32>,
 }
 
 /// Resolve actual equipment source models using NPC slot and race/gender metadata.
-/// Explicit shoulder position data identifies the left/right rigid attachments; collection models are not guessed.
-pub fn npc_attachment_models(
+/// Preserve explicit shoulder position data and original attachment/collection slot mapping.
+pub fn npc_equipment_models(
     display: u32,
     mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
-) -> io::Result<Vec<NpcAttachment>> {
+) -> io::Result<Vec<NpcEquipmentModel>> {
     let (extra, slots) = npc_equipment_slots(display, &mut load)?;
-    if ![0, 1, 10].iter().any(|slot| slots.contains_key(slot)) {
+    if slots.is_empty() {
         return Ok(Vec::new());
     }
     let displays = load("ItemDisplayInfo", &["ModelResourcesID"])?;
@@ -211,7 +217,14 @@ pub fn npc_attachment_models(
             .map(|(_, id)| id)
     };
     let mut result = Vec::new();
-    for (slot, points) in [(0, &[11][..]), (1, &[6, 5][..]), (10, &[12][..])] {
+    let mut collection_groups = None;
+    for slot in 0..=10 {
+        let points: &[u32] = match slot {
+            0 => &[11],
+            1 => &[6, 5],
+            10 => &[12],
+            _ => &[],
+        };
         let Some(&display) = slots.get(&slot) else {
             continue;
         };
@@ -253,12 +266,69 @@ pub fn npc_attachment_models(
                 select(&ids, None)
             };
             if let Some(model) = model {
-                result.push(NpcAttachment {
-                    point,
+                result.push(NpcEquipmentModel {
+                    binding: NpcBinding::Attachment(point),
                     model,
                     texture,
                 });
             }
+        }
+        // For original attachment slots, additional model resources are
+        // collection models; armor slots start directly with collections.
+        let remaining = resources.iter().skip(points.len());
+        let group_mapping: &[u32] = match slot {
+            0 => &[27, 21],
+            3 => &[8, 10, 13, 22, 28],
+            4 => &[18],
+            5 => &[11, 9, 13],
+            6 => &[5, 20],
+            8 => &[4, 23],
+            10 => &[15],
+            _ => &[],
+        };
+        let mut used = BTreeSet::new();
+        for &resource in remaining {
+            if !used.insert(resource)
+                || resources
+                    .iter()
+                    .take(points.len())
+                    .any(|&attached| attached == resource)
+            {
+                continue;
+            }
+            let Some(model) = select(&candidates(resource), None) else {
+                continue;
+            };
+            let geosets = if group_mapping.is_empty() {
+                Vec::new()
+            } else {
+                let groups = collection_groups.get_or_insert_with(|| {
+                    load("ItemDisplayInfo", &["AttachmentGeosetGroup"]).unwrap_or_default()
+                });
+                let Some(values) = groups.get(&display).and_then(|row| row.first()) else {
+                    continue;
+                };
+                let selected: Vec<_> = values
+                    .split(',')
+                    .zip(group_mapping)
+                    .filter_map(|(value, group)| {
+                        value
+                            .parse::<u32>()
+                            .ok()
+                            .filter(|&value| value < 99)
+                            .map(|value| group * 100 + value + 1)
+                    })
+                    .collect();
+                if selected.is_empty() {
+                    continue;
+                }
+                selected
+            };
+            result.push(NpcEquipmentModel {
+                binding: NpcBinding::Collection(geosets),
+                model,
+                texture,
+            });
         }
     }
     Ok(result)
@@ -356,8 +426,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn npc_collection_models_follow_slot_geosets_and_extra_model_resources() {
+        let models = npc_equipment_models(12, |table, fields| {
+            Ok(match table {
+                "CreatureDisplayInfo" => Table::from([row(12, &["77"])]),
+                "NPCModelItemSlotDisplayInfo" => {
+                    Table::from([row(1, &["77", "3", "21"]), row(2, &["77", "0", "22"])])
+                }
+                "ItemDisplayInfo" if fields == ["ModelResourcesID"] => {
+                    Table::from([row(21, &["91,0"]), row(22, &["92,93"])])
+                }
+                "ItemDisplayInfo" => Table::from([row(21, &["0,1,2,0,0"]), row(22, &["1,0"])]),
+                "ModelFileData" => {
+                    Table::from([row(42, &["91"]), row(43, &["92"]), row(44, &["93"])])
+                }
+                "CreatureDisplayInfoExtra"
+                | "ComponentModelFileData"
+                | "TextureFileData"
+                | "ItemDisplayInfoModelMatRes" => Table::new(),
+                _ => unreachable!(),
+            })
+        })
+        .unwrap();
+        assert_eq!(
+            models
+                .iter()
+                .map(|m| (&m.binding, m.model))
+                .collect::<Vec<_>>(),
+            [
+                (&NpcBinding::Attachment(11), 43),
+                (&NpcBinding::Collection(vec![2702, 2101]), 44),
+                (
+                    &NpcBinding::Collection(vec![801, 1002, 1303, 2201, 2801]),
+                    42
+                )
+            ]
+        );
+    }
+    #[test]
     fn npc_attachments_match_race_gender_and_explicit_shoulder_sides() {
-        let attachments = npc_attachment_models(12, |table, _| {
+        let attachments = npc_equipment_models(12, |table, _| {
             Ok(match table {
                 "CreatureDisplayInfo" => Table::from([row(12, &["77"])]),
                 "CreatureDisplayInfoExtra" => Table::from([row(77, &["3", "1"])]),
@@ -391,14 +499,20 @@ mod tests {
         assert_eq!(
             attachments
                 .iter()
-                .map(|a| (a.point, a.model))
+                .map(|a| (
+                    match a.binding {
+                        NpcBinding::Attachment(point) => point,
+                        _ => 0,
+                    },
+                    a.model
+                ))
                 .collect::<Vec<_>>(),
             [(11, 43), (6, 46), (5, 47)]
         );
     }
     #[test]
     fn npc_attachments_resolve_unique_models_and_preserve_ambiguity() {
-        let attachments = npc_attachment_models(12, |table, _| {
+        let attachments = npc_equipment_models(12, |table, _| {
             Ok(match table {
                 "CreatureDisplayInfo" => Table::from([row(12, &["77"])]),
                 "NPCModelItemSlotDisplayInfo" => Table::from([
@@ -419,8 +533,8 @@ mod tests {
         .unwrap();
         assert_eq!(
             attachments,
-            [NpcAttachment {
-                point: 11,
+            [NpcEquipmentModel {
+                binding: NpcBinding::Attachment(11),
                 model: 42,
                 texture: Some(50)
             }]

@@ -168,7 +168,7 @@ pub(crate) fn selected_mesh(mesh: Arc<Mesh>, hidden: &BTreeSet<usize>) -> Arc<Me
     })
 }
 
-fn load_skeleton(
+pub(super) fn load_skeleton(
     mut id: u32,
     read: &mut impl FnMut(u32) -> io::Result<Vec<u8>>,
 ) -> io::Result<Rig> {
@@ -586,10 +586,12 @@ mod tests {
         );
         mesh.rig.bones = vec![
             wow_export_core::model::Bone {
+                name_crc: 0,
                 parent: None,
                 pivot: [-0.5, 0., 0.],
             },
             wow_export_core::model::Bone {
+                name_crc: 0,
                 parent: Some(0),
                 pivot: [0.5, 0., 0.],
             },
