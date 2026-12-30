@@ -286,6 +286,7 @@ impl Language {
             "Load Listfile before selecting a resource category" => {
                 "请先加载 Listfile，再选择资源分类"
             }
+            "Choose local DBD folder" => "选择本地 DBD 目录",
             _ => english,
         }
     }

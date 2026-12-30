@@ -69,6 +69,9 @@ impl Preferences {
         self.schema_dir = path.canonicalize().ok();
         self.save();
     }
+    pub fn schema_cache(&self) -> Option<PathBuf> {
+        Some(self.file.as_ref()?.parent()?.join("casc/dbd"))
+    }
     pub fn listfile_cache(&self) -> Option<PathBuf> {
         Some(self.file.as_ref()?.parent()?.join("casc/listfile"))
     }

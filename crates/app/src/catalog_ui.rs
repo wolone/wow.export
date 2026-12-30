@@ -3,8 +3,8 @@ use crate::{SourceView, sources::ActiveBuild};
 use gpui::{AppContext, Context, IntoElement, PathPromptOptions, Role, div, prelude::*, rgb};
 use std::{
     collections::BTreeMap,
-    io::{self, Read},
-    path::Path,
+    io,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -12,7 +12,6 @@ use std::{
 };
 use wow_export_core::{
     catalog::{CatalogKind, Table, build_catalog},
-    dbd::Schema,
     wdc::Wdc,
 };
 use wow_export_storage::listfile::Listfile;
@@ -20,7 +19,8 @@ use wow_export_storage::listfile::Listfile;
 pub(super) struct TableContext<'a> {
     pub(super) build: &'a ActiveBuild,
     pub(super) list: &'a Listfile,
-    pub(super) dir: &'a Path,
+    pub(super) dir: Option<&'a Path>,
+    pub(super) cache: Option<&'a Path>,
     pub(super) version: Option<&'a str>,
     pub(super) locale: u32,
     pub(super) cancel: &'a AtomicBool,
@@ -34,6 +34,7 @@ pub(super) fn read_table(
         build,
         list,
         dir,
+        cache,
         version,
         locale,
         cancel,
@@ -51,16 +52,15 @@ pub(super) fn read_table(
         .ok_or_else(|| io::Error::other(format!("Listfile missing {name}")))?;
     let bytes = build.read_file(id, locale, cancel)?;
     let decoded = Wdc::parse(&bytes).map_err(|e| io::Error::other(format!("{table}: {e}")))?;
-    let mut path = dir.join(format!("{table}.dbd"));
-    if !path.is_file() {
-        path = dir.join("definitions").join(format!("{table}.dbd"));
-    }
-    let mut text = String::new();
-    std::fs::File::open(&path)?
-        .take(4 * 1024 * 1024 + 1)
-        .read_to_string(&mut text)?;
-    let schema = Schema::select(&text, version, Some(decoded.layout_hash))
-        .map_err(|e| io::Error::other(format!("{table}: {e}")))?;
+    let schema = crate::schema_source::load(
+        table,
+        version,
+        Some(decoded.layout_hash),
+        *dir,
+        *cache,
+        cancel,
+    )
+    .map_err(|e| io::Error::other(format!("{table}: {e}")))?;
     let indices = fields
         .iter()
         .map(|name| {
@@ -100,6 +100,50 @@ pub(super) fn read_table(
 }
 
 impl SourceView {
+    pub(super) fn schema_directory(&self) -> Option<PathBuf> {
+        self.schema_dir.clone().or_else(|| {
+            self.installation
+                .as_ref()
+                .map(|p| p.join("definitions"))
+                .filter(|p| p.is_dir())
+        })
+    }
+
+    pub(super) fn choose_schema_directory(&mut self, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(self.t("Select local WoWDBDefs directory").into()),
+        });
+        self.loading = true;
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let picked = match receiver.await {
+                Ok(Ok(Some(paths))) => Ok(paths.into_iter().next()),
+                Ok(Ok(None)) => Ok(None),
+                Ok(Err(e)) => Err(e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            this.update(cx, |view, cx| {
+                view.loading = false;
+                match picked {
+                    Ok(Some(path)) => {
+                        view.prefs.remember_schema(&path);
+                        view.schema_dir = Some(path);
+                    }
+                    Ok(None) => {}
+                    Err(e) => view.error = Some(e),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
     pub(super) fn load_catalog(
         &mut self,
         kind: CatalogKind,
@@ -125,9 +169,10 @@ impl SourceView {
         let current = if force_pick {
             None
         } else {
-            self.schema_dir.clone()
+            self.schema_directory()
         };
-        let receiver = current.is_none().then(|| {
+        let cache = self.prefs.schema_cache();
+        let receiver = force_pick.then(|| {
             cx.prompt_for_paths(PathPromptOptions {
                 files: false,
                 directories: true,
@@ -157,14 +202,16 @@ impl SourceView {
                 None => Ok(current),
             };
             let result = match picked {
-                Ok(Some(path)) => {
+                Ok(None) if force_pick => Ok(None),
+                Ok(path) => {
                     cx.background_spawn(async move {
                         build_catalog(kind, |table, fields| {
                             read_table(
                                 &TableContext {
                                     build: &build,
                                     list: &list,
-                                    dir: &path,
+                                    dir: path.as_deref(),
+                                    cache: cache.as_deref(),
                                     version: version.as_deref(),
                                     locale,
                                     cancel: &token,
@@ -178,7 +225,6 @@ impl SourceView {
                     })
                     .await
                 }
-                Ok(None) => Ok(None),
                 Err(e) => Err(e),
             };
             this.update(cx, |view, cx| {
@@ -186,8 +232,10 @@ impl SourceView {
                 view.cancel_token = None;
                 match result {
                     Ok(Some((path, catalog))) => {
-                        view.prefs.remember_schema(&path);
-                        view.schema_dir = Some(path);
+                        if force_pick && let Some(path) = path {
+                            view.prefs.remember_schema(&path);
+                            view.schema_dir = Some(path);
+                        }
                         view.clear_install();
                         view.reset_category();
                         view.selected.clear();

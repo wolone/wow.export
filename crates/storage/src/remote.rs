@@ -327,6 +327,40 @@ pub fn download_community_listfile(cancel: &AtomicBool, max_bytes: usize) -> io:
     Err(last)
 }
 
+/// Download a named public WoWDBDefs table definition, using original defaults.
+/// The caller matches the requested build/layout before storing the metadata.
+pub fn download_dbd(table: &str, cancel: &AtomicBool, max_bytes: usize) -> io::Result<Vec<u8>> {
+    if table.is_empty()
+        || table.len() > 128
+        || !table
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return Err(invalid("invalid DBD table name"));
+    }
+    let sources = [
+        format!(
+            "https://raw.githubusercontent.com/wowdev/WoWDBDefs/refs/heads/master/definitions/{table}.dbd"
+        ),
+        format!("https://www.kruithne.net/wow.export/data/dbd/?def={table}"),
+    ];
+    let agent = https_agent();
+    let mut last = io::Error::other("DBD unavailable");
+    for url in sources {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "DBD loading cancelled",
+            ));
+        }
+        match get_bytes(&agent, &url, None, max_bytes) {
+            Ok(bytes) => return Ok(bytes),
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
+}
+
 const MAX_ARCHIVE_INDEX_BYTES: usize = 64 * 1024 * 1024;
 
 /// Content-addressed, bounded, best-effort disk cache.

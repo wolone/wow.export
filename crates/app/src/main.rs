@@ -13,6 +13,7 @@ mod model_export;
 mod model_preview;
 mod pose;
 mod preferences;
+mod schema_source;
 mod sources;
 mod ui_nav;
 mod ui_source;
@@ -2072,6 +2073,22 @@ impl SourceView {
                         .p_2()
                         .rounded_md()
                         .bg(rgb(0x2c3136))
+                        .when(self.active_build.is_some(), |p| {
+                            p.child(
+                                div()
+                                    .id("choose-dbd-folder")
+                                    .role(Role::Button)
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(rgb(0x3c4147))
+                                    .child(self.t("Choose local DBD folder"))
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.choose_schema_directory(cx)
+                                    })),
+                            )
+                        })
                         .child(
                             div()
                                 .flex()
@@ -2951,7 +2968,7 @@ fn verify_source(
                         let npc_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/NPCModelItemSlotDisplayInfo.dbd").is_file());
                         if npc_fixture {
                             match catalog_step {
-                                0=>{view.schema_dir=view.installation.as_ref().map(|p|p.join("definitions"));view.load_catalog(CatalogKind::Creatures,false,_cx);}
+                                0=>{view.load_catalog(CatalogKind::Creatures,false,_cx);}
                                 1=>{
                                     let catalog=view.catalog.as_ref().expect("DB2 creature catalog");
                                     assert_eq!(catalog.entries.len(),1);
@@ -2969,7 +2986,7 @@ fn verify_source(
                             if catalog_step<=5{return false;}
                         } else if itemset_fixture {
                             match catalog_step {
-                                0=>{view.schema_dir=view.installation.as_ref().map(|p|p.join("definitions"));view.load_catalog(CatalogKind::ItemSets,false,_cx);}
+                                0=>{view.load_catalog(CatalogKind::ItemSets,false,_cx);}
                                 1=>{
                                     let catalog=view.catalog.as_ref().expect("DB2 item set catalog");
                                     assert_eq!(catalog.entries.len(),1);
@@ -2987,7 +3004,7 @@ fn verify_source(
                             if catalog_step<=3{return false;}
                         } else if character_fixture {
                             match catalog_step{
-                                0=>{view.schema_dir=view.installation.as_ref().map(|p|p.join("definitions"));view.load_catalog(CatalogKind::Characters,false,_cx);}
+                                0=>{view.load_catalog(CatalogKind::Characters,false,_cx);}
                                 1=>{
                                     let entry=&view.catalog.as_ref().unwrap().entries[0];
                                     assert_eq!(entry.name,"Test Race / Male");assert_eq!(entry.character_model,Some(13));
@@ -3005,7 +3022,6 @@ fn verify_source(
                         } else {
                         match catalog_step{
                             0=>{
-                                view.schema_dir=view.installation.as_ref().map(|p|p.join("definitions"));
                                 view.load_catalog(CatalogKind::Decor,false,_cx);
                             }
                             1=>{

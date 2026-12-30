@@ -23,15 +23,13 @@ impl SourceView {
         let Some(display) = self.inspected.as_ref().and_then(|a| a.npc_display) else {
             return;
         };
-        let (Some(build), Some(list), Some(dir)) = (
-            self.active_build.clone(),
-            self.listfile.clone(),
-            self.schema_dir.clone(),
-        ) else {
+        let (Some(build), Some(list)) = (self.active_build.clone(), self.listfile.clone()) else {
             self.error = Some("Load a creature catalog with local DBD definitions first".into());
             cx.notify();
             return;
         };
+        let dir = self.schema_directory();
+        let cache = self.prefs.schema_cache();
         let version = if self.builds.len() == 1 {
             Some(self.builds[0].version.clone())
         } else {
@@ -50,7 +48,8 @@ impl SourceView {
                     let context = TableContext {
                         build: &build,
                         list: &list,
-                        dir: &dir,
+                        dir: dir.as_deref(),
+                        cache: cache.as_deref(),
                         version: version.as_deref(),
                         locale,
                         cancel: &token,
@@ -102,15 +101,13 @@ impl SourceView {
         let Some(model) = self.inspected.as_ref().and_then(|a| a.character_model) else {
             return;
         };
-        let (Some(build), Some(list), Some(dir)) = (
-            self.active_build.clone(),
-            self.listfile.clone(),
-            self.schema_dir.clone(),
-        ) else {
+        let (Some(build), Some(list)) = (self.active_build.clone(), self.listfile.clone()) else {
             self.error = Some("Load a character catalog with local DBD definitions first".into());
             cx.notify();
             return;
         };
+        let dir = self.schema_directory();
+        let cache = self.prefs.schema_cache();
         let version = if self.builds.len() == 1 {
             Some(self.builds[0].version.clone())
         } else {
@@ -129,7 +126,8 @@ impl SourceView {
                     let context = TableContext {
                         build: &build,
                         list: &list,
-                        dir: &dir,
+                        dir: dir.as_deref(),
+                        cache: cache.as_deref(),
                         version: version.as_deref(),
                         locale,
                         cancel: &token,
