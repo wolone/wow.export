@@ -658,6 +658,7 @@ impl SourceView {
         };
         let (id, locale, yaw, zoom) = (asset.id, self.locale, model.yaw, model.zoom);
         let mesh = model.mesh.clone();
+        let textures = model.textures.clone();
         self.stop_animation();
         self.loading = true;
         let token = Arc::new(AtomicBool::new(false));
@@ -678,7 +679,7 @@ impl SourceView {
                         .position(|clip| !clip.channels.is_empty())
                         .map(|index| (index, 0));
                     (
-                        ModelPreview::at_pose(Arc::new(mesh), yaw, zoom, pose),
+                        ModelPreview::at_pose(Arc::new(mesh), textures, yaw, zoom, pose),
                         missing,
                     )
                 })
@@ -729,6 +730,7 @@ impl SourceView {
         };
         let duration = model.mesh.rig.clips[clip].duration_ms.max(1);
         let (yaw, zoom, id, mesh) = (model.yaw, model.zoom, asset.id, model.mesh.clone());
+        let textures = model.textures.clone();
         self.animation_playing = true;
         cx.notify();
         self.animation_task = Some(cx.spawn(async move |this, cx| {
@@ -737,9 +739,10 @@ impl SourceView {
                 let time = ((u64::from(time) + start.elapsed().as_millis() as u64)
                     % u64::from(duration)) as u32;
                 let mesh = mesh.clone();
+                let textures = textures.clone();
                 let model = cx
                     .background_spawn(async move {
-                        ModelPreview::at_pose(mesh, yaw, zoom, Some((clip, time)))
+                        ModelPreview::at_pose(mesh, textures, yaw, zoom, Some((clip, time)))
                     })
                     .await;
                 let active = this
@@ -788,13 +791,16 @@ impl SourceView {
             return;
         };
         let mesh = model.mesh.clone();
+        let textures = model.textures.clone();
         let id = asset.id;
         self.stop_animation();
         self.loading = true;
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
             let model = cx
-                .background_spawn(async move { ModelPreview::at_pose(mesh, yaw, zoom, pose) })
+                .background_spawn(
+                    async move { ModelPreview::at_pose(mesh, textures, yaw, zoom, pose) },
+                )
                 .await;
             this.update(cx, |view, cx| {
                 view.loading = false;
@@ -2491,6 +2497,7 @@ fn verify_source(
                             }
                             2=>{
                                 assert_eq!(view.inspected.as_ref().unwrap().model.as_ref().unwrap().mesh.triangle_count(),1);
+                                assert!(!view.inspected.as_ref().unwrap().model.as_ref().unwrap().textures.is_empty());
                                 view.export_model(ModelFormat::Glb,Some(path.clone()),_cx);
                             }
                             _=>{
@@ -2645,6 +2652,7 @@ fn verify_source(
                         match model_step {
                             0 => {
                                 assert_eq!((model.mesh.vertices.len(),model.mesh.triangle_count()),(3,1));
+                                assert!(!model.textures.is_empty());
                                 view.change_model(45,1.25,_cx);
                             }
                             1 => {

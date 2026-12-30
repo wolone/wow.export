@@ -1,7 +1,11 @@
 //! Bounded static shaded preview for the Windows GPUI image backend.
 use gpui::RenderImage;
 use image::{Frame, Rgba, RgbaImage};
-use std::{io, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+    sync::Arc,
+};
 use wow_export_core::model::{M2, Mesh, Rig, Wmo};
 
 const SIDE: u32 = 256;
@@ -10,6 +14,7 @@ const MAX_PIXEL_TESTS: usize = 8_000_000;
 
 pub struct ModelPreview {
     pub mesh: Arc<Mesh>,
+    pub textures: Arc<BTreeMap<u32, RgbaImage>>,
     pub image: Arc<RenderImage>,
     pub yaw: i32,
     pub zoom: f32,
@@ -34,21 +39,59 @@ impl ModelPreview {
             }
             model.mesh(&read(model.skin_ids[0])?)?
         } else {
-            Wmo::parse(bytes)?.mesh(read)?
+            Wmo::parse(bytes)?.mesh(&mut read)?
         };
-        Ok(Self::new(Arc::new(mesh), 0, 1.0))
+        Ok(Self::with_textures(Arc::new(mesh), &mut read))
     }
 
     pub fn new(mesh: Arc<Mesh>, yaw: i32, zoom: f32) -> Self {
-        Self::at_pose(mesh, yaw, zoom, None)
+        Self::at_pose(mesh, Arc::new(BTreeMap::new()), yaw, zoom, None)
     }
 
-    pub fn at_pose(mesh: Arc<Mesh>, yaw: i32, zoom: f32, pose: Option<(usize, u32)>) -> Self {
+    pub fn with_textures(
+        mesh: Arc<Mesh>,
+        mut read: impl FnMut(u32) -> io::Result<Vec<u8>>,
+    ) -> Self {
+        let ids: BTreeSet<_> = mesh
+            .primitives
+            .iter()
+            .filter_map(texture_id)
+            .take(1024)
+            .collect();
+        let mut textures = BTreeMap::new();
+        for id in ids.into_iter().take(32) {
+            let Ok(bytes) = read(id) else { continue };
+            let Ok(blp) = wow_export_core::blp::Blp::parse(&bytes) else {
+                continue;
+            };
+            let level = (0..blp.mip_count())
+                .find(|&i| (blp.width.max(blp.height) >> i).max(1) <= 256)
+                .unwrap_or(blp.mip_count() - 1);
+            let Ok(image) = blp.decode(level, 15) else {
+                continue;
+            };
+            let image = if image.width().max(image.height()) > 256 {
+                image::imageops::thumbnail(&image, 256, 256)
+            } else {
+                image
+            };
+            textures.insert(id, image);
+        }
+        Self::at_pose(mesh, Arc::new(textures), 0, 1., None)
+    }
+    pub fn at_pose(
+        mesh: Arc<Mesh>,
+        textures: Arc<BTreeMap<u32, RgbaImage>>,
+        yaw: i32,
+        zoom: f32,
+        pose: Option<(usize, u32)>,
+    ) -> Self {
         let zoom = zoom.clamp(0.5, 2.5);
         let positions = pose.and_then(|(clip, time)| crate::pose::positions(&mesh, clip, time));
-        let (frame, limited) = rasterize(&mesh, yaw, zoom, positions.as_deref());
+        let (frame, limited) = rasterize(&mesh, &textures, yaw, zoom, positions.as_deref());
         Self {
             mesh,
+            textures,
             image: Arc::new(RenderImage::new([Frame::new(frame)])),
             yaw,
             zoom,
@@ -83,8 +126,17 @@ fn load_skeleton(
     Ok(rig)
 }
 
+fn texture_id(primitive: &wow_export_core::model::Primitive) -> Option<u32> {
+    primitive
+        .materials
+        .iter()
+        .flat_map(|m| m.texture_ids.iter())
+        .copied()
+        .find(|&id| id != 0)
+}
 fn rasterize(
     mesh: &Mesh,
+    textures: &BTreeMap<u32, RgbaImage>,
     yaw: i32,
     zoom: f32,
     positions: Option<&[[f32; 3]]>,
@@ -142,11 +194,17 @@ fn rasterize(
             [95, 215, 175],
         ];
         let color = palette[group % palette.len()];
+        let texture = texture_id(primitive).and_then(|id| textures.get(&id));
+        let alpha_test = primitive
+            .materials
+            .first()
+            .is_some_and(|m| m.blend_mode != 0);
         for [a, b, c] in primitive.indices.as_chunks::<3>().0 {
             triangle_index += 1;
             if !(triangle_index - 1).is_multiple_of(stride) {
                 continue;
             }
+            let uv = [a, b, c].map(|index| mesh.vertices[*index as usize].uv);
             let [a, b, c] = [a, b, c].map(|index| projected[*index as usize]);
             let area = edge(a, b, c[0], c[1]);
             if area.abs() < 0.001 {
@@ -186,6 +244,28 @@ fn rasterize(
                     let depth = w[0] * a[2] + w[1] * b[2] + w[2] * c[2];
                     let pixel = y * SIDE as usize + x;
                     if depth > z_buffer[pixel] {
+                        let color = if let Some(texture) = texture {
+                            let q = [a, b, c].map(|p| 1. / (3. - p[2]).max(0.2));
+                            let weights = [0, 1, 2].map(|i| w[i] * q[i]);
+                            let sum: f64 = weights.iter().sum();
+                            let coord = |axis: usize| {
+                                (0..3)
+                                    .map(|i| weights[i] * f64::from(uv[i][axis]))
+                                    .sum::<f64>()
+                                    / sum
+                            };
+                            let x = (coord(0).rem_euclid(1.) * f64::from(texture.width())) as u32;
+                            let y = (coord(1).rem_euclid(1.) * f64::from(texture.height())) as u32;
+                            let [r, g, b, alpha] = texture
+                                .get_pixel(x.min(texture.width() - 1), y.min(texture.height() - 1))
+                                .0;
+                            if alpha_test && alpha < 128 {
+                                continue;
+                            }
+                            [b, g, r]
+                        } else {
+                            color
+                        };
                         z_buffer[pixel] = depth;
                         image.put_pixel(
                             x as u32,
@@ -223,7 +303,7 @@ mod tests {
                 joints: [0; 4],
             })
             .collect();
-        let mesh = Mesh {
+        let mut mesh = Mesh {
             vertices,
             rig: Default::default(),
             primitives: vec![Primitive {
@@ -232,9 +312,31 @@ mod tests {
                 materials: vec![],
             }],
         };
-        let (front, limited) = rasterize(&mesh, 0, 1.0, None);
+        let (front, limited) = rasterize(&mesh, &BTreeMap::new(), 0, 1.0, None);
         assert!(!limited);
         assert!(front.pixels().any(|pixel| pixel.0 != [34, 28, 23, 255]));
-        assert_ne!(front, rasterize(&mesh, 45, 1.0, None).0);
+        assert_ne!(front, rasterize(&mesh, &BTreeMap::new(), 45, 1.0, None).0);
+        mesh.primitives[0]
+            .materials
+            .push(wow_export_core::model::MaterialLayer {
+                flags: 0,
+                blend_mode: 1,
+                shader_id: 0,
+                texture_ids: vec![7],
+            });
+        let textures = BTreeMap::from([(7, RgbaImage::from_pixel(1, 1, Rgba([255, 0, 0, 255])))]);
+        let textured = rasterize(&mesh, &textures, 0, 1., None).0;
+        assert!(
+            textured
+                .pixels()
+                .any(|p| p[0] == 0 && p[1] == 0 && p[2] > 180)
+        );
+        let masked = BTreeMap::from([(7, RgbaImage::from_pixel(1, 1, Rgba([255, 0, 0, 0])))]);
+        assert!(
+            rasterize(&mesh, &masked, 0, 1., None)
+                .0
+                .pixels()
+                .all(|p| p.0 == [34, 28, 23, 255])
+        );
     }
 }

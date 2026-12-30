@@ -123,7 +123,7 @@ impl Asset {
         legacy_source: bool,
         variants: &[u32],
         resolve: impl FnMut(&str) -> Option<u32>,
-        read: impl FnMut(u32) -> io::Result<Vec<u8>>,
+        mut read: impl FnMut(u32) -> io::Result<Vec<u8>>,
     ) -> Self {
         let (texture, preview_error) = if bytes.starts_with(b"BLP2") {
             match Texture::decode(&bytes, 0, 15) {
@@ -171,7 +171,7 @@ impl Asset {
         } else if bytes.starts_with(b"MDLX") {
             match wow_export_core::model::mdx_mesh(&bytes, resolve) {
                 Ok((mesh, missing)) => (
-                    Some(ModelPreview::new(Arc::new(mesh), 0, 1.)),
+                    Some(ModelPreview::with_textures(Arc::new(mesh), &mut read)),
                     Some(format!(
                         "Alpha MDX static mesh | Unresolved textures: {missing} | Animation not yet supported"
                     )),
@@ -187,10 +187,10 @@ impl Asset {
                 &bytes,
                 name.unwrap_or("unknown.m2"),
                 resolve,
-                read,
+                &mut read,
             ) {
                 Ok((mesh, missing)) => (
-                    Some(ModelPreview::new(Arc::new(mesh), 0, 1.)),
+                    Some(ModelPreview::with_textures(Arc::new(mesh), &mut read)),
                     Some(format!(
                         "Legacy static mesh | Unresolved texture names: {missing} | Animation not yet supported"
                     )),
