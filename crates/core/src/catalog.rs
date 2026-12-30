@@ -77,15 +77,74 @@ pub fn build_catalog(
     match kind {
         CatalogKind::Characters | CatalogKind::Creatures => {
             let models = load("CreatureModelData", &["FileDataID"])?;
-            let displays = load(
-                "CreatureDisplayInfo",
-                &["ModelID", "TextureVariationFileDataID"],
-            )?;
+            let fields = [
+                "ModelID",
+                "TextureVariationFileDataID",
+                "ExtendedDisplayInfoID",
+            ];
+            let displays = if kind == CatalogKind::Creatures {
+                load("CreatureDisplayInfo", &fields)
+                    .or_else(|_| load("CreatureDisplayInfo", &fields[..2]))?
+            } else {
+                load("CreatureDisplayInfo", &fields[..2])?
+            };
+            // Character-model NPCs use the actual race/sex ChrModel display,
+            // rather than assuming the creature's base display is the body.
+            let mut npc_models = BTreeMap::new();
+            if kind == CatalogKind::Creatures
+                && displays.values().any(|row| number(row, 2) != 0)
+                && let Ok(extras) = load(
+                    "CreatureDisplayInfoExtra",
+                    &["DisplayRaceID", "DisplaySexID"],
+                )
+                && let Ok(races) = load("ChrRaceXChrModel", &["ChrRacesID", "Sex", "ChrModelID"])
+                && let Ok(chr_models) = load("ChrModel", &["DisplayID"])
+            {
+                let by_identity: BTreeMap<_, _> = races
+                    .values()
+                    .filter_map(|row| {
+                        Some((
+                            (
+                                row.first()?.parse::<u32>().ok()?,
+                                row.get(1)?.parse::<u32>().ok()?,
+                            ),
+                            number(row, 2),
+                        ))
+                    })
+                    .collect();
+                for (extra, row) in extras {
+                    let Some(identity) = row
+                        .first()
+                        .and_then(|race| race.parse::<u32>().ok())
+                        .zip(row.get(1).and_then(|sex| sex.parse::<u32>().ok()))
+                    else {
+                        continue;
+                    };
+                    let Some(&chr_model) = by_identity.get(&identity) else {
+                        continue;
+                    };
+                    let Some(chr_display) = chr_models.get(&chr_model).map(|row| number(row, 0))
+                    else {
+                        continue;
+                    };
+                    if displays
+                        .get(&chr_display)
+                        .and_then(|d| models.get(&number(d, 0)))
+                        .is_some_and(|m| number(m, 0) != 0)
+                    {
+                        npc_models.insert(extra, (chr_model, chr_display));
+                    }
+                }
+            }
             let mut add = |id, name: String, display_id, character_model| -> io::Result<()> {
                 let Some(display) = displays.get(&display_id) else {
                     missing += 1;
                     return Ok(());
                 };
+                let (character_model, display) = npc_models
+                    .get(&number(display, 2))
+                    .and_then(|&(model, id)| displays.get(&id).map(|row| (Some(model), row)))
+                    .unwrap_or((character_model, display));
                 let Some(model) = models.get(&number(display, 0)) else {
                     missing += 1;
                     return Ok(());
@@ -297,6 +356,31 @@ mod tests {
     use super::*;
     fn table<const N: usize>(id: u32, fields: [&str; N]) -> Table {
         BTreeMap::from([(id, fields.map(str::to_owned).to_vec())])
+    }
+    #[test]
+    fn npc_catalog_resolves_race_sex_body_model_without_losing_display_id() {
+        let catalog = build_catalog(CatalogKind::Creatures, |name, _| {
+            Ok(match name {
+                "CreatureModelData" => {
+                    Table::from([(11, vec!["42".into()]), (21, vec!["43".into()])])
+                }
+                "CreatureDisplayInfo" => Table::from([
+                    (12, vec!["11".into(), "44".into(), "77".into()]),
+                    (22, vec!["21".into(), "45".into(), "0".into()]),
+                ]),
+                "CreatureDisplayInfoExtra" => Table::from([(77, vec!["3".into(), "1".into()])]),
+                "ChrRaceXChrModel" => Table::from([(1, vec!["3".into(), "1".into(), "31".into()])]),
+                "ChrModel" => Table::from([(31, vec!["22".into()])]),
+                "Creature" => Table::from([(13, vec!["NPC".into(), "12".into()])]),
+                _ => unreachable!(),
+            })
+        })
+        .unwrap();
+        let entry = &catalog.entries[0];
+        assert_eq!(entry.display_id, 12);
+        assert_eq!(entry.character_model, Some(31));
+        assert_eq!(entry.models, [43]);
+        assert_eq!(entry.textures, [45]);
     }
     #[test]
     fn catalogs_follow_model_texture_and_set_membership_links() {

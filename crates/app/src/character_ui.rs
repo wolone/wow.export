@@ -1,33 +1,174 @@
 use crate::{
     SourceView,
+    assets::{Asset, GeneratedTextures},
     catalog_ui::{TableContext, read_table},
 };
 use gpui::{AppContext, Context, IntoElement, Role, div, prelude::*, rgb};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     io,
     sync::{Arc, atomic::AtomicBool},
 };
 use wow_export_core::{
+    character_skin::SkinLayer,
     customization::{
-        NpcBinding, active_direct_materials, active_skin_layers, hidden_groups, load_options,
-        npc_equipment_models, npc_equipment_targets,
+        NpcBinding, active_direct_materials, active_skin_layers, hidden_groups,
+        hidden_groups_on_base, load_options, npc_appearance, npc_equipment_models,
+        npc_equipment_targets,
     },
     model::{M2, Mesh, Rig, attachment_points},
 };
 
+fn build_appearance_preview(
+    bytes: &[u8],
+    rig: Rig,
+    textures: &BTreeMap<u32, u32>,
+    layers: &[SkinLayer],
+    resource_ids: &[u32],
+    mut read: impl FnMut(u32) -> io::Result<Vec<u8>>,
+) -> io::Result<(crate::ModelPreview, Arc<GeneratedTextures>)> {
+    let mut source = M2::parse(bytes)?;
+    source.set_direct_textures(textures);
+    let mut generated = std::collections::BTreeMap::new();
+    let mut skin_ids = std::collections::BTreeMap::new();
+    let mut skin_previews = std::collections::BTreeMap::new();
+    let visible_layers: Vec<_> = layers
+        .iter()
+        .copied()
+        .filter(|layer| source.has_texture_type(layer.texture_type))
+        .collect();
+    for (texture_type, image) in
+        wow_export_core::character_skin::compose(&visible_layers, &mut read)?
+    {
+        // Generated textures live only in this preview.
+        let key = (0..1024)
+            .map(|offset| u32::MAX - texture_type - offset)
+            .find(|id| {
+                !resource_ids.contains(id)
+                    && !source.texture_ids.contains(id)
+                    && !generated.contains_key(id)
+            })
+            .ok_or_else(|| io::Error::other("no free local generated texture key"))?;
+        let preview = if image.width().max(image.height()) > 256 {
+            image::imageops::thumbnail(&image, 256, 256)
+        } else {
+            image.clone()
+        };
+        skin_previews.insert(key, preview);
+        skin_ids.insert(texture_type, key);
+        generated.insert(
+            key,
+            crate::assets::GeneratedTexture {
+                texture_type,
+                bytes: Arc::new(wow_export_core::character_skin::generated_blp(&image)?),
+            },
+        );
+    }
+    source.set_skin_textures(&skin_ids);
+    source.rig = rig;
+    let mesh = source.mesh(&read(source.skin_ids[0])?)?;
+    let mut preview = crate::ModelPreview::with_textures(Arc::new(mesh), |id| {
+        if let Some(texture) = generated.get(&id) {
+            Ok((*texture.bytes).clone())
+        } else {
+            read(id)
+        }
+    });
+    Arc::make_mut(&mut preview.textures).extend(skin_previews);
+    Ok((preview, Arc::new(generated)))
+}
+
+/// Apply the creature's saved character appearance at inspection time.
+pub(super) fn apply_npc_appearance(
+    asset: &mut Asset,
+    context: &TableContext<'_>,
+    display: u32,
+    model_id: u32,
+    resource_ids: &[u32],
+) -> io::Result<()> {
+    let appearance = npc_appearance(display, model_id, |table, fields| {
+        read_table(context, table, fields)
+    })?;
+    let Some(model) = asset.model.as_ref() else {
+        return Ok(());
+    };
+    let default_hidden: BTreeSet<_> = model
+        .mesh
+        .primitives
+        .iter()
+        .enumerate()
+        .filter_map(|(index, primitive)| {
+            let id = primitive
+                .name
+                .strip_prefix("geoset_")?
+                .split('_')
+                .next()?
+                .parse::<u32>()
+                .ok()?;
+            let default = id == 0 || id % 100 == 1 || id / 100 == 32;
+            (!default || matches!(id / 100, 17 | 35)).then_some(index)
+        })
+        .collect();
+    let hidden = Arc::new(hidden_groups_on_base(
+        model.mesh.primitives.iter().map(|p| &p.name),
+        appearance.geosets,
+        &default_hidden,
+    ));
+    let (mesh, textures, generated) =
+        if appearance.direct_textures.is_empty() && appearance.skin_layers.is_empty() {
+            (
+                model.mesh.clone(),
+                model.textures.clone(),
+                asset.generated_textures.clone(),
+            )
+        } else {
+            let (preview, generated) = build_appearance_preview(
+                &asset.bytes,
+                model.mesh.rig.clone(),
+                &appearance.direct_textures,
+                &appearance.skin_layers,
+                resource_ids,
+                |id| context.build.read_file(id, context.locale, context.cancel),
+            )?;
+            (preview.mesh, preview.textures, generated)
+        };
+    let preview = crate::ModelPreview::at_pose(
+        mesh,
+        textures,
+        hidden.clone(),
+        model.yaw,
+        model.zoom,
+        model.pose,
+        model.options,
+    );
+    asset.ribbon = crate::model_ui::texture_ribbon(&preview);
+    asset.model = Some(preview);
+    asset.npc_fixed_hidden = hidden;
+    asset.generated_textures = generated;
+    asset.character_direct = appearance.direct_textures;
+    asset.character_skin_layers = appearance.skin_layers;
+    Ok(())
+}
 /// Load the original attachment lookup, preferring M2 and then its SKEL chain.
 fn attached_equipment(
     context: &TableContext<'_>,
     display: u32,
     bytes: &[u8],
     base: Arc<Mesh>,
+    generated: &GeneratedTextures,
 ) -> io::Result<(Option<crate::ModelPreview>, usize)> {
     if !bytes.starts_with(b"MD21") {
         return Ok((None, 0));
     }
     let mut points = attachment_points(bytes)?;
     let model = M2::parse(bytes)?;
-    let read = |id| context.build.read_file(id, context.locale, context.cancel);
+    let read = |id| {
+        if let Some(texture) = generated.get(&id) {
+            Ok((*texture.bytes).clone())
+        } else {
+            context.build.read_file(id, context.locale, context.cancel)
+        }
+    };
     let mut skeleton = model.skeleton_id;
     let mut seen = std::collections::BTreeSet::new();
     while let Some(id) = skeleton {
@@ -124,7 +265,7 @@ impl SourceView {
                         self.retired_images.push(texture.image);
                     }
                 }
-                model.hidden = Arc::new(Default::default());
+                model.hidden = asset.npc_fixed_hidden.clone();
                 let (yaw, zoom, pose) = (model.yaw, model.zoom, model.pose);
                 self.render_model(yaw, zoom, pose, cx);
             }
@@ -146,6 +287,7 @@ impl SourceView {
         };
         let bytes = asset.bytes.clone();
         let base_mesh = model.mesh.clone();
+        let generated = asset.generated_textures.clone();
         let dir = self.schema_directory();
         let cache = self.prefs.schema_cache();
         let version = if self.builds.len() == 1 {
@@ -175,7 +317,8 @@ impl SourceView {
                     let targets = npc_equipment_targets(display, |table, fields| {
                         read_table(&context, table, fields)
                     });
-                    let attachments = attached_equipment(&context, display, &bytes, base_mesh);
+                    let attachments =
+                        attached_equipment(&context, display, &bytes, base_mesh, &generated);
                     (targets, attachments)
                 })
                 .await;
@@ -203,10 +346,18 @@ impl SourceView {
                             let (yaw, zoom, pose, options) =
                                 (model.yaw, model.zoom, model.pose, model.options);
                             if let Some(mut combined) = attached {
-                                combined.hidden = Arc::new(hidden_groups(
+                                combined.hidden = Arc::new(hidden_groups_on_base(
                                     combined.mesh.primitives.iter().map(|p| &p.name),
                                     targets,
+                                    &asset.npc_fixed_hidden,
                                 ));
+                                Arc::make_mut(&mut combined.textures).extend(
+                                    model
+                                        .textures
+                                        .iter()
+                                        .filter(|(id, _)| asset.generated_textures.contains_key(id))
+                                        .map(|(&id, image)| (id, image.clone())),
+                                );
                                 combined.options = options;
                                 view.retired_images.push(model.image.clone());
                                 asset.npc_base = Some(model);
@@ -223,9 +374,10 @@ impl SourceView {
                                     view.retired_images.push(texture.image);
                                 }
                             } else {
-                                model.hidden = Arc::new(hidden_groups(
+                                model.hidden = Arc::new(hidden_groups_on_base(
                                     model.mesh.primitives.iter().map(|p| &p.name),
                                     targets,
+                                    &asset.npc_fixed_hidden,
                                 ));
                             }
                             asset.model = Some(model);
@@ -381,61 +533,17 @@ impl SourceView {
             let result = cx
                 .background_spawn(async move {
                     let read = |id| build.read_file(id, locale, &token);
-                    let mut source = M2::parse(&bytes)?;
-                    source.set_direct_textures(&textures);
-                    let mut generated = std::collections::BTreeMap::new();
-                    let mut skin_ids = std::collections::BTreeMap::new();
-                    let mut skin_previews = std::collections::BTreeMap::new();
-                    let visible_layers: Vec<_> = layers
-                        .iter()
-                        .copied()
-                        .filter(|layer| source.has_texture_type(layer.texture_type))
-                        .collect();
-                    for (texture_type, image) in
-                        wow_export_core::character_skin::compose(&visible_layers, read)?
-                    {
-                        // Generated textures live only in this preview.
-                        let key = (0..1024)
-                            .map(|offset| u32::MAX - texture_type - offset)
-                            .find(|id| {
-                                !resource_ids.contains(id)
-                                    && !source.texture_ids.contains(id)
-                                    && !generated.contains_key(id)
-                            })
-                            .ok_or_else(|| {
-                                io::Error::other("no free local generated texture key")
-                            })?;
-                        let preview = if image.width().max(image.height()) > 256 {
-                            image::imageops::thumbnail(&image, 256, 256)
-                        } else {
-                            image.clone()
-                        };
-                        skin_previews.insert(key, preview);
-                        skin_ids.insert(texture_type, key);
-                        generated.insert(
-                            key,
-                            crate::assets::GeneratedTexture {
-                                texture_type,
-                                bytes: Arc::new(wow_export_core::character_skin::generated_blp(
-                                    &image,
-                                )?),
-                            },
-                        );
-                    }
-                    source.set_skin_textures(&skin_ids);
-                    source.rig = rig;
-                    let mesh = source.mesh(&read(source.skin_ids[0])?)?;
-                    let mut preview = crate::ModelPreview::with_textures(Arc::new(mesh), |id| {
-                        if let Some(texture) = generated.get(&id) {
-                            Ok((*texture.bytes).clone())
-                        } else {
-                            read(id)
-                        }
-                    });
-                    Arc::make_mut(&mut preview.textures).extend(skin_previews);
+                    let (mut preview, generated) = build_appearance_preview(
+                        &bytes,
+                        rig,
+                        &textures,
+                        &layers,
+                        &resource_ids,
+                        read,
+                    )?;
                     preview.hidden = hidden;
                     preview.options = options;
-                    Ok::<_, io::Error>((preview, textures, layers, Arc::new(generated)))
+                    Ok::<_, io::Error>((preview, textures, layers, generated))
                 })
                 .await;
             this.update(cx, |view, cx| {

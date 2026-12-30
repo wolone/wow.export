@@ -56,6 +56,7 @@ pub fn active_skin_layers<'a>(choices: impl IntoIterator<Item = &'a Choice>) -> 
 }
 #[derive(Clone, Debug)]
 pub struct OptionGroup {
+    pub id: u32,
     pub name: String,
     pub choices: Vec<Choice>,
 }
@@ -317,6 +318,7 @@ pub fn load_options(
             number(&row, 2),
             id,
             OptionGroup {
+                id,
                 name: name(&row, 1, "Option", id),
                 choices: choices.into_iter().map(|(_, _, c)| c).collect(),
             },
@@ -326,6 +328,114 @@ pub fn load_options(
     Ok(result.into_iter().map(|(_, _, o)| o).collect())
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct NpcAppearance {
+    pub geosets: Vec<u32>,
+    pub direct_textures: BTreeMap<u32, u32>,
+    pub skin_layers: Vec<SkinLayer>,
+}
+
+/// Resolve the saved NPC customization choices and prefer the actual HD baked
+/// material when available. Baked skin replaces layers of the same texture type.
+pub fn npc_appearance(
+    display: u32,
+    model: u32,
+    mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
+) -> io::Result<NpcAppearance> {
+    let displays = load("CreatureDisplayInfo", &["ExtendedDisplayInfoID"])?;
+    let Some(extra) = displays
+        .get(&display)
+        .map(|row| number(row, 0))
+        .filter(|&id| id != 0)
+    else {
+        return Ok(Default::default());
+    };
+    let mut result = NpcAppearance::default();
+    let choices = load(
+        "CreatureDisplayInfoOption",
+        &[
+            "CreatureDisplayInfoExtraID",
+            "ChrCustomizationOptionID",
+            "ChrCustomizationChoiceID",
+        ],
+    )
+    .unwrap_or_default();
+    let saved: BTreeMap<_, _> = choices
+        .values()
+        .filter(|row| number(row, 0) == extra)
+        .map(|row| (number(row, 1), number(row, 2)))
+        .collect();
+    if !saved.is_empty()
+        && let Ok(options) = load_options(model, &mut load)
+    {
+        let active: Vec<_> = options
+            .iter()
+            .filter_map(|option| {
+                saved
+                    .get(&option.id)
+                    .and_then(|&id| option.choices.iter().find(|choice| choice.id == id))
+            })
+            .collect();
+        result.geosets = active
+            .iter()
+            .flat_map(|choice| choice.geosets.iter().copied())
+            .collect();
+        result.direct_textures = active_direct_materials(active.iter().copied());
+        result.skin_layers = active_skin_layers(active);
+    }
+    if let Ok(extras) = load(
+        "CreatureDisplayInfoExtra",
+        &["BakeMaterialResourcesID", "HDBakeMaterialResourcesID"],
+    ) && let Some(extra) = extras.get(&extra)
+        && let Ok(textures) = load("TextureFileData", &["MaterialResourcesID", "UsageType"])
+        && let Some(file_id) = [number(extra, 1), number(extra, 0)]
+            .into_iter()
+            .filter(|&resource| resource != 0)
+            .find_map(|resource| {
+                let mut ids = textures
+                    .iter()
+                    .filter(|(_, row)| number(row, 0) == resource && number(row, 1) == 0)
+                    .map(|(&id, _)| id);
+                ids.next().filter(|&id| id != 0 && ids.next().is_none())
+            })
+        && let Ok(models) = load("ChrModel", &["CharComponentTextureLayoutID"])
+        && let Some(layout) = models
+            .get(&model)
+            .map(|row| number(row, 0))
+            .filter(|&id| id != 0)
+        && let Ok(materials) = load(
+            "ChrModelMaterial",
+            &[
+                "CharComponentTextureLayoutsID",
+                "TextureType",
+                "Width",
+                "Height",
+            ],
+        )
+        && let Some(canvas) = materials
+            .values()
+            .filter(|row| number(row, 0) == layout && matches!(number(row, 1), 1 | 8))
+            .min_by_key(|row| number(row, 1))
+    {
+        let texture_type = number(canvas, 1);
+        let [width, height] = [number(canvas, 2), number(canvas, 3)];
+        if width != 0 && height != 0 {
+            result
+                .skin_layers
+                .retain(|layer| layer.texture_type != texture_type);
+            result.skin_layers.push(SkinLayer {
+                related_choice: 0,
+                target: 0,
+                texture_type,
+                file_id,
+                canvas: [width, height],
+                rect: [0, 0, width, height],
+                blend: 0,
+            });
+        }
+    }
+    Ok(result)
+}
 fn npc_equipment_slots(
     display: u32,
     load: &mut impl FnMut(&str, &[&str]) -> io::Result<Table>,
@@ -623,6 +733,14 @@ pub fn hidden_groups(
     names: impl IntoIterator<Item = impl AsRef<str>>,
     targets: impl IntoIterator<Item = u32>,
 ) -> BTreeSet<usize> {
+    hidden_groups_on_base(names, targets, &BTreeSet::new())
+}
+
+pub fn hidden_groups_on_base(
+    names: impl IntoIterator<Item = impl AsRef<str>>,
+    targets: impl IntoIterator<Item = u32>,
+    base: &BTreeSet<usize>,
+) -> BTreeSet<usize> {
     let ids: Vec<_> = names
         .into_iter()
         .map(|n| {
@@ -642,12 +760,11 @@ pub fn hidden_groups(
     ids.iter()
         .enumerate()
         .filter_map(|(i, id)| {
-            let id = (*id)?;
-            (id % 100 != 0
-                && selected
-                    .get(&(id / 100))
-                    .is_some_and(|&target| target != id))
-            .then_some(i)
+            let hidden = id
+                .filter(|id| id % 100 != 0)
+                .and_then(|id| selected.get(&(id / 100)).map(|&target| target != id))
+                .unwrap_or_else(|| base.contains(&i));
+            hidden.then_some(i)
         })
         .collect()
 }
@@ -655,6 +772,39 @@ pub fn hidden_groups(
 mod tests {
     use super::*;
 
+    #[test]
+    fn npc_saved_appearance_uses_exact_choices_and_hd_baked_material() {
+        let appearance = npc_appearance(12, 7, |table, fields| {
+            Ok(match table {
+                "CreatureDisplayInfo" => Table::from([row(12, &["77"])]),
+                "CreatureDisplayInfoOption" => {
+                    Table::from([row(1, &["77", "1", "3"]), row(2, &["99", "1", "4"])])
+                }
+                "ChrCustomizationOption" => Table::from([row(1, &["7", "Hair", "0"])]),
+                "ChrCustomizationChoice" => {
+                    Table::from([row(3, &["1", "Short", "0"]), row(4, &["1", "Long", "1"])])
+                }
+                "ChrCustomizationGeoset" => Table::from([row(5, &["1", "2"])]),
+                "ChrCustomizationElement" => Table::from([row(1, &["3", "5", "0", "0"])]),
+                "CreatureDisplayInfoExtra" => Table::from([row(77, &["91", "92"])]),
+                "TextureFileData" => Table::from([row(42, &["91", "0"]), row(43, &["92", "0"])]),
+                "ChrModel" => Table::from([row(7, &["71"])]),
+                "ChrModelMaterial" => Table::from([
+                    row(1, &["71", "1", "2", "1"]),
+                    row(2, &["71", "8", "2", "1"]),
+                ]),
+                _ => panic!("unexpected table {table} {fields:?}"),
+            })
+        })
+        .unwrap();
+        assert_eq!(appearance.geosets, [102]);
+        assert_eq!(appearance.skin_layers.len(), 1);
+        let layer = appearance.skin_layers[0];
+        assert_eq!(
+            (layer.file_id, layer.texture_type, layer.blend, layer.rect),
+            (43, 1, 0, [0, 0, 2, 1])
+        );
+    }
     #[test]
     fn skin_materials_follow_layout_canvas_section_and_related_choice() {
         let options = load_options(7, |table, _| {
