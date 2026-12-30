@@ -53,3 +53,5 @@
 - 模型预览显示选项已完成：有界地面网格、真实三角线框、bind 和动画关节骨骼、贴图及透明/黑色背景，保留源数据和导出；71 项测试（像素和关节位置断言）、Clippy、实际 GPUI M2/WMO/贴图带/显示开关与 AFID 动画回归通过。GPU 材质、背景颜色自定义及真实截图未验收。
 
 - Maps 原版地图目录：按 Map DB2 Directory/MapName_lang/ExpansionID/WdtFileDataID 自动 DBD，当前资源 ID 交集、路径回退、资料片原图标、Map ID/FDID/名称筛选，未安装 WDT 排除。72 项测试通过（另 1 在线忽略）、Clippy、合成 GPUI 未命名 WDT/资料片/地图 ID/地图导出及普通 WDT 回归通过。地图缩放/地图 minimap/Zone/3D 场景继续迁移。
+
+- Maps 交互工作区：64×64 实际 WDT 网格、缩放滚动、有效地块多选、ADT查看及保留选择返回、原版布局和现有导出格式菜单。73 项测试通过（另 1 在线忽略）、Clippy、GPUI 自动 Map DB2 和普通 WDT 两套合成选择/缩放/返回/相邻高度图接缝/OBJ/贴图/CSV/液体回归通过。地图 minimap 纹理、框选、全局 WMO 和 Zone 仍待迁移。

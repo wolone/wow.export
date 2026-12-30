@@ -11,6 +11,7 @@ mod listfile_source;
 mod map_catalog;
 mod map_export;
 mod map_ui;
+mod map_workspace;
 mod media;
 mod model_export;
 mod model_preview;
@@ -127,6 +128,9 @@ struct SourceView {
     animation_task: Option<gpui::Task<()>>,
     overwrite: bool,
     map_page: usize,
+    map_zoom: u8,
+    map_export_format: map_export::MapExport,
+    map_menu_open: bool,
     group_page: usize,
     character_options: Vec<wow_export_core::customization::OptionGroup>,
     character_choices: std::collections::BTreeMap<usize, usize>,
@@ -212,6 +216,9 @@ impl SourceView {
             animation_task: None,
             overwrite: false,
             map_page: 0,
+            map_zoom: 1,
+            map_export_format: map_export::MapExport::Scene,
+            map_menu_open: false,
             group_page: 0,
             character_options: Vec::new(),
             character_choices: Default::default(),
@@ -733,7 +740,18 @@ impl SourceView {
                 view.cancel_token = None;
                 match result {
                     Ok(mut asset) => {
+                        let same_map = view.inspected.as_ref().is_some_and(|current| {
+                            asset.map_tile.is_some_and(|tile| tile.map_id == current.id)
+                                || current.map_tile.is_some_and(|tile| tile.map_id == asset.id)
+                        });
+                        let retained = same_map
+                            .then(|| (view.map_selected.clone(), view.map_page, view.map_zoom));
                         view.clear_inspection();
+                        if let Some((selected, page, zoom)) = retained {
+                            view.map_selected = selected;
+                            view.map_page = page;
+                            view.map_zoom = zoom;
+                        }
                         if auto_font {
                             view.register_font(&mut asset, cx);
                         }
@@ -755,6 +773,8 @@ impl SourceView {
         self.compact_preview = false;
         self.stop_animation();
         self.map_page = 0;
+        self.map_zoom = 1;
+        self.map_menu_open = false;
         self.group_page = 0;
         self.character_options.clear();
         self.character_choices.clear();
@@ -2465,7 +2485,7 @@ impl SourceView {
                             div()
                                 .flex_1()
                                 .when(wide && self.data_names.is_some(), |p|p.flex_none().w(window.viewport_size().width*0.23))
-                                .when(wide && (self.category==Some(ui_nav::Category::Models)||self.catalog.is_some()),|p|p.flex_none().w(window.viewport_size().width*0.33))
+                                .when(wide && (matches!(self.category,Some(ui_nav::Category::Models|ui_nav::Category::Maps))||self.catalog.is_some()),|p|p.flex_none().w(window.viewport_size().width*0.33))
                                 .min_h_0()
                                 .min_w_0()
                                 .flex()
@@ -2681,7 +2701,7 @@ impl SourceView {
                                         .flex_col()
                                         .gap_2()
                                         .when_some(self.inspected.as_ref(), |panel, asset| {
-                                            if self.category==Some(ui_nav::Category::Textures) && let Some(texture)=asset.texture.as_ref(){panel.child(self.texture_panel(asset,texture,window,cx))}else if self.category==Some(ui_nav::Category::Text){panel.child(self.text_panel(asset,window,cx))}else if self.category==Some(ui_nav::Category::Fonts){panel.child(self.font_panel(asset,window,cx))}else if (self.category==Some(ui_nav::Category::Models)||self.catalog.is_some()) && let Some(model)=asset.model.as_ref(){panel.child(self.model_panel(asset,model,window,cx))}else{panel.child(self.asset_panel(asset,cx)).when(asset.map.is_some()||asset.terrain.is_some(),|panel|panel.child(self.map_controls(asset,cx)))}
+                                            if self.category==Some(ui_nav::Category::Textures) && let Some(texture)=asset.texture.as_ref(){panel.child(self.texture_panel(asset,texture,window,cx))}else if self.category==Some(ui_nav::Category::Text){panel.child(self.text_panel(asset,window,cx))}else if self.category==Some(ui_nav::Category::Fonts){panel.child(self.font_panel(asset,window,cx))}else if self.category==Some(ui_nav::Category::Maps)&&(asset.map.is_some()||asset.terrain.is_some()){panel.child(self.map_workspace(asset,window,cx))}else if (self.category==Some(ui_nav::Category::Models)||self.catalog.is_some()) && let Some(model)=asset.model.as_ref(){panel.child(self.model_panel(asset,model,window,cx))}else{panel.child(self.asset_panel(asset,cx)).when(asset.map.is_some()||asset.terrain.is_some(),|panel|panel.child(self.map_controls(asset,cx,false)))}
                                         })
                                         .when(self.inspected.is_none(), |panel| {
                                             panel.child(
@@ -3037,6 +3057,7 @@ fn verify_source(
                         }
                         map_directory_step+=1;return false;
                     }
+                    if map_output.is_some()&&view.category!=Some(ui_nav::Category::Maps){view.select_category(ui_nav::Category::Maps,_cx);return false;}
                     if view.listfile.is_some() && !attempted_search {
                         attempted_search = true;
                         view.search_query = "synthetic/asset".to_owned();
@@ -3311,7 +3332,9 @@ fn verify_source(
                             0 => {
                                 let (wdt,_)=asset.map.as_ref().expect("WDT preview");
                                 assert_eq!(wdt.tiles.len(),2);
-                                view.map_selected.extend(wdt.tiles.iter().map(|t|t.root_adt));
+                                let ids=wdt.tiles.iter().map(|t|t.root_adt).collect::<Vec<_>>();
+                                view.set_map_zoom(2,_cx);for id in ids{view.toggle_map_tile(id,_cx);}
+                                assert_eq!(view.map_selected.len(),2);assert_eq!(view.map_zoom,2);
                                 view.export_map(MapExport::Height(HeightFormat::Gray16),Some(path.clone()),_cx);
                             }
                             1 => {
@@ -3325,11 +3348,12 @@ fn verify_source(
                             }
                             2 => {
                                 assert_eq!(asset.terrain.as_ref().unwrap().chunk_count(),256);
+                                assert_eq!(view.map_selected.len(),2);
                                 assert!(asset.model.is_some());
                                 view.change_model(45,1.25,_cx);
                             }
                             3 => view.export_map(MapExport::Scene,Some(path.clone()),_cx),
-                            _ => {
+                            4 => {
                                 let dir=path.join("adt_2_3");
                                 assert!(dir.join("adt_2_3.obj").is_file());
                                 assert!(dir.join("adt_2_3_LiquidInformation.json").is_file());
@@ -3340,10 +3364,12 @@ fn verify_source(
                                 assert_eq!(atlas.get_pixel(66,1).0,[230,20,10,255]);
                                 assert!(view.export_status.as_ref().unwrap().render(i18n::Language::English).contains("Missing textures/placements: 0"));
                                 println!("MAP SMOKE PASS: WDT overview, adjacent heightmap seams, ADT preview, OBJ, atlas, CSV and liquid JSON");
+                                view.inspect_resource(asset.map_tile.unwrap().map_id,_cx);
                             }
+                            _=>{assert!(asset.map.is_some());assert_eq!(view.map_selected.len(),2);assert_eq!(view.map_zoom,2);println!("MAP WORKSPACE SMOKE PASS: actual tile toggle, zoom and retained selection on return");}
                         }
                         map_step+=1;
-                        if map_step<=4 {return false;}
+                        if map_step<=5 {return false;}
                     }
                     if is_mpq && let Some(path)=model_output.as_ref(){
                         let asset=view.inspected.as_ref().unwrap();

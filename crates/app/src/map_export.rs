@@ -26,7 +26,7 @@ pub struct MapTile {
     pub flags: u32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MapExport {
     Scene,
     Height(HeightFormat),

@@ -11,7 +11,12 @@ use std::{
 use wow_export_core::terrain::{HeightFormat, Tile};
 
 impl SourceView {
-    pub(super) fn map_controls(&self, asset: &Asset, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn map_controls(
+        &self,
+        asset: &Asset,
+        cx: &mut Context<Self>,
+        specialized: bool,
+    ) -> impl IntoElement {
         let button =
             |id: &'static str, label: &'static str, format: MapExport, cx: &mut Context<Self>| {
                 div()
@@ -43,13 +48,15 @@ impl SourceView {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(
-                        img(image.clone())
-                            .w_full()
-                            .h(px(256.))
-                            .object_fit(gpui::ObjectFit::Contain)
-                            .bg(rgb(0x111820)),
-                    )
+                    .when(!specialized, |p| {
+                        p.child(
+                            img(image.clone())
+                                .w_full()
+                                .h(px(256.))
+                                .object_fit(gpui::ObjectFit::Contain)
+                                .bg(rgb(0x111820)),
+                        )
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -132,10 +139,7 @@ impl SourceView {
                                                     "[ ]"
                                                 })
                                                 .on_click(cx.listener(move |view, _, _, cx| {
-                                                    if id != 0 && !view.map_selected.remove(&id) {
-                                                        view.map_selected.insert(id);
-                                                    }
-                                                    cx.notify();
+                                                    view.toggle_map_tile(id, cx)
                                                 })),
                                         )
                                         .child(
@@ -186,36 +190,38 @@ impl SourceView {
                 );
             }
         }
-        panel.child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .child(button(
-                    "map-scene",
-                    "Export scene OBJ",
-                    MapExport::Scene,
-                    cx,
-                ))
-                .child(button(
-                    "map-height8",
-                    "Height PNG 8-bit",
-                    MapExport::Height(HeightFormat::Gray8),
-                    cx,
-                ))
-                .child(button(
-                    "map-height16",
-                    "Height PNG 16-bit",
-                    MapExport::Height(HeightFormat::Gray16),
-                    cx,
-                ))
-                .child(button(
-                    "map-height-float",
-                    "Height FloatRGBA",
-                    MapExport::Height(HeightFormat::FloatRgba),
-                    cx,
-                )),
-        )
+        panel.when(!specialized, |p| {
+            p.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(button(
+                        "map-scene",
+                        "Export scene OBJ",
+                        MapExport::Scene,
+                        cx,
+                    ))
+                    .child(button(
+                        "map-height8",
+                        "Height PNG 8-bit",
+                        MapExport::Height(HeightFormat::Gray8),
+                        cx,
+                    ))
+                    .child(button(
+                        "map-height16",
+                        "Height PNG 16-bit",
+                        MapExport::Height(HeightFormat::Gray16),
+                        cx,
+                    ))
+                    .child(button(
+                        "map-height-float",
+                        "Height FloatRGBA",
+                        MapExport::Height(HeightFormat::FloatRgba),
+                        cx,
+                    )),
+            )
+        })
     }
 
     pub(super) fn export_map(

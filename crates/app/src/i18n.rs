@@ -87,6 +87,10 @@ impl Language {
             "Import DBD" => "导入 DBD",
             "Glyphs" => "字形",
             "Show All" => "显示全部",
+            "Map Display" => "地图显示",
+            "Available tile" => "可用地块",
+            "Selected tile" => "已选地块",
+            "Tile without FileDataID" => "缺少 FileDataID 的地块",
             "Map metadata unavailable; showing named WDT files." => {
                 "地图元数据不可用；显示已命名的 WDT 文件。"
             }

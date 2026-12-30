@@ -40,3 +40,5 @@
 - Models 右侧恢复原版 Show Grid/Show Wireframe/Show Bones/Show Textures/Show Background：投影地面网格、三角形边缘、bind/实际动画关节位置、贴图开关及透明/黑色背景。默认网格和贴图开启，其余关闭，重绘和动画保持选项，导出几何/贴图数据不受影响。现为有界 CPU 预览，非 WebGL 等价；自定义背景颜色与完整 shader 尚待实现。
 
 - Maps 恢复原版 Map DB2 地图名称/内部目录/Map ID、真实 WDT FDID 与当前构建交集、原有 13 个资料片图标及筛选。直接 FDID 可补齐未命名 WDT，无有效 ID 时使用现有 Listfile 路径；无 Map 元数据回退已命名 WDT。支持 Map ID/FDID/名称/目录搜索，重复 WDT 按首条地图记录展示；不修改全局 Listfile。
+
+- Maps 专用视图：原版三栏（左地图目录、中央 64×64 WDT 实际位置/选中覆盖、右地块列表/相机与底部导出格式），按原版转置规则 y 为屏幕列、x 为行，1–4 倍缩放和双向滚动。单击有效地块多选，返回 WDT 保留本次地图选择与缩放；场景/高度图/RAW 复用现有导出。实际 minimap 图像与完整拖拽/框选功能待补。

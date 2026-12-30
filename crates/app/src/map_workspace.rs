@@ -1,0 +1,378 @@
+//! Original-style map workspace: zoomable WDT tile grid and real export modes.
+use crate::{
+    SourceView,
+    assets::{Asset, ExportFormat},
+    map_export::MapExport,
+};
+use gpui::{
+    AppContext, Bounds, Context, IntoElement, ObjectFit, Render, Role, Window, canvas, div, fill,
+    img, point, prelude::*, px, rgb, size,
+};
+use wow_export_core::terrain::{HeightFormat, Tile, Wdt};
+
+fn tile_position(tile: Tile, cell: f32) -> (f32, f32) {
+    (f32::from(tile.y) * cell, f32::from(tile.x) * cell)
+}
+fn format_label(format: MapExport) -> &'static str {
+    match format {
+        MapExport::Scene => "Export scene OBJ",
+        MapExport::Height(HeightFormat::Gray8) => "Height PNG 8-bit",
+        MapExport::Height(HeightFormat::Gray16) => "Height PNG 16-bit",
+        MapExport::Height(HeightFormat::FloatRgba) => "Height FloatRGBA",
+    }
+}
+struct TileTip(String);
+impl Render for TileTip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().bg(rgb(0x2c3136)).px_2().py_1().child(self.0.clone())
+    }
+}
+impl SourceView {
+    pub(super) fn toggle_map_tile(&mut self, id: u32, cx: &mut Context<Self>) {
+        if self.loading
+            || id == 0
+            || !self
+                .inspected
+                .as_ref()
+                .and_then(|asset| asset.map.as_ref())
+                .is_some_and(|(map, _)| map.tiles.iter().any(|t| t.root_adt == id))
+        {
+            return;
+        }
+        if !self.map_selected.remove(&id) {
+            self.map_selected.insert(id);
+        }
+        cx.notify();
+    }
+    pub(super) fn set_map_zoom(&mut self, zoom: u8, cx: &mut Context<Self>) {
+        self.map_zoom = zoom.clamp(1, 4);
+        cx.notify();
+    }
+    fn map_grid(&self, map: &Wdt, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewport = window.viewport_size();
+        let height = (f32::from(viewport.height) - 320.).max(180.);
+        let max_width = if crate::wide_workspace(viewport.width) {
+            f32::from(viewport.width) * 0.44 - 64.
+        } else {
+            f32::from(viewport.width) - 64.
+        };
+        let cell = (height.min(max_width) / 64.).floor().max(3.) * f32::from(self.map_zoom);
+        let side = cell * 64.;
+        div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("map-zoom-out")
+                            .role(Role::Button)
+                            .px_2()
+                            .py_1()
+                            .bg(rgb(0x3c4147))
+                            .cursor_pointer()
+                            .child(self.t("Zoom -"))
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.set_map_zoom(view.map_zoom.saturating_sub(1), cx)
+                            })),
+                    )
+                    .child(format!("{}x", self.map_zoom))
+                    .child(
+                        div()
+                            .id("map-zoom-in")
+                            .role(Role::Button)
+                            .px_2()
+                            .py_1()
+                            .bg(rgb(0x3c4147))
+                            .cursor_pointer()
+                            .child(self.t("Zoom +"))
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.set_map_zoom(view.map_zoom + 1, cx)
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("map-zoom-fit")
+                            .role(Role::Button)
+                            .px_2()
+                            .py_1()
+                            .bg(rgb(0x3c4147))
+                            .cursor_pointer()
+                            .child(self.t("Reset"))
+                            .on_click(cx.listener(|view, _, _, cx| view.set_map_zoom(1, cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .id("map-grid-scroll")
+                    .h(px(height))
+                    .min_w_0()
+                    .w_full()
+                    .overflow_x_scroll()
+                    .overflow_y_scroll()
+                    .bg(rgb(0x2c3136))
+                    .child(
+                        div()
+                            .relative()
+                            .w(px(side))
+                            .h(px(side))
+                            .flex_shrink_0()
+                            .bg(rgb(0x272727))
+                            .child(
+                                canvas(
+                                    |_, _, _| (),
+                                    move |bounds, _, window, _| {
+                                        for i in 0..64 {
+                                            let at = i as f32 * cell;
+                                            window.paint_quad(fill(
+                                                Bounds::new(
+                                                    bounds.origin + point(px(at), px(0.)),
+                                                    size(px(1.), px(side)),
+                                                ),
+                                                rgb(0x3c4147),
+                                            ));
+                                            window.paint_quad(fill(
+                                                Bounds::new(
+                                                    bounds.origin + point(px(0.), px(at)),
+                                                    size(px(side), px(1.)),
+                                                ),
+                                                rgb(0x3c4147),
+                                            ));
+                                        }
+                                    },
+                                )
+                                .absolute()
+                                .size_full(),
+                            )
+                            .children(map.tiles.iter().map(|&tile| {
+                                let (left, top) = tile_position(tile, cell);
+                                let id = tile.root_adt;
+                                let selected = self.map_selected.contains(&id);
+                                let tip = format!("{},{} | #{}", tile.x, tile.y, id);
+                                div()
+                                    .id((
+                                        "map-cell",
+                                        usize::from(tile.x) * 64 + usize::from(tile.y),
+                                    ))
+                                    .role(Role::Button)
+                                    .absolute()
+                                    .left(px(left))
+                                    .top(px(top))
+                                    .w(px(cell))
+                                    .h(px(cell))
+                                    .border_1()
+                                    .border_color(rgb(0x3c4147))
+                                    .bg(rgb(if selected {
+                                        0x22b549
+                                    } else if id != 0 {
+                                        0x567f50
+                                    } else {
+                                        0x6c757d
+                                    }))
+                                    .hover(|s| s.border_color(rgb(0xffffff)))
+                                    .when(id != 0, |p| p.cursor_pointer())
+                                    .tooltip(move |_, cx| cx.new(|_| TileTip(tip.clone())).into())
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.toggle_map_tile(id, cx)
+                                    }))
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_sm()
+                    .child(div().w(px(12.)).h(px(12.)).bg(rgb(0x567f50)))
+                    .child(self.t("Available tile"))
+                    .child(div().w(px(12.)).h(px(12.)).bg(rgb(0x22b549)))
+                    .child(self.t("Selected tile"))
+                    .child(div().w(px(12.)).h(px(12.)).bg(rgb(0x6c757d)))
+                    .child(self.t("Tile without FileDataID")),
+            )
+    }
+    pub(super) fn map_workspace(
+        &self,
+        asset: &Asset,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let wide = crate::wide_workspace(window.viewport_size().width);
+        let height = (f32::from(window.viewport_size().height) - 300.).max(180.);
+        let mode = self.map_export_format;
+        let enabled = asset.terrain.is_some() || !self.map_selected.is_empty();
+        let button = |id: &'static str, label: &'static str, active: bool| {
+            div()
+                .id(id)
+                .role(Role::Button)
+                .px_2()
+                .py_2()
+                .rounded_md()
+                .bg(rgb(if active { 0x22b549 } else { 0x3c4147 }))
+                .cursor_pointer()
+                .child(self.t(label))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .min_w_0()
+            .child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .gap_2()
+                    .when(!wide, |p| p.flex_col())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .truncate()
+                                    .child(self.resource_label(asset.id).to_owned()),
+                            )
+                            .when_some(asset.map.as_ref(), |p, (map, _)| {
+                                p.child(self.map_grid(map, window, cx))
+                            })
+                            .when_some(
+                                asset.terrain.as_ref().and(asset.model.as_ref()),
+                                |p, model| {
+                                    p.child(
+                                        img(model.image.clone())
+                                            .h(px(height))
+                                            .w_full()
+                                            .object_fit(ObjectFit::Contain)
+                                            .bg(rgb(0x2c3136)),
+                                    )
+                                },
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_2()
+                                    .justify_end()
+                                    .child(button("map-menu-raw", "Export RAW", false).on_click(
+                                        cx.listener(|view, _, _, cx| {
+                                            view.export_asset(ExportFormat::Raw, None, cx)
+                                        }),
+                                    ))
+                                    .child(
+                                        button("map-menu-export", format_label(mode), enabled)
+                                            .on_click(cx.listener(move |view, _, _, cx| {
+                                                if enabled {
+                                                    view.export_map(mode, None, cx);
+                                                }
+                                            })),
+                                    )
+                                    .child(button("map-menu-toggle", "▼", false).on_click(
+                                        cx.listener(|view, _, _, cx| {
+                                            view.map_menu_open = !view.map_menu_open;
+                                            cx.notify();
+                                        }),
+                                    )),
+                            )
+                            .when(self.map_menu_open, |p| {
+                                p.child(
+                                    div().flex().flex_wrap().justify_end().gap_2().children(
+                                        [
+                                            MapExport::Scene,
+                                            MapExport::Height(HeightFormat::Gray8),
+                                            MapExport::Height(HeightFormat::Gray16),
+                                            MapExport::Height(HeightFormat::FloatRgba),
+                                        ]
+                                        .into_iter()
+                                        .enumerate()
+                                        .map(
+                                            |(i, format)| {
+                                                div()
+                                                    .id(("map-format-option", i))
+                                                    .role(Role::Button)
+                                                    .px_2()
+                                                    .py_1()
+                                                    .rounded_md()
+                                                    .bg(rgb(if format == mode {
+                                                        0x22b549
+                                                    } else {
+                                                        0x3c4147
+                                                    }))
+                                                    .cursor_pointer()
+                                                    .child(self.t(format_label(format)))
+                                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                                        view.map_export_format = format;
+                                                        view.map_menu_open = false;
+                                                        cx.notify();
+                                                    }))
+                                            },
+                                        ),
+                                    ),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .min_w_0()
+                            .bg(rgb(0x2c3136))
+                            .p_2()
+                            .when(wide, |p| p.w(px(175.)).flex_shrink_0())
+                            .child(div().text_sm().child(self.t("Map Display")))
+                            .child(self.map_controls(asset, cx, true))
+                            .when_some(
+                                asset.terrain.as_ref().and(asset.model.as_ref()),
+                                |p, model| p.child(self.model_controls(model, cx, false)),
+                            ),
+                    ),
+            )
+            .when_some(asset.preview_error.as_ref(), |p, error| {
+                p.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0xefab85))
+                        .child(error.clone()),
+                )
+            })
+            .when_some(self.export_status.as_ref(), |p, status| {
+                p.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0x7dc9a2))
+                        .child(status.render(self.prefs.language)),
+                )
+            })
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn grid_uses_wdt_transposed_coordinates() {
+        let tile = Tile {
+            x: 2,
+            y: 3,
+            flags: 1,
+            root_adt: 42,
+            obj0_adt: 0,
+            obj1_adt: 0,
+            tex0_adt: 0,
+            lod_adt: 0,
+            map_texture: 0,
+            map_texture_normal: 0,
+            minimap_texture: 0,
+        };
+        assert_eq!(tile_position(tile, 10.), (30., 20.));
+    }
+}
