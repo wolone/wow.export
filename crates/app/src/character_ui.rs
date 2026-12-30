@@ -9,7 +9,8 @@ use std::{
 };
 use wow_export_core::{
     customization::{
-        NpcBinding, hidden_groups, load_options, npc_equipment_models, npc_equipment_targets,
+        NpcBinding, active_direct_materials, hidden_groups, load_options, npc_equipment_models,
+        npc_equipment_targets,
     },
     model::{M2, Mesh, Rig, attachment_points},
 };
@@ -253,7 +254,7 @@ impl SourceView {
     }
 
     pub(super) fn load_character_options(&mut self, cx: &mut Context<Self>) {
-        if self.loading {
+        if self.loading || !self.character_options.is_empty() {
             return;
         }
         let Some(model) = self.inspected.as_ref().and_then(|a| a.character_model) else {
@@ -320,50 +321,126 @@ impl SourceView {
         let Some(option) = self.character_options.get(index) else {
             return;
         };
+        let previous_choices = self.character_choices.clone();
         let previous = self.character_choices.get(&index).copied();
         let next = option
             .choices
             .iter()
             .enumerate()
             .skip(previous.map_or(0, |i| i + 1))
-            .find(|(_, choice)| !choice.geosets.is_empty())
+            .find(|(_, choice)| choice.supported())
             .map(|(i, _)| i);
         if let Some(next) = next {
             self.character_choices.insert(index, next);
         } else {
             self.character_choices.remove(&index);
         }
-        let Some(model) = self.inspected.as_mut().and_then(|a| a.model.as_mut()) else {
-            return;
-        };
-        let targets = self
+        let active: Vec<_> = self
             .character_choices
             .iter()
-            .flat_map(|(&i, &j)| self.character_options[i].choices[j].geosets.iter().copied());
-        model.hidden = Arc::new(hidden_groups(
+            .map(|(&i, &j)| &self.character_options[i].choices[j])
+            .collect();
+        let targets: Vec<_> = active
+            .iter()
+            .flat_map(|choice| choice.geosets.iter().copied())
+            .collect();
+        let textures = active_direct_materials(active);
+        let Some(asset) = self.inspected.as_mut() else {
+            return;
+        };
+        let Some(model) = asset.model.as_mut() else {
+            return;
+        };
+        let hidden = Arc::new(hidden_groups(
             model.mesh.primitives.iter().map(|p| &p.name),
             targets,
         ));
-        let (yaw, zoom, pose) = (model.yaw, model.zoom, model.pose);
-        self.render_model(yaw, zoom, pose, cx);
+        let (yaw, zoom, pose, options) = (model.yaw, model.zoom, model.pose, model.options);
+        if asset.character_direct == textures {
+            model.hidden = hidden;
+            self.render_model(yaw, zoom, pose, cx);
+            return;
+        }
+        let Some(build) = self.active_build.clone() else {
+            self.character_choices = previous_choices;
+            return;
+        };
+        let id = asset.id;
+        let bytes = asset.bytes.clone();
+        let rig = model.mesh.rig.clone();
+        let locale = self.locale;
+        let token = Arc::new(AtomicBool::new(false));
+        self.cancel_token = Some(token.clone());
+        self.stop_animation();
+        self.loading = true;
+        self.error = None;
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let read = |id| build.read_file(id, locale, &token);
+                    let mut source = M2::parse(&bytes)?;
+                    source.set_direct_textures(&textures);
+                    source.rig = rig;
+                    let mesh = source.mesh(&read(source.skin_ids[0])?)?;
+                    let mut preview = crate::ModelPreview::with_textures(Arc::new(mesh), read);
+                    preview.hidden = hidden;
+                    preview.options = options;
+                    Ok::<_, io::Error>((preview, textures))
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                view.loading = false;
+                view.cancel_token = None;
+                match result {
+                    Ok((preview, textures)) => {
+                        if let Some(asset) = view.inspected.as_mut().filter(|asset| asset.id == id)
+                        {
+                            view.retired_images.extend(
+                                std::mem::replace(
+                                    &mut asset.ribbon,
+                                    crate::model_ui::texture_ribbon(&preview),
+                                )
+                                .into_iter()
+                                .map(|(_, image)| image),
+                            );
+                            if let Some((_, texture)) = asset.ribbon_texture.take() {
+                                view.retired_images.push(texture.image);
+                            }
+                            if let Some(old) = asset.model.replace(preview) {
+                                view.retired_images.push(old.image);
+                            }
+                            asset.character_direct = textures;
+                            view.render_model(yaw, zoom, pose, cx);
+                        }
+                    }
+                    Err(error) => {
+                        view.character_choices = previous_choices;
+                        view.error = Some(error.to_string());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
     }
     pub(super) fn character_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let count = self.character_options.len();
         let pages = count.div_ceil(5).max(1);
         let page = self.character_page.min(pages - 1);
         div().flex().flex_col().gap_1().p_1().bg(rgb(0x3c4147))
-            .child(div().id("character-options").role(Role::Button).cursor_pointer().child(self.t("Load character geoset options"))
+            .child(div().id("character-options").role(Role::Button).cursor_pointer().child(self.t("Load character customization options"))
                 .on_click(cx.listener(|v,_,_,cx|v.load_character_options(cx))))
             .when(count>0,|panel|panel
-                .child(div().text_sm().child(self.t("Geometry only; choices reset manual group visibility. Materials, dependent choices and equipment are not applied.")))
+                .child(div().text_sm().child(self.t("Geosets and direct replaceable textures follow selected choices. Body skin composition and character equipment are not applied.")))
                 .child(div().flex().gap_2().child(self.fmt("Options {0}/{1}", &[&(page+1),&pages]))
                     .child(div().id("character-prev").role(Role::Button).cursor_pointer().child(self.t("Previous")).on_click(cx.listener(move|v,_,_,cx|{v.character_page=page.saturating_sub(1);cx.notify();})))
                     .child(div().id("character-next").role(Role::Button).cursor_pointer().child(self.t("Next")).on_click(cx.listener(move|v,_,_,cx|{v.character_page=(page+1).min(pages-1);cx.notify();}))))
                 .children(self.character_options.iter().enumerate().skip(page*5).take(5).map(|(i,option)|{
                     let label=self.character_choices.get(&i).map_or(self.t("Unchanged"),|&j|option.choices[j].name.as_str());
-                    let supported=option.choices.iter().filter(|c|!c.geosets.is_empty()).count();
+                    let supported=option.choices.iter().filter(|c|c.supported()).count();
                     div().id(("character-option",i)).role(Role::Button).cursor_pointer().text_sm()
-                        .child(self.fmt("{0}: {1} ({2}/{3} geometry choices)", &[&option.name,&label,&supported,&option.choices.len()]))
+                        .child(self.fmt("{0}: {1} ({2}/{3} supported choices)", &[&option.name,&label,&supported,&option.choices.len()]))
                         .on_click(cx.listener(move|v,_,_,cx|v.cycle_character_choice(i,cx)))
                 })))
     }

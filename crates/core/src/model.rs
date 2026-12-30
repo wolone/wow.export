@@ -133,6 +133,16 @@ impl M2 {
         }
     }
 
+    /// Override only explicitly resolved non-skin replaceable texture types.
+    pub fn set_direct_textures(&mut self, textures: &std::collections::BTreeMap<u32, u32>) {
+        for (&kind, id) in self.texture_types.iter().zip(&mut self.texture_ids) {
+            if !matches!(kind, 0 | 1 | 8)
+                && let Some(&replacement) = textures.get(&kind).filter(|&&value| value != 0)
+            {
+                *id = replacement;
+            }
+        }
+    }
     /// Apply one verified equipment texture to the first replaceable slot
     /// as the original attachment renderer does with a single texture ID.
     pub fn set_equipment_texture(&mut self, texture: u32) {

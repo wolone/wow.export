@@ -3349,6 +3349,7 @@ fn verify_source(
                             catalog_step+=1;
                             if catalog_step<=3{return false;}
                         } else if character_fixture {
+                            let direct_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/ChrCustomizationMaterial.dbd").is_file());
                             match catalog_step{
                                 0=>{view.load_catalog(CatalogKind::Characters,false,_cx);}
                                 1=>{
@@ -3359,12 +3360,15 @@ fn verify_source(
                                 2=>{assert_eq!(view.inspected.as_ref().unwrap().model.as_ref().unwrap().mesh.primitives.len(),2);view.load_character_options(_cx);}
                                 3=>{assert_eq!(view.character_options[0].name,"Hair");view.cycle_character_choice(0,_cx);}
                                 4=>{assert_eq!(*view.inspected.as_ref().unwrap().model.as_ref().unwrap().hidden,BTreeSet::from([1]));view.cycle_character_choice(0,_cx);}
-                                5=>{assert_eq!(*view.inspected.as_ref().unwrap().model.as_ref().unwrap().hidden,BTreeSet::from([0]));view.export_model(ModelFormat::Stl,Some(path.clone()),_cx);}
+                                5=>{let asset=view.inspected.as_ref().unwrap();assert_eq!(*asset.model.as_ref().unwrap().hidden,BTreeSet::from([0]));if direct_fixture {assert!(asset.character_direct.is_empty());assert_eq!(asset.model.as_ref().unwrap().mesh.primitives[1].materials[0].texture_ids,[44]);assert_eq!(view.character_options[1].name,"Eyes");assert!(view.character_options[1].choices[0].supported());view.cycle_character_choice(1,_cx);}else{view.export_model(ModelFormat::Stl,Some(path.clone()),_cx);}}
+                                6 if direct_fixture=>{let asset=view.inspected.as_ref().unwrap();let model=asset.model.as_ref().unwrap();assert_eq!(asset.character_direct.get(&9),Some(&45));assert_eq!(model.mesh.primitives[1].materials[0].texture_ids,[45]);assert_eq!(*model.hidden,BTreeSet::from([0]));assert!(asset.ribbon.iter().any(|(id,_)|*id==45));view.export_model(ModelFormat::Obj,Some(path.clone()),_cx);}
+                                7 if direct_fixture=>{assert!(std::fs::read_to_string(path.join("file_42.mtl")).unwrap().contains("map_Kd texture_45.png"));assert!(path.join("texture_45.png").is_file());view.cycle_character_choice(1,_cx);}
+                                8 if direct_fixture=>{let asset=view.inspected.as_ref().unwrap();let model=asset.model.as_ref().unwrap();assert!(asset.character_direct.is_empty());assert_eq!(model.mesh.primitives[1].materials[0].texture_ids,[44]);assert_eq!(*model.hidden,BTreeSet::from([0]));assert!(asset.ribbon.iter().all(|(id,_)|*id!=45));view.cycle_character_choice(0,_cx);}
                                 6=>{assert_eq!(std::fs::read(path.join("file_42.stl")).unwrap().len(),134);view.cycle_character_choice(0,_cx);}
-                                _=>{assert!(view.inspected.as_ref().unwrap().model.as_ref().unwrap().hidden.is_empty());println!("CHARACTER SMOKE PASS: race/model, DBD options, two geoset choices, filtered STL and reset");}
+                                _=>{assert!(view.inspected.as_ref().unwrap().model.as_ref().unwrap().hidden.is_empty());if direct_fixture {println!("CHARACTER MATERIAL SMOKE PASS: actual DB2, related choice gating, texture ribbon, OBJ/MTL PNG and reset");}else{println!("CHARACTER SMOKE PASS: race/model, DBD options, two geoset choices, filtered STL and reset");}}
                             }
                             catalog_step+=1;
-                            if catalog_step<=7{return false;}
+                            if catalog_step<=if direct_fixture {9} else {7}{return false;}
                         } else {
                         match catalog_step{
                             0=>{

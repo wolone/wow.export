@@ -151,9 +151,9 @@ impl Language {
             "Items" => "物品",
             "Item sets" => "物品套装",
             "Decor" => "装饰",
-            "Load character geoset options" => "加载角色几何组件选项",
-            "Geometry only; choices reset manual group visibility. Materials, dependent choices and equipment are not applied." => {
-                "仅调整几何组件；选择后将重置手动分组可见性。不应用材质、依赖选项和装备。"
+            "Load character customization options" => "加载角色自定义选项",
+            "Geosets and direct replaceable textures follow selected choices. Body skin composition and character equipment are not applied." => {
+                "几何组和直接替换纹理随已选选项更新，尚未应用身体皮肤合成及角色装备。"
             }
             "Select local WoWDBDefs directory" => "选择本地 WoWDBDefs 目录",
             "Select matching local DBD schema" => "选择匹配的本地 DBD 定义",
@@ -227,7 +227,7 @@ impl Language {
             }
             "{0} member items: {1}" => "{0} 个成员物品：{1}",
             "Options {0}/{1}" => "选项 {0}/{1}",
-            "{0}: {1} ({2}/{3} geometry choices)" => "{0}：{1}（{2}/{3} 个几何选项）",
+            "{0}: {1} ({2}/{3} supported choices)" => "{0}：{1}（{2}/{3} 受支持选项）",
             "Groups: {0}/{1} visible | {2}/{3}" => "分组：{0}/{1} 可见 | {2}/{3} 页",
             "{0} {1} ({2} triangles)" => "{0} {1}（{2} 个三角形）",
             "Install: {0}/{1} files | {2}/{3} | {4} selected" => {

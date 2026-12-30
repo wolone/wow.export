@@ -54,3 +54,5 @@
 - NPC 装备模型现根据 DisplayRaceID/DisplaySexID 和 ComponentModelFileData 匹配种族与性别；具有明确 PositionIndex 的左右肩部模型可随父骨骼预览、导出与重置。复杂集合模型仍待迁移。
 
 - NPC 装备应用/复位现包含对应槽位的多骨骼集合模型、AttachmentGeosetGroup 筛选、原纹理材质并保留父骨骼映射；皮肤多层合成及复杂可见性规则仍待迁移。
+
+- Characters 自定义选项新增非皮肤直接材质和依赖选择关系，即时更新实际模型纹理条及导出材质；几何组选择保留，未应用身体皮肤多层合成及角色装备。
