@@ -3,7 +3,7 @@ use crate::{
     SourceView,
     assets::{self, Asset, ExportFormat, ExportOptions, Texture},
     model_export::ModelFormat,
-    model_preview::ModelPreview,
+    model_preview::{ModelPreview, PreviewOptions},
 };
 use gpui::{
     AppContext, Context, IntoElement, ObjectFit, Render, RenderImage, Role, Window, div, img,
@@ -180,6 +180,87 @@ impl SourceView {
             })
             .ok();
         }));
+    }
+    pub(super) fn set_model_options(&mut self, options: PreviewOptions, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        if let Some(model) = self.inspected.as_mut().and_then(|a| a.model.as_mut()) {
+            model.options = options;
+            let (yaw, zoom, pose) = (model.yaw, model.zoom, model.pose);
+            self.render_model(yaw, zoom, pose, cx);
+        }
+    }
+    fn display_options(&self, model: &ModelPreview, cx: &mut Context<Self>) -> impl IntoElement {
+        let options = model.options;
+        let toggles = [
+            (
+                "Show Grid",
+                options.grid,
+                PreviewOptions {
+                    grid: !options.grid,
+                    ..options
+                },
+            ),
+            (
+                "Show Wireframe",
+                options.wireframe,
+                PreviewOptions {
+                    wireframe: !options.wireframe,
+                    ..options
+                },
+            ),
+            (
+                "Show Bones",
+                options.bones,
+                PreviewOptions {
+                    bones: !options.bones,
+                    ..options
+                },
+            ),
+            (
+                "Show Textures",
+                options.textures,
+                PreviewOptions {
+                    textures: !options.textures,
+                    ..options
+                },
+            ),
+            (
+                "Show Background",
+                options.background,
+                PreviewOptions {
+                    background: !options.background,
+                    ..options
+                },
+            ),
+        ];
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().text_sm().child(self.t("Preview")))
+            .children(
+                toggles
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != 2 || !model.mesh.rig.bones.is_empty())
+                    .map(|(i, (label, active, next))| {
+                        div()
+                            .id(("model-display-option", i))
+                            .role(Role::Button)
+                            .text_sm()
+                            .cursor_pointer()
+                            .child(format!(
+                                "{} {}",
+                                if active { "[x]" } else { "[ ]" },
+                                self.t(label)
+                            ))
+                            .on_click(
+                                cx.listener(move |view, _, _, cx| view.set_model_options(next, cx)),
+                            )
+                    }),
+            )
     }
     pub(super) fn model_panel(
         &self,
@@ -443,6 +524,7 @@ impl SourceView {
                             .p_2()
                             .min_w_0()
                             .when(wide, |p| p.w(px(175.)).flex_shrink_0())
+                            .child(self.display_options(model, cx))
                             .child(div().text_sm().child(self.t("Camera and model groups")))
                             .child(self.model_controls(model, cx, false))
                             .when(asset.character_model.is_some(), |p| {

@@ -12,6 +12,26 @@ const SIDE: u32 = 256;
 const MAX_TRIANGLES: usize = 30_000;
 const MAX_PIXEL_TESTS: usize = 8_000_000;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreviewOptions {
+    pub grid: bool,
+    pub wireframe: bool,
+    pub bones: bool,
+    pub textures: bool,
+    pub background: bool,
+}
+impl Default for PreviewOptions {
+    fn default() -> Self {
+        Self {
+            grid: true,
+            wireframe: false,
+            bones: false,
+            textures: true,
+            background: false,
+        }
+    }
+}
+
 pub struct ModelPreview {
     pub mesh: Arc<Mesh>,
     pub textures: Arc<BTreeMap<u32, RgbaImage>>,
@@ -21,6 +41,7 @@ pub struct ModelPreview {
     pub zoom: f32,
     pub limited: bool,
     pub pose: Option<(usize, u32)>,
+    pub options: PreviewOptions,
 }
 
 impl ModelPreview {
@@ -53,6 +74,7 @@ impl ModelPreview {
             yaw,
             zoom,
             None,
+            PreviewOptions::default(),
         )
     }
 
@@ -92,6 +114,7 @@ impl ModelPreview {
             0,
             1.,
             None,
+            PreviewOptions::default(),
         )
     }
     pub fn at_pose(
@@ -101,11 +124,19 @@ impl ModelPreview {
         yaw: i32,
         zoom: f32,
         pose: Option<(usize, u32)>,
+        options: PreviewOptions,
     ) -> Self {
         let zoom = zoom.clamp(0.5, 2.5);
-        let positions = pose.and_then(|(clip, time)| crate::pose::positions(&mesh, clip, time));
-        let (frame, limited) =
-            rasterize(&mesh, &textures, &hidden, yaw, zoom, positions.as_deref());
+        let sample = pose.and_then(|(clip, time)| crate::pose::sample_pose(&mesh, clip, time));
+        let (frame, limited) = rasterize(
+            &mesh,
+            &textures,
+            &hidden,
+            yaw,
+            zoom,
+            sample.as_ref(),
+            options,
+        );
         Self {
             mesh,
             textures,
@@ -113,8 +144,9 @@ impl ModelPreview {
             image: Arc::new(RenderImage::new([Frame::new(frame)])),
             yaw,
             zoom,
-            limited: limited || (pose.is_some() && positions.is_none()),
+            limited: limited || (pose.is_some() && sample.is_none()),
             pose,
+            options,
         }
     }
 }
@@ -169,15 +201,37 @@ fn texture_id(primitive: &wow_export_core::model::Primitive) -> Option<u32> {
         .copied()
         .find(|&id| id != 0)
 }
+fn draw_line(image: &mut RgbaImage, a: [f64; 3], b: [f64; 3], color: Rgba<u8>) {
+    if !a.iter().chain(b.iter()).all(|v| v.is_finite()) {
+        return;
+    }
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    // ponytail: cap projected line work even for a model with extreme pivots.
+    let steps = dx.abs().max(dy.abs()).ceil().clamp(1., 512.) as usize;
+    for step in 0..=steps {
+        let t = step as f64 / steps as f64;
+        let x = (a[0] + dx * t).round();
+        let y = (a[1] + dy * t).round();
+        if (0.0..f64::from(SIDE)).contains(&x) && (0.0..f64::from(SIDE)).contains(&y) {
+            image.put_pixel(x as u32, y as u32, color);
+        }
+    }
+}
 fn rasterize(
     mesh: &Mesh,
     textures: &BTreeMap<u32, RgbaImage>,
     hidden: &BTreeSet<usize>,
     yaw: i32,
     zoom: f32,
-    positions: Option<&[[f32; 3]]>,
+    sample: Option<&crate::pose::PoseSample>,
+    options: PreviewOptions,
 ) -> (RgbaImage, bool) {
-    let mut image = RgbaImage::from_pixel(SIDE, SIDE, Rgba([34, 28, 23, 255]));
+    let mut image = RgbaImage::from_pixel(
+        SIDE,
+        SIDE,
+        Rgba([0, 0, 0, if options.background { 255 } else { 0 }]),
+    );
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
     for vertex in &mesh.vertices {
@@ -197,23 +251,47 @@ fn rasterize(
         * 0.5;
     let (sin, cos) = f64::from(yaw).to_radians().sin_cos();
     let (pitch_sin, pitch_cos) = 20f64.to_radians().sin_cos();
-    let projected: Vec<[f64; 3]> = mesh
+    let project = |position: [f32; 3]| {
+        let [x, y, z] = std::array::from_fn(|i| (f64::from(position[i]) - center[i]) / radius);
+        let (x, z) = (x * cos + z * sin, z * cos - x * sin);
+        let (y, z) = (y * pitch_cos - z * pitch_sin, y * pitch_sin + z * pitch_cos);
+        let scale = f64::from(SIDE) * f64::from(zoom) / (3.0 - z).max(0.2);
+        [
+            f64::from(SIDE) / 2.0 + x * scale,
+            f64::from(SIDE) / 2.0 - y * scale,
+            z,
+        ]
+    };
+    let projected: Vec<_> = mesh
         .vertices
         .iter()
         .enumerate()
-        .map(|(i, vertex)| {
-            let position = positions.map_or(vertex.position, |positions| positions[i]);
-            let [x, y, z] = std::array::from_fn(|i| (f64::from(position[i]) - center[i]) / radius);
-            let (x, z) = (x * cos + z * sin, z * cos - x * sin);
-            let (y, z) = (y * pitch_cos - z * pitch_sin, y * pitch_sin + z * pitch_cos);
-            let scale = f64::from(SIDE) * f64::from(zoom) / (3.0 - z).max(0.2);
-            [
-                f64::from(SIDE) / 2.0 + x * scale,
-                f64::from(SIDE) / 2.0 - y * scale,
-                z,
-            ]
-        })
+        .map(|(i, v)| project(sample.map_or(v.position, |s| s.vertices[i])))
         .collect();
+    if options.grid && min.iter().all(|v| v.is_finite()) && radius.is_finite() {
+        let (cx, cy, cz) = (center[0] as f32, min[1] as f32, center[2] as f32);
+        let extent = (radius as f32).max(0.0001);
+        for i in -5..=5 {
+            let offset = extent * i as f32 / 5.;
+            let color = Rgba(if i == 0 {
+                [105, 105, 105, 255]
+            } else {
+                [65, 65, 65, 255]
+            });
+            draw_line(
+                &mut image,
+                project([cx - extent, cy, cz + offset]),
+                project([cx + extent, cy, cz + offset]),
+                color,
+            );
+            draw_line(
+                &mut image,
+                project([cx + offset, cy, cz - extent]),
+                project([cx + offset, cy, cz + extent]),
+                color,
+            );
+        }
+    }
     let triangles: usize = mesh
         .primitives
         .iter()
@@ -228,7 +306,8 @@ fn rasterize(
     let edge = |a: [f64; 3], b: [f64; 3], x: f64, y: f64| {
         (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])
     };
-    for (group, primitive) in mesh.primitives.iter().enumerate() {
+    let mut limited = stride > 1;
+    'groups: for (group, primitive) in mesh.primitives.iter().enumerate() {
         if hidden.contains(&group) {
             continue;
         }
@@ -239,7 +318,11 @@ fn rasterize(
             [95, 215, 175],
         ];
         let color = palette[group % palette.len()];
-        let texture = texture_id(primitive).and_then(|id| textures.get(&id));
+        let texture = if options.textures && !options.wireframe {
+            texture_id(primitive).and_then(|id| textures.get(&id))
+        } else {
+            None
+        };
         let alpha_test = primitive
             .materials
             .first()
@@ -272,8 +355,15 @@ fn rasterize(
             }
             tests += (max_x - min_x + 1) * (max_y - min_y + 1);
             if tests > MAX_PIXEL_TESTS {
-                return (image, true);
+                limited = true;
+                break 'groups;
             }
+            let altitudes = if options.wireframe {
+                [(b, c), (c, a), (a, b)]
+                    .map(|(p, q)| area.abs() / (p[0] - q[0]).hypot(p[1] - q[1]).max(0.0001))
+            } else {
+                [0.; 3]
+            };
             let shade = (0.72 + (area.abs() / 200.0).min(0.28)).min(1.0);
             for y in min_y..=max_y {
                 for x in min_x..=max_x {
@@ -284,6 +374,9 @@ fn rasterize(
                         edge(a, b, x_f, y_f) / area,
                     ];
                     if w.iter().any(|&w| w < 0.0) {
+                        continue;
+                    }
+                    if options.wireframe && (0..3).all(|i| w[i] * altitudes[i] > 1.1) {
                         continue;
                     }
                     let depth = w[0] * a[2] + w[1] * b[2] + w[2] * c[2];
@@ -327,7 +420,21 @@ fn rasterize(
             }
         }
     }
-    (image, stride > 1)
+    if options.bones {
+        for (i, bone) in mesh.rig.bones.iter().enumerate().take(4096) {
+            let point = |index: usize| {
+                project(sample.map_or(mesh.rig.bones[index].pivot, |s| s.joints[index]))
+            };
+            let start = point(i);
+            let end = bone
+                .parent
+                .filter(|p| *p < mesh.rig.bones.len())
+                .map_or(start, point);
+            draw_line(&mut image, start, end, Rgba([0x36, 0xe3, 0xff, 255]));
+        }
+        limited |= mesh.rig.bones.len() > 4096;
+    }
+    (image, limited)
 }
 
 #[cfg(test)]
@@ -357,12 +464,33 @@ mod tests {
                 materials: vec![],
             }],
         };
-        let (front, limited) = rasterize(&mesh, &BTreeMap::new(), &BTreeSet::new(), 0, 1.0, None);
+        let options = PreviewOptions {
+            grid: false,
+            ..Default::default()
+        };
+        let (front, limited) = rasterize(
+            &mesh,
+            &BTreeMap::new(),
+            &BTreeSet::new(),
+            0,
+            1.,
+            None,
+            options,
+        );
         assert!(!limited);
-        assert!(front.pixels().any(|pixel| pixel.0 != [34, 28, 23, 255]));
+        assert!(front.pixels().any(|pixel| pixel.0 != [0, 0, 0, 0]));
         assert_ne!(
             front,
-            rasterize(&mesh, &BTreeMap::new(), &BTreeSet::new(), 45, 1.0, None).0
+            rasterize(
+                &mesh,
+                &BTreeMap::new(),
+                &BTreeSet::new(),
+                45,
+                1.0,
+                None,
+                options
+            )
+            .0
         );
         mesh.primitives[0]
             .materials
@@ -373,29 +501,122 @@ mod tests {
                 texture_ids: vec![7],
             });
         let textures = BTreeMap::from([(7, RgbaImage::from_pixel(1, 1, Rgba([255, 0, 0, 255])))]);
-        let textured = rasterize(&mesh, &textures, &BTreeSet::new(), 0, 1., None).0;
+        let textured = rasterize(&mesh, &textures, &BTreeSet::new(), 0, 1., None, options).0;
         assert!(
             textured
                 .pixels()
                 .any(|p| p[0] == 0 && p[1] == 0 && p[2] > 180)
         );
         assert!(
-            rasterize(&mesh, &textures, &BTreeSet::from([0]), 0, 1., None)
+            rasterize(&mesh, &textures, &BTreeSet::from([0]), 0, 1., None, options)
                 .0
                 .pixels()
-                .all(|p| p.0 == [34, 28, 23, 255])
+                .all(|p| p.0 == [0, 0, 0, 0])
         );
         assert!(
             selected_mesh(Arc::new(mesh.clone()), &BTreeSet::from([0]))
                 .primitives
                 .is_empty()
         );
+        let wire = rasterize(
+            &mesh,
+            &textures,
+            &BTreeSet::new(),
+            0,
+            1.,
+            None,
+            PreviewOptions {
+                wireframe: true,
+                ..options
+            },
+        )
+        .0;
+        assert!(
+            wire.pixels().filter(|p| p[3] != 0).count()
+                < textured.pixels().filter(|p| p[3] != 0).count()
+        );
+        assert_ne!(
+            textured,
+            rasterize(
+                &mesh,
+                &textures,
+                &BTreeSet::new(),
+                0,
+                1.,
+                None,
+                PreviewOptions {
+                    textures: false,
+                    ..options
+                }
+            )
+            .0
+        );
+        assert_ne!(
+            textured,
+            rasterize(
+                &mesh,
+                &textures,
+                &BTreeSet::new(),
+                0,
+                1.,
+                None,
+                PreviewOptions {
+                    grid: true,
+                    ..options
+                }
+            )
+            .0
+        );
+        assert!(
+            rasterize(
+                &mesh,
+                &textures,
+                &BTreeSet::new(),
+                0,
+                1.,
+                None,
+                PreviewOptions {
+                    background: true,
+                    ..options
+                }
+            )
+            .0
+            .pixels()
+            .all(|p| p[3] == 255)
+        );
+        mesh.rig.bones = vec![
+            wow_export_core::model::Bone {
+                parent: None,
+                pivot: [-0.5, 0., 0.],
+            },
+            wow_export_core::model::Bone {
+                parent: Some(0),
+                pivot: [0.5, 0., 0.],
+            },
+        ];
+        assert!(
+            rasterize(
+                &mesh,
+                &textures,
+                &BTreeSet::new(),
+                0,
+                1.,
+                None,
+                PreviewOptions {
+                    bones: true,
+                    ..options
+                }
+            )
+            .0
+            .pixels()
+            .any(|p| p.0 == [0x36, 0xe3, 0xff, 255])
+        );
         let masked = BTreeMap::from([(7, RgbaImage::from_pixel(1, 1, Rgba([255, 0, 0, 0])))]);
         assert!(
-            rasterize(&mesh, &masked, &BTreeSet::new(), 0, 1., None)
+            rasterize(&mesh, &masked, &BTreeSet::new(), 0, 1., None, options)
                 .0
                 .pixels()
-                .all(|p| p.0 == [34, 28, 23, 255])
+                .all(|p| p.0 == [0, 0, 0, 0])
         );
     }
 }

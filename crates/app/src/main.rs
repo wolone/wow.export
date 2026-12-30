@@ -873,6 +873,7 @@ impl SourceView {
         let mesh = model.mesh.clone();
         let textures = model.textures.clone();
         let hidden = model.hidden.clone();
+        let options = model.options;
         self.stop_animation();
         self.loading = true;
         let token = Arc::new(AtomicBool::new(false));
@@ -893,7 +894,15 @@ impl SourceView {
                         .position(|clip| !clip.channels.is_empty())
                         .map(|index| (index, 0));
                     (
-                        ModelPreview::at_pose(Arc::new(mesh), textures, hidden, yaw, zoom, pose),
+                        ModelPreview::at_pose(
+                            Arc::new(mesh),
+                            textures,
+                            hidden,
+                            yaw,
+                            zoom,
+                            pose,
+                            options,
+                        ),
                         missing,
                     )
                 })
@@ -946,6 +955,7 @@ impl SourceView {
         let (yaw, zoom, id, mesh) = (model.yaw, model.zoom, asset.id, model.mesh.clone());
         let textures = model.textures.clone();
         let hidden = model.hidden.clone();
+        let options = model.options;
         self.animation_playing = true;
         cx.notify();
         self.animation_task = Some(cx.spawn(async move |this, cx| {
@@ -958,7 +968,15 @@ impl SourceView {
                 let hidden = hidden.clone();
                 let model = cx
                     .background_spawn(async move {
-                        ModelPreview::at_pose(mesh, textures, hidden, yaw, zoom, Some((clip, time)))
+                        ModelPreview::at_pose(
+                            mesh,
+                            textures,
+                            hidden,
+                            yaw,
+                            zoom,
+                            Some((clip, time)),
+                            options,
+                        )
                     })
                     .await;
                 let active = this
@@ -1009,6 +1027,7 @@ impl SourceView {
         let mesh = model.mesh.clone();
         let textures = model.textures.clone();
         let hidden = model.hidden.clone();
+        let options = model.options;
         let id = asset.id;
         self.stop_animation();
         self.loading = true;
@@ -1016,7 +1035,7 @@ impl SourceView {
         self.task = Some(cx.spawn(async move |this, cx| {
             let model = cx
                 .background_spawn(async move {
-                    ModelPreview::at_pose(mesh, textures, hidden, yaw, zoom, pose)
+                    ModelPreview::at_pose(mesh, textures, hidden, yaw, zoom, pose, options)
                 })
                 .await;
             this.update(cx, |view, cx| {
@@ -2881,6 +2900,7 @@ fn verify_source(
         let text_output=verify_text.then(|| tempfile::tempdir().expect("text smoke output"));
         let mut model_step = 0;
         let mut ribbon_step=0;
+        let mut style_step=0;
         let mut map_step = 0;
         let mut mpq_step=0;
         let mut animation_step=0;
@@ -3408,6 +3428,10 @@ fn verify_source(
                             }
                             ribbon_step+=1;return false;
                         }
+                        if style_step<3{
+                            match style_step{0=>{assert_eq!(model.options,model_preview::PreviewOptions::default());view.set_model_options(model_preview::PreviewOptions{grid:false,wireframe:true,textures:false,background:true,bones:false},_cx);},1=>{assert!(model.options.wireframe&&!model.options.textures&&model.options.background&&!model.options.grid);assert!(!model.textures.is_empty());view.set_model_options(model_preview::PreviewOptions::default(),_cx);},_=>{assert_eq!(model.options,model_preview::PreviewOptions::default());println!("MODEL DISPLAY SMOKE PASS: real render flags without changing geometry or texture data");}}
+                            style_step+=1;return false;
+                        }
                         match model_step {
                             0 => {
                                 assert_eq!((model.mesh.vertices.len(),model.mesh.triangle_count()),(3,1));
@@ -3478,16 +3502,18 @@ fn verify_source(
                             }
                             1 => {
                                 let clip=model.mesh.rig.clips.iter().position(|clip|!clip.channels.is_empty()).expect("animation clip");
+                                if let Some(model)=view.inspected.as_mut().and_then(|a|a.model.as_mut()){model.options.bones=true;}
                                 view.preview_pose(Some((clip,500)),_cx);
                             }
                             2 => {
                                 assert_eq!(model.pose.map(|(_,time)|time),Some(500));
                                 assert!(!model.limited);
+                                assert!(model.options.bones);
                                 view.toggle_animation(_cx);
                             }
                             3 => {
                                 assert!(view.animation_playing);
-                                assert!(model.pose.is_some());
+                                assert!(model.pose.is_some()&&model.options.bones);
                                 view.stop_animation();
                                 view.preview_pose(None,_cx);
                             }

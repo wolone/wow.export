@@ -36,3 +36,5 @@
 - Fonts 保留原版 32px 字符格、20px 字形、深灰滚动网格与 120px 输入区。实际 cmap 过滤（Latin、Greek、Cyrillic 及 CJK/私用区），GPUI 进程内注册，点击字形、键入/退格/粘贴、清空和 RAW 导出。默认限制单文件 8 MiB、16 个字体/32 MiB 注册，重名或验证失败使用原始导出；未改变系统字体。开源字体合成 GPUI 验收通过，完整 IME 和截图对比仍待完成。
 
 - Models 复刻原版三栏结构：宽窗资源列表约 33%，中央有界 CPU 模型预览及 64px 真实纹理缩略带，右侧相机/分组/动画/角色选项，底部 OBJ/MTL、glTF、GLB、STL、RAW 格式菜单；窄窗保留资源/预览切换。点击缩略贴图后独立加载原分辨率预览与 PNG 导出，关闭返回原模型。网格、线框、骨骼、材质 shader 与其他原版选项继续补齐。
+
+- Models 右侧恢复原版 Show Grid/Show Wireframe/Show Bones/Show Textures/Show Background：投影地面网格、三角形边缘、bind/实际动画关节位置、贴图开关及透明/黑色背景。默认网格和贴图开启，其余关闭，重绘和动画保持选项，导出几何/贴图数据不受影响。现为有界 CPU 预览，非 WebGL 等价；自定义背景颜色与完整 shader 尚待实现。

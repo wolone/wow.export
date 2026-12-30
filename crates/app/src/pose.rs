@@ -4,7 +4,11 @@ use wow_export_core::model::{Channel, Mesh, TrackPath};
 
 const MAX_ANIMATED_VERTICES: usize = 200_000;
 
-pub fn positions(mesh: &Mesh, clip: usize, time: u32) -> Option<Vec<[f32; 3]>> {
+pub struct PoseSample {
+    pub vertices: Vec<[f32; 3]>,
+    pub joints: Vec<[f32; 3]>,
+}
+pub fn sample_pose(mesh: &Mesh, clip: usize, time: u32) -> Option<PoseSample> {
     if mesh.vertices.len() > MAX_ANIMATED_VERTICES || mesh.rig.bones.is_empty() {
         return None;
     }
@@ -54,12 +58,24 @@ pub fn positions(mesh: &Mesh, clip: usize, time: u32) -> Option<Vec<[f32; 3]>> {
             current = rig.bones[index].parent;
         }
         for index in chain.into_iter().rev() {
-            world[index] = Some(rig.bones[index].parent.map_or(local[index], |parent| {
-                local[index].then(&world[parent].unwrap())
-            }));
+            world[index] = Some(match rig.bones[index].parent {
+                Some(parent) => local[index].then(&world.get(parent).copied().flatten()?),
+                None => local[index],
+            });
         }
     }
-    mesh.vertices
+    let joints = world
+        .iter()
+        .map(|transform| {
+            let point = transform
+                .as_ref()?
+                .transform_point3d(Point3D::new(0., 0., 0.))?;
+            let p = [point.x, point.y, point.z];
+            p.iter().all(|v| v.is_finite()).then_some(p)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let vertices = mesh
+        .vertices
         .iter()
         .map(|vertex| {
             let mut position = [0.; 3];
@@ -84,7 +100,8 @@ pub fn positions(mesh: &Mesh, clip: usize, time: u32) -> Option<Vec<[f32; 3]>> {
             let position = position.map(|v| v / sum);
             position.iter().all(|v| v.is_finite()).then_some(position)
         })
-        .collect()
+        .collect::<Option<Vec<_>>>()?;
+    Some(PoseSample { vertices, joints })
 }
 
 fn sample(channel: &Channel, time: u32) -> [f32; 4] {
@@ -155,7 +172,9 @@ mod tests {
             }],
             rig,
         };
-        assert_eq!(positions(&mesh, 0, 0).unwrap()[0], [1., 0., 0.]);
-        assert_eq!(positions(&mesh, 0, 500).unwrap()[0], [2., 0., 0.]);
+        assert_eq!(sample_pose(&mesh, 0, 0).unwrap().vertices[0], [1., 0., 0.]);
+        let sample = sample_pose(&mesh, 0, 500).unwrap();
+        assert_eq!(sample.vertices[0], [2., 0., 0.]);
+        assert_eq!(sample.joints, [[1., 0., 0.], [2., 0., 0.]]);
     }
 }
