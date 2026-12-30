@@ -475,13 +475,81 @@ pub struct NpcEquipmentModel {
     pub texture: Option<u32>,
 }
 
+/// The concrete creature (not just its shared display) supplies its game item
+/// IDs in main/off-hand order. Resolve the default or lowest appearance
+/// modifier as the original item's display cache does.
+fn held_item_displays(
+    creature: u32,
+    load: &mut impl FnMut(&str, &[&str]) -> io::Result<Table>,
+) -> io::Result<Vec<(u32, u32, bool)>> {
+    let creatures = load("Creature", &["AlwaysItem"])?;
+    let Some(items) = creatures.get(&creature).and_then(|row| row.first()) else {
+        return Ok(Vec::new());
+    };
+    let items: Vec<_> = items
+        .split(',')
+        .take(2)
+        .enumerate()
+        .filter_map(|(slot, id)| Some((slot as u32, id.parse::<u32>().ok()?)))
+        .filter(|(_, id)| *id != 0)
+        .collect();
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let modified = load(
+        "ItemModifiedAppearance",
+        &["ItemID", "ItemAppearanceID", "ItemAppearanceModifierID"],
+    )?;
+    let appearances = load("ItemAppearance", &["ItemDisplayInfoID"])?;
+    let classes = load("Item", &["ClassID", "SubclassID"]).unwrap_or_default();
+    let mut result = Vec::new();
+    for (slot, item) in items {
+        let Some(display) = modified
+            .values()
+            .filter(|row| number(row, 0) == item)
+            .filter_map(|row| {
+                let appearance = number(row, 1);
+                let modifier = number(row, 2);
+                appearances
+                    .get(&appearance)
+                    .map(|row| (modifier, number(row, 0)))
+            })
+            .filter(|(_, display)| *display != 0)
+            .min()
+            .map(|(_, id)| id)
+        else {
+            continue;
+        };
+        let bow = classes
+            .get(&item)
+            .is_some_and(|row| number(row, 0) == 2 && number(row, 1) == 2);
+        result.push((slot, display, bow));
+    }
+    Ok(result)
+}
 /// Resolve actual equipment source models using NPC slot and race/gender metadata.
 /// Preserve explicit shoulder position data and original attachment/collection slot mapping.
 pub fn npc_equipment_models(
     display: u32,
+    creature: Option<u32>,
     mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
 ) -> io::Result<Vec<NpcEquipmentModel>> {
-    let (extra, slots) = npc_equipment_slots(display, &mut load)?;
+    let (extra, mut slots) = npc_equipment_slots(display, &mut load)?;
+    let mut held_points = BTreeMap::<u32, Vec<u32>>::new();
+    if let Some(creature) = creature {
+        for (slot, display, bow) in held_item_displays(creature, &mut load).unwrap_or_default() {
+            let key = 100 + slot;
+            slots.insert(key, display);
+            held_points.insert(
+                key,
+                if slot == 0 {
+                    vec![if bow { 2 } else { 1 }]
+                } else {
+                    vec![2, 0]
+                },
+            );
+        }
+    }
     if slots.is_empty() {
         return Ok(Vec::new());
     }
@@ -558,15 +626,16 @@ pub fn npc_equipment_models(
     };
     let mut result = Vec::new();
     let mut collection_groups = None;
-    for slot in 0..=10 {
+    for (&slot, &display) in &slots {
         let points: &[u32] = match slot {
             0 => &[11],
             1 => &[6, 5],
             10 => &[12],
-            _ => &[],
-        };
-        let Some(&display) = slots.get(&slot) else {
-            continue;
+            2..=9 => &[],
+            _ => match held_points.get(&slot) {
+                Some(points) => points,
+                None => continue,
+            },
         };
         let Some(resources) = displays.get(&display).and_then(|row| row.first()) else {
             continue;
@@ -603,7 +672,9 @@ pub fn npc_equipment_models(
                 }
                 select(&all, Some(index as u32))
             } else {
-                select(&ids, None)
+                resources
+                    .get(index)
+                    .and_then(|&resource| select(&candidates(resource), None))
             };
             if let Some(model) = model {
                 result.push(NpcEquipmentModel {
@@ -773,6 +844,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn npc_held_items_keep_concrete_creature_identity_and_default_modifier() {
+        let models = npc_equipment_models(12, Some(13), |table, _| {
+            Ok(match table {
+                "CreatureDisplayInfo" => Table::from([row(12, &["0"])]),
+                "Creature" => Table::from([row(13, &["101,102"]), row(14, &["103,0"])]),
+                "ItemModifiedAppearance" => Table::from([
+                    row(1, &["101", "201", "2"]),
+                    row(2, &["101", "202", "0"]),
+                    row(3, &["102", "203", "1"]),
+                    row(4, &["103", "204", "0"]),
+                ]),
+                "ItemAppearance" => Table::from([
+                    row(201, &["301"]),
+                    row(202, &["302"]),
+                    row(203, &["303"]),
+                    row(204, &["304"]),
+                ]),
+                "Item" => Table::from([row(101, &["2", "2"])]),
+                "ItemDisplayInfo" => Table::from([row(302, &["91"]), row(303, &["92,93"])]),
+                "ModelFileData" => {
+                    Table::from([row(42, &["91"]), row(43, &["92"]), row(44, &["93"])])
+                }
+                "CreatureDisplayInfoExtra"
+                | "ComponentModelFileData"
+                | "TextureFileData"
+                | "ItemDisplayInfoModelMatRes" => Table::new(),
+                _ => unreachable!(),
+            })
+        })
+        .unwrap();
+        assert_eq!(
+            models
+                .iter()
+                .map(|model| (&model.binding, model.model))
+                .collect::<Vec<_>>(),
+            [
+                (&NpcBinding::Attachment(2), 42),
+                (&NpcBinding::Attachment(2), 43),
+                (&NpcBinding::Attachment(0), 44)
+            ]
+        );
+    }
+    #[test]
     fn npc_saved_appearance_uses_exact_choices_and_hd_baked_material() {
         let appearance = npc_appearance(12, 7, |table, fields| {
             Ok(match table {
@@ -888,7 +1002,7 @@ mod tests {
     }
     #[test]
     fn npc_collection_models_follow_slot_geosets_and_extra_model_resources() {
-        let models = npc_equipment_models(12, |table, fields| {
+        let models = npc_equipment_models(12, None, |table, fields| {
             Ok(match table {
                 "CreatureDisplayInfo" => Table::from([row(12, &["77"])]),
                 "NPCModelItemSlotDisplayInfo" => {
@@ -926,7 +1040,7 @@ mod tests {
     }
     #[test]
     fn npc_attachments_match_race_gender_and_explicit_shoulder_sides() {
-        let attachments = npc_equipment_models(12, |table, _| {
+        let attachments = npc_equipment_models(12, None, |table, _| {
             Ok(match table {
                 "CreatureDisplayInfo" => Table::from([row(12, &["77"])]),
                 "CreatureDisplayInfoExtra" => Table::from([row(77, &["3", "1"])]),
@@ -973,7 +1087,7 @@ mod tests {
     }
     #[test]
     fn npc_attachments_resolve_unique_models_and_preserve_ambiguity() {
-        let attachments = npc_equipment_models(12, |table, _| {
+        let attachments = npc_equipment_models(12, None, |table, _| {
             Ok(match table {
                 "CreatureDisplayInfo" => Table::from([row(12, &["77"])]),
                 "NPCModelItemSlotDisplayInfo" => Table::from([

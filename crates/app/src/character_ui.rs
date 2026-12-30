@@ -153,6 +153,7 @@ pub(super) fn apply_npc_appearance(
 fn attached_equipment(
     context: &TableContext<'_>,
     display: u32,
+    creature: Option<u32>,
     bytes: &[u8],
     base: Arc<Mesh>,
     generated: &GeneratedTextures,
@@ -186,8 +187,9 @@ fn attached_equipment(
     if points.is_empty() && base.rig.bones.is_empty() {
         return Ok((None, 0));
     }
-    let attachments =
-        npc_equipment_models(display, |table, fields| read_table(context, table, fields))?;
+    let attachments = npc_equipment_models(display, creature, |table, fields| {
+        read_table(context, table, fields)
+    })?;
     let mut combined = (*base).clone();
     let mut added = 0;
     let mut skipped = 0;
@@ -287,6 +289,7 @@ impl SourceView {
         };
         let bytes = asset.bytes.clone();
         let base_mesh = model.mesh.clone();
+        let creature = asset.npc_creature_id;
         let generated = asset.generated_textures.clone();
         let dir = self.schema_directory();
         let cache = self.prefs.schema_cache();
@@ -317,8 +320,9 @@ impl SourceView {
                     let targets = npc_equipment_targets(display, |table, fields| {
                         read_table(&context, table, fields)
                     });
-                    let attachments =
-                        attached_equipment(&context, display, &bytes, base_mesh, &generated);
+                    let attachments = attached_equipment(
+                        &context, display, creature, &bytes, base_mesh, &generated,
+                    );
                     (targets, attachments)
                 })
                 .await;

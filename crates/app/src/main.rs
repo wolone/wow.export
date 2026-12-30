@@ -674,7 +674,7 @@ impl SourceView {
         tile: Option<map_export::MapTile>,
         variants: Vec<u32>,
         character_model: Option<u32>,
-        npc_display: Option<u32>,
+        npc_identity: Option<(u32, u32)>,
         cx: &mut Context<Self>,
     ) {
         if self.loading {
@@ -683,6 +683,10 @@ impl SourceView {
         let Some(build) = self.active_build.clone() else {
             return;
         };
+        let (npc_display, npc_creature_id) = npc_identity
+            .map_or((None, None), |(display, creature)| {
+                (Some(display), Some(creature))
+            });
         let locale = self.locale;
         let auto_data = self.category == Some(ui_nav::Category::Data);
         let auto_font = self.category == Some(ui_nav::Category::Fonts);
@@ -730,6 +734,7 @@ impl SourceView {
                         asset.map_tile = tile;
                         asset.character_model = character_model;
                         asset.npc_display = npc_display;
+                        asset.npc_creature_id = npc_creature_id;
                         if let (Some(display), Some(model), Some(list)) =
                             (npc_display, character_model, listfile.as_ref())
                         {
@@ -3337,6 +3342,7 @@ fn verify_source(
                             let shoulder_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/ComponentModelFileData.dbd").is_file());
                             let collection_fixture=view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-npc-collection"));
                             let npc_appearance_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/CreatureDisplayInfoOption.dbd").is_file());
+                            let held_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/ItemModifiedAppearance.dbd").is_file());
                             match catalog_step {
                                 0=>{view.load_catalog(CatalogKind::Creatures,false,_cx);}
                                 1=>{
@@ -3345,15 +3351,17 @@ fn verify_source(
                                     let entry=&catalog.entries[0];
                                     assert_eq!(entry.name,"Test NPC");
                                     assert_eq!(entry.display_id,12);
-                                    assert_eq!(entry.models,[42]);if npc_appearance_fixture {assert_eq!(entry.character_model,Some(13));}view.inspect_variant(42,None,entry.textures.clone(),entry.character_model,Some(entry.display_id),_cx);
+                                    assert_eq!(entry.models,[42]);if npc_appearance_fixture {assert_eq!(entry.character_model,Some(13));}view.inspect_variant(42,None,entry.textures.clone(),entry.character_model,Some((entry.display_id,entry.id)),_cx);
                                 }
                                 2=>{let asset=view.inspected.as_ref().unwrap();let model=asset.model.as_ref().unwrap();assert_eq!(model.mesh.primitives.len(),2);if npc_appearance_fixture {assert_eq!(asset.character_model,Some(13));assert_eq!(*model.hidden,BTreeSet::from([1]));assert_eq!(asset.character_skin_layers[0].file_id,48);let (key,texture)=asset.generated_textures.iter().next().unwrap();assert_eq!(model.mesh.primitives[0].materials[0].texture_ids,[*key]);assert_eq!(wow_export_core::blp::Blp::parse(&texture.bytes).unwrap().decode(0,15).unwrap().as_raw(),&[10,20,30,255,40,50,60,255]);}view.toggle_npc_equipment(_cx);}
-                                3=>{assert!(view.npc_equipment_applied);let asset=view.inspected.as_ref().unwrap();let model=asset.model.as_ref().unwrap();assert_eq!(*model.hidden,BTreeSet::from([0]));if attachment_fixture {assert_eq!(model.mesh.primitives.len(),if collection_fixture {6} else if shoulder_fixture {5} else {3});assert_eq!(model.mesh.vertices.len(),if collection_fixture {15} else if shoulder_fixture {12} else {6});assert_eq!(model.mesh.vertices[3].position, [2.,4.,-3.]);assert_eq!(model.mesh.vertices[3].weights,[255,0,0,0]);assert_eq!(model.mesh.primitives[2].materials[0].texture_ids,[47]);assert!(asset.ribbon.iter().any(|(id,_)|*id==47));assert!(asset.npc_base.is_some());if npc_appearance_fixture {let key=asset.generated_textures.keys().next().unwrap();assert_eq!(model.mesh.primitives[1].materials[0].texture_ids,[*key]);assert!(asset.ribbon.iter().any(|(id,_)|id==key));}
+                                3=>{assert!(view.npc_equipment_applied);let asset=view.inspected.as_ref().unwrap();let model=asset.model.as_ref().unwrap();assert_eq!(*model.hidden,BTreeSet::from([0]));if attachment_fixture {assert_eq!(model.mesh.primitives.len(),if collection_fixture || held_fixture {6} else if shoulder_fixture {5} else {3});assert_eq!(model.mesh.vertices.len(),if collection_fixture || held_fixture {15} else if shoulder_fixture {12} else {6});assert_eq!(model.mesh.vertices[3].position, [2.,4.,-3.]);assert_eq!(model.mesh.vertices[3].weights,[255,0,0,0]);assert_eq!(model.mesh.primitives[2].materials[0].texture_ids,[47]);assert!(asset.ribbon.iter().any(|(id,_)|*id==47));assert!(asset.npc_base.is_some());if npc_appearance_fixture {let key=asset.generated_textures.keys().next().unwrap();assert_eq!(model.mesh.primitives[1].materials[0].texture_ids,[*key]);assert!(asset.ribbon.iter().any(|(id,_)|id==key));}
                                 if shoulder_fixture {assert!(model.mesh.primitives[3].name.starts_with("attachment_49_"));assert!(model.mesh.primitives[4].name.starts_with("attachment_50_"));assert_eq!(model.mesh.vertices[6].position,[-2.,4.,0.]);assert_eq!(model.mesh.vertices[9].position,[2.,4.,0.]);}
+                                if held_fixture {assert_eq!(asset.npc_creature_id,Some(13));assert!(model.mesh.primitives[3].name.starts_with("attachment_48_"));assert!(model.mesh.primitives[4].name.starts_with("attachment_49_"));assert!(model.mesh.primitives[5].name.starts_with("attachment_50_"));assert_eq!(model.mesh.vertices[6].position,[1.,1.,0.]);assert_eq!(model.mesh.vertices[9].position,[-1.,1.,0.]);assert_eq!(model.mesh.vertices[12].position,[3.,2.,0.]);}
                                 if collection_fixture {assert_eq!(model.mesh.primitives[5].name,"collection_52_geoset_801_0");assert_eq!(model.mesh.vertices[12].position,[0.,0.,0.]);assert_eq!(model.mesh.vertices[12].weights,[128,127,0,0]);assert_eq!(model.mesh.vertices[12].joints,[1,0,0,0]);assert_eq!(model.mesh.primitives[5].materials[0].texture_ids,[47]);}}view.export_model(ModelFormat::Stl,Some(path.clone()),_cx);}
-                                4=>{assert_eq!(std::fs::read(path.join("file_42.stl")).unwrap().len(),if collection_fixture {334} else if shoulder_fixture {284} else if attachment_fixture {184} else {134});view.toggle_npc_equipment(_cx);}
+                                4=>{assert_eq!(std::fs::read(path.join("file_42.stl")).unwrap().len(),if collection_fixture || held_fixture {334} else if shoulder_fixture {284} else if attachment_fixture {184} else {134});view.toggle_npc_equipment(_cx);}
                                 6 if npc_appearance_fixture=>{let asset=view.inspected.as_ref().unwrap();let key=asset.generated_textures.keys().next().unwrap();assert!(std::fs::read_to_string(path.join("file_42.mtl")).unwrap().contains(&format!("map_Kd texture_{key}.png")));assert_eq!(image::open(path.join(format!("texture_{key}.png"))).unwrap().into_rgba8().as_raw(),&[10,20,30,255,40,50,60,255]);println!("NPC FIXED APPEARANCE SMOKE PASS: actual race/sex body, saved geoset choice, HD baked texture, equipment reset and OBJ PNG");}
-                                _=>{assert!(!view.npc_equipment_applied);let asset=view.inspected.as_ref().unwrap();let model=asset.model.as_ref().unwrap();if npc_appearance_fixture {assert_eq!(*model.hidden,BTreeSet::from([1]));assert_eq!(asset.generated_textures.len(),1);}else{assert!(model.hidden.is_empty());}assert_eq!(model.mesh.primitives.len(),2);assert!(asset.npc_base.is_none());assert!(asset.ribbon.iter().all(|(id,_)|*id!=47));if collection_fixture {println!("NPC COLLECTION SMOKE PASS: actual DB2 collection, selected geoset, CRC bone remap, weights and STL");}
+                                _=>{assert!(!view.npc_equipment_applied);let asset=view.inspected.as_ref().unwrap();let model=asset.model.as_ref().unwrap();if npc_appearance_fixture {assert_eq!(*model.hidden,BTreeSet::from([1]));assert_eq!(asset.generated_textures.len(),1);}else{assert!(model.hidden.is_empty());}assert_eq!(model.mesh.primitives.len(),2);assert!(asset.npc_base.is_none());assert!(asset.ribbon.iter().all(|(id,_)|*id!=47));if held_fixture {println!("NPC HELD ITEM SMOKE PASS: concrete creature AlwaysItem array, default appearance and original hand/shield attachment geometry");}
+                                if collection_fixture {println!("NPC COLLECTION SMOKE PASS: actual DB2 collection, selected geoset, CRC bone remap, weights and STL");}
                                 if shoulder_fixture {println!("NPC SHOULDER SMOKE PASS: actual race/sex and left/right component metadata, geometry and export");}
                                 if attachment_fixture {println!("NPC ATTACHMENT SMOKE PASS: actual equipment DB2, bind coordinates, weights, replaceable texture, STL and reset");}println!("NPC EQUIPMENT SMOKE PASS: display slots, selected geoset, filtered STL and reset");if npc_appearance_fixture {view.export_model(ModelFormat::Obj,Some(path.clone()),_cx);}}
                             }
