@@ -875,6 +875,48 @@ impl SourceView {
                                     Some("Global WMO resource unavailable".into());
                             }
                         }
+                        if let (Some((map, _)), Some(map_id), Some(list)) = (
+                            asset.map.as_ref(),
+                            map_entries
+                                .as_ref()
+                                .and_then(|entries| entries.get(&id))
+                                .and_then(|entry| entry.map_id),
+                            listfile.as_ref(),
+                        ) {
+                            let context = catalog_ui::TableContext {
+                                build: &build,
+                                list,
+                                dir: schema_dir.as_deref(),
+                                cache: schema_cache.as_deref(),
+                                version: version.as_deref(),
+                                locale,
+                                cancel: &token,
+                            };
+                            if let Ok(positions) = wow_export_core::encounters::world_positions(
+                                map_id,
+                                |table, fields| catalog_ui::read_table(&context, table, fields),
+                            ) {
+                                asset.encounter_markers = if let (Some(minimap), Some(global)) =
+                                    (asset.wmo_minimap.as_ref(), map.global_wmo.as_ref())
+                                {
+                                    positions
+                                        .iter()
+                                        .filter_map(|p| {
+                                            wow_export_core::encounters::wmo(
+                                                p,
+                                                &minimap.layout,
+                                                global,
+                                            )
+                                        })
+                                        .collect()
+                                } else {
+                                    positions
+                                        .iter()
+                                        .filter_map(wow_export_core::encounters::terrain)
+                                        .collect()
+                                };
+                            }
+                        }
                         if auto_map && let Some((map, _)) = asset.map.as_ref() {
                             let preview = map_minimap::load_batch(
                                 &map.tiles,
@@ -3268,7 +3310,7 @@ fn verify_source(
                         }
                         zone_step+=1;return false;
                     }
-                    if catalog_output.is_some() && view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-global-wmo")||p.ends_with("smoke-casc-global-wmo-minimap")) && view.category!=Some(ui_nav::Category::Maps){view.select_category(ui_nav::Category::Maps,_cx);return false;}
+                    if catalog_output.is_some() && view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-global-wmo")||p.ends_with("smoke-casc-global-wmo-minimap")||p.ends_with("smoke-casc-global-wmo-encounters")) && view.category!=Some(ui_nav::Category::Maps){view.select_category(ui_nav::Category::Maps,_cx);return false;}
                     if verify_font && view.category!=Some(ui_nav::Category::Fonts){view.select_category(ui_nav::Category::Fonts,_cx);return false;}
                     if verify_text && view.category!=Some(ui_nav::Category::Text){view.select_category(ui_nav::Category::Text,_cx);return false;}
                     if verify_texture && view.category!=Some(ui_nav::Category::Textures){view.select_category(ui_nav::Category::Textures,_cx);return false;}
@@ -3308,7 +3350,7 @@ fn verify_source(
                     if map_output.is_some()&&view.category!=Some(ui_nav::Category::Maps){view.select_category(ui_nav::Category::Maps,_cx);return false;}
                     if view.listfile.is_some() && !attempted_search {
                         attempted_search = true;
-                        view.search_query = "synthetic/asset".to_owned();
+                        view.search_query = if view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-global-wmo-encounters")){"100".to_owned()}else{"synthetic/asset".to_owned()};
                         view.apply_filter(_cx);
                         return false;
                     }
@@ -3493,11 +3535,11 @@ fn verify_source(
                         let character_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/ChrModel.dbd").is_file());
                         let itemset_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/ItemSet.dbd").is_file());
                         let npc_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/NPCModelItemSlotDisplayInfo.dbd").is_file());
-                        if view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-global-wmo")||p.ends_with("smoke-casc-global-wmo-minimap")) {
-                            let minimap_fixture=view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-global-wmo-minimap"));
+                        if view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-global-wmo")||p.ends_with("smoke-casc-global-wmo-minimap")||p.ends_with("smoke-casc-global-wmo-encounters")) {
+                            let minimap_fixture=view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-global-wmo-minimap")||p.ends_with("smoke-casc-global-wmo-encounters"));
                             match catalog_step{
                                 0=>{view.inspect_variant(42,None,Vec::new(),None,None,_cx);}
-                                1=>{let asset=view.inspected.as_ref().unwrap();assert_eq!(asset.id,42);assert_eq!(asset.global_wmo_id,Some(43));let map=&asset.map.as_ref().unwrap().0;assert!(map.tiles.is_empty());let global=map.global_wmo.as_ref().unwrap();assert_eq!(global.doodad_set,1);assert_eq!(global.position,[1.,2.,3.]);assert_eq!(asset.model.as_ref().unwrap().mesh.vertices.len(),3);view.export_global_wmo(Some(path.clone()),_cx);}
+                                1=>{let asset=view.inspected.as_ref().unwrap();assert_eq!(asset.id,42);assert_eq!(asset.global_wmo_id,Some(43));let map=&asset.map.as_ref().unwrap().0;assert!(map.tiles.is_empty());let global=map.global_wmo.as_ref().unwrap();assert_eq!(global.doodad_set,1);assert_eq!(global.position,[1.,2.,3.]);assert_eq!(asset.model.as_ref().unwrap().mesh.vertices.len(),3);if view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-global-wmo-encounters")){assert_eq!(asset.encounter_markers.len(),1);let marker=&asset.encounter_markers[0];assert_eq!(marker.label,"Test Boss");assert!((marker.x-0.5).abs()<0.0001&&(marker.y-0.5).abs()<0.0001);println!("ENCOUNTER SMOKE PASS: actual Map/Journal/UiMapAssignment tables and placed WMO projection");}view.export_global_wmo(Some(path.clone()),_cx);}
                                 2=>{let csv=std::fs::read_to_string(path.join("file_43_ModelPlacementInformation.csv")).unwrap();let lines:Vec<_>=csv.lines().collect();assert_eq!(lines.len(),2);assert_eq!(lines[1],"models/file_46.obj;4;5;6;0.70710677;0;0;0.70710677;1;Second;46");assert!(path.join("file_43.obj").is_file());assert!(path.join("models/file_46.obj").is_file());view.export_asset(ExportFormat::Raw,Some(path.join("original.wdt")),_cx);}
                                 3=>{assert_eq!(std::fs::read(path.join("original.wdt")).unwrap(),*view.inspected.as_ref().unwrap().bytes);println!("GLOBAL WMO SMOKE PASS: no MAIN terrain, native MODF, actual WMO preview, selected doodad-set OBJ/CSV and WDT RAW");if minimap_fixture{let preview=view.inspected.as_ref().unwrap().wmo_minimap.as_ref().unwrap();assert_eq!((preview.layout.width,preview.layout.height,preview.loaded),(512,512,2));assert_eq!(preview.source.get_pixel(0,511).0,[10,20,30,255]);assert_eq!(preview.source.get_pixel(256,255).0,[40,50,60,255]);assert_eq!(preview.source.get_pixel(0,256).0,[0,0,0,0]);view.export_wmo_minimap(Some(path.join("minimap.png")),_cx);}}
                                 _=>{let preview=view.inspected.as_ref().unwrap().wmo_minimap.as_ref().unwrap();assert_eq!(image::open(path.join("minimap.png")).unwrap().into_rgba8().as_raw(),preview.source.as_raw());let meta:serde_json::Value=serde_json::from_slice(&std::fs::read(path.join("minimap.json")).unwrap()).unwrap();assert_eq!(meta["wmo_id"],77);assert_eq!(meta["ppu"],2);assert_eq!(meta["modf"]["position"],serde_json::json!([1.,2.,3.]));assert_eq!(meta["corners"]["top_left"],serde_json::json!({"world_x":10.,"world_y":-236.}));println!("WMO MINIMAP SMOKE PASS: actual WMOMinimapTexture/MOGI, block orientation, cropped bottom anchor, exact PNG and world JSON");}

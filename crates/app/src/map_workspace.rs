@@ -28,6 +28,31 @@ impl Render for TileTip {
         div().bg(rgb(0x2c3136)).px_2().py_1().child(self.0.clone())
     }
 }
+fn marker_elements(
+    asset: &Asset,
+    width: f32,
+    height: f32,
+) -> impl Iterator<Item = impl IntoElement> + '_ {
+    asset.encounter_markers.iter().map(move |marker| {
+        let label = marker.label.clone();
+        div()
+            .id(("encounter", marker.id as usize))
+            .absolute()
+            .left(px(
+                (marker.x as f32 * width - 5.).clamp(0., (width - 10.).max(0.))
+            ))
+            .top(px(
+                (marker.y as f32 * height - 5.).clamp(0., (height - 10.).max(0.))
+            ))
+            .w(px(10.))
+            .h(px(10.))
+            .rounded_full()
+            .border_1()
+            .border_color(rgb(0xffffff))
+            .bg(rgb(0xe34f42))
+            .tooltip(move |_, cx| cx.new(|_| TileTip(label.clone())).into())
+    })
+}
 impl SourceView {
     pub(super) fn toggle_map_tile(&mut self, id: u32, cx: &mut Context<Self>) {
         if self.loading
@@ -203,7 +228,8 @@ impl SourceView {
                                     .on_click(cx.listener(move |view, _, _, cx| {
                                         view.toggle_map_tile(id, cx)
                                     }))
-                            })),
+                            }))
+                            .children(marker_elements(asset, side, side)),
                     ),
             )
             .when_some(asset.minimap.as_ref(), |p, preview| {
@@ -302,13 +328,29 @@ impl SourceView {
                                         "WMO minimap blocks: {0}/{1}",
                                         &[&preview.loaded, &preview.layout.tiles.len()],
                                     )))
-                                    .child(
-                                        img(preview.image.clone())
-                                            .h(px(height))
-                                            .w_full()
-                                            .object_fit(ObjectFit::Contain)
-                                            .bg(rgb(0x2c3136)),
-                                    )
+                                    .child({
+                                        let max_width = (if wide {
+                                            f32::from(window.viewport_size().width) * 0.44 - 64.
+                                        } else {
+                                            f32::from(window.viewport_size().width) - 64.
+                                        })
+                                        .max(180.);
+                                        let scale = (max_width / preview.layout.width as f32)
+                                            .min(height / preview.layout.height as f32);
+                                        let w = preview.layout.width as f32 * scale;
+                                        let h = preview.layout.height as f32 * scale;
+                                        div()
+                                            .relative()
+                                            .w(px(w))
+                                            .h(px(h))
+                                            .bg(rgb(0x2c3136))
+                                            .child(
+                                                img(preview.image.clone())
+                                                    .size_full()
+                                                    .object_fit(ObjectFit::Contain),
+                                            )
+                                            .children(marker_elements(asset, w, h))
+                                    })
                                 } else if map.tiles.is_empty()
                                     && let (Some(id), Some(model)) =
                                         (asset.global_wmo_id, asset.model.as_ref())

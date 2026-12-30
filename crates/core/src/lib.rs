@@ -5,6 +5,7 @@ pub mod catalog;
 pub mod character_skin;
 pub mod customization;
 pub mod dbd;
+pub mod encounters;
 pub mod mesh_export;
 pub mod model;
 pub mod table_data;

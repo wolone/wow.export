@@ -111,3 +111,5 @@
 - Legacy BLP1 调色板纹理：处理 156 字节头、独立 BGR 调色板与 0/1/4/8-bit alpha、mip 和原有像素/偏移预算，复用 GPUI 通道掩码、RAW/PNG/WebP 和批量导出。100 个 Rust 测试、Clippy 及 BLP1/BLP2 两类真实合成 CASC 纹理验收通过。相较原 JS 的 BLP2-only 路径属于兼容扩展；JPEG 型 BLP1 下一阶段处理。参考 [BLP 格式实现文档](https://github.com/NCrashed/JuicyPixels-blp/blob/master/docs/format.md)。
 
 - Legacy BLP1 JPEG：复用已经锁定的 zune-core 0.5.6 / zune-jpeg 0.5.19，读取共享 JPEG 前缀与独立 mip，对尺寸和压缩字节设限；四分量按原始 BGRA 解码并尊重 alpha 标识，普通三分量 JPEG 输出 RGB。101 个 Rust 测试、Clippy、完全合成四分量真实 GPUI 验证精确 RGBA、通道 WebP/RAW，BLP1 调色板及 BLP2 双回归通过。BLP0 分离 mip 和异常遗留编码、真实游戏数据仍待验收。
+
+- Maps 遭遇标记：按实际 JournalInstance.MapID、JournalEncounter.UiMapID/Map、UiMapAssignment.Region/UiMin/UiMax 解析本地语言名称，优先表面且较小的对应区域；采用原版地形坐标与全局 WMO 逆变换投影，网格和小地图显示红色标记及悬浮名称。103 个 Rust 测试、Clippy 和13资源 GPUI 验证实际 DB2 非原点 WMO 中心投影，9资源小地图回归通过；真实副本与跨层标记仍待验收。
