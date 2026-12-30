@@ -1889,6 +1889,7 @@ def importWoWOBJ(objectFile, givenParent = None, settings = None):
 
     ## Materials file (.mtl)
     materials = dict()
+    material_metadata_names = {}
     matname = ''
     matfile = ''
     if mtlfile != '':
@@ -1901,6 +1902,7 @@ def importWoWOBJ(objectFile, givenParent = None, settings = None):
 
                 if line_start == 'newmtl':
                     matname = normalizeName(scoped_material(objectFile, line_split[1]) if rust_obj else line_split[1])
+                    material_metadata_names[matname] = line_split[1]
                 elif line_start == 'map_Kd':
                     matfile = line_split[1]
                     materials[matname] = os.path.join(baseDir, matfile)
@@ -1930,7 +1932,7 @@ def importWoWOBJ(objectFile, givenParent = None, settings = None):
         terrainFile = isTerrainFile(fileName)
         textureExtensionMode = 'REPEAT'
         if terrainFile:
-            textureExtensionMode = detectTextureMode(materials)
+            textureExtensionMode = detectTextureMode(material_metadata_names.values() if rust_obj else materials)
 
         for materialName, textureLocation in materials.items():
             material = bpy.data.materials.get(materialName)
@@ -1943,7 +1945,7 @@ def importWoWOBJ(objectFile, givenParent = None, settings = None):
                 if settings.useTerrainBlending:
                     material_json = {}
                     try:
-                        with open(os.path.join(baseDir, materialName + '.json')) as fp:
+                        with open(os.path.join(baseDir, material_metadata_names.get(materialName, materialName) + '.json')) as fp:
                             material_json = json.load(fp)
                     except:
                         pass

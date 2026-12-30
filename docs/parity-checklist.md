@@ -115,3 +115,5 @@
 - Maps 遭遇标记：按实际 JournalInstance.MapID、JournalEncounter.UiMapID/Map、UiMapAssignment.Region/UiMin/UiMax 解析本地语言名称，优先表面且较小的对应区域；采用原版地形坐标与全局 WMO 逆变换投影，网格和小地图显示红色标记及悬浮名称。103 个 Rust 测试、Clippy 和13资源 GPUI 验证实际 DB2 非原点 WMO 中心投影，9资源小地图回归通过；真实副本与跨层标记仍待验收。
 
 - Maps 导出质量：地形无纹理、实际 minimap 512、ADT LoD CPU 1K、CPU 4K 可选，64/128/512/1024/2048/4096 高度图分辨率可选并本地持久化；CPU 烘焙和高度图按行检查取消。104 个 Rust 测试、Clippy，10 资源 GPUI 验证128接缝、无纹理场景、真实512小地图和4096 CPU纹理及原默认流程，10 资源嵌套场景回归通过。原版 Alpha Maps、复杂 GPU/8K/16K 烘焙仍待迁移。
+
+- Maps Alpha Maps：按原版默认分块模式每四层权重打包 64×64 RGBA，MCNK flag15 边缘规则、真实 MTXP 层缩放/高度参数、MHID 高度纹理、MCCV 顶点色，逐块局部 UV 和原版 tex_瓦片_块 PNG/JSON 材质名，唯一纹理文件去重。Blender 0.3.18 按原始材质名查元数据，不破坏路径隔离。105 个 Rust 测试、3 Python 测试、Clippy、10 资源 GPUI 验证 MCAL/MTXP/MCCV 精确权重及256块布局、10 资源嵌套场景回归；静态 Blender 文件契约和6文件ZIP通过。Blender 实际节点渲染尚未验证，8层以上混合及合并 Alpha Maps 待进一步验收。

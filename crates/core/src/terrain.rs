@@ -133,6 +133,8 @@ struct TerrainChunk {
     heights: [f32; 145],
     normals: [[f32; 3]; 145],
     holes: [u8; 8],
+    flags: u32,
+    vertex_shading: Option<Vec<i32>>,
 }
 
 impl TerrainChunk {
@@ -181,6 +183,15 @@ impl TerrainChunk {
                 bits
             })
         };
+        let vertex_shading = if let Some(bytes) = get(&sub, b"VCCM") {
+            let (colors, tail) = bytes.as_chunks::<4>();
+            if !tail.is_empty() || colors.len() != 145 {
+                return Err(invalid("invalid ADT vertex shading"));
+            }
+            Some(colors.iter().map(|v| i32::from_be_bytes(*v)).collect())
+        } else {
+            None
+        };
         Ok(Self {
             x,
             y,
@@ -188,6 +199,8 @@ impl TerrainChunk {
             heights: height_values,
             normals: normal_values,
             holes,
+            flags: u32_at(data, 0),
+            vertex_shading,
         })
     }
 
@@ -256,6 +269,14 @@ impl Terrain {
         self.chunks.iter().flatten().count()
     }
 
+    pub fn chunk_alpha_info(&self, index: usize) -> Option<(bool, Option<&[i32]>)> {
+        self.chunks.get(index)?.as_ref().map(|chunk| {
+            (
+                chunk.flags & (1 << 15) == 0,
+                chunk.vertex_shading.as_deref(),
+            )
+        })
+    }
     pub fn mesh(&self, include_holes: bool) -> io::Result<Mesh> {
         let mut vertices = Vec::new();
         let mut primitives = Vec::new();

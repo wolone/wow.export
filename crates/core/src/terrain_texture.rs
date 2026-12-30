@@ -1,5 +1,5 @@
 //! Split modern ADT texture layers and basic CPU diffuse atlas.
-use crate::model::{chunks, get, invalid, required, u32_at};
+use crate::model::{chunks, float, get, invalid, required, u32_at};
 use image::{Rgba, RgbaImage};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -11,6 +11,9 @@ pub struct TextureLayer {
     pub height_id: u32,
     pub flags: u32,
     pub effect_id: u32,
+    pub scale: f32,
+    pub height_scale: f32,
+    pub height_offset: f32,
     pub alpha: Vec<u8>,
 }
 
@@ -28,6 +31,10 @@ impl TerrainTextures {
         let (height, height_tail) = get(&entries, b"DIHM").unwrap_or_default().as_chunks::<4>();
         if !tail.is_empty() || !height_tail.is_empty() {
             return Err(invalid("invalid ADT texture IDs"));
+        }
+        let (params, param_tail) = get(&entries, b"PXTM").unwrap_or_default().as_chunks::<16>();
+        if !param_tail.is_empty() {
+            return Err(invalid("invalid ADT MTXP parameters"));
         }
         let mut tiles = Vec::new();
         for (_, data) in entries.iter().filter(|(name, _)| name == b"KNCM") {
@@ -59,6 +66,15 @@ impl TerrainTextures {
                         wdt_flags,
                     )?
                 };
+                let (scale, height_scale, height_offset) = if let Some(p) = params.get(index) {
+                    (
+                        2f32.powi(((u32_at(p, 0) & 0xf0) >> 4) as i32),
+                        float(p, 4)?,
+                        float(p, 8)?,
+                    )
+                } else {
+                    (1., 0., 1.)
+                };
                 chunk.push(TextureLayer {
                     diffuse_id: u32::from_le_bytes(
                         *diffuse
@@ -68,6 +84,9 @@ impl TerrainTextures {
                     height_id: height.get(index).map_or(0, |id| u32::from_le_bytes(*id)),
                     flags,
                     effect_id: u32_at(layer, 12),
+                    scale,
+                    height_scale,
+                    height_offset,
                     alpha: mask,
                 });
             }
@@ -86,6 +105,40 @@ impl TerrainTextures {
             .map(|layer| layer.diffuse_id)
             .filter(|&id| id != 0)
             .collect()
+    }
+
+    /// Four non-base layer weight masks per RGBA image, with the original
+    /// 63x63 edge fill rule for chunks lacking MCNK flag 15.
+    pub fn alpha_chunk(&self, index: usize, fix_edges: bool) -> io::Result<Vec<RgbaImage>> {
+        let layers = self
+            .chunks
+            .get(index)
+            .ok_or_else(|| invalid("missing ADT texture chunk"))?;
+        if layers.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut images = vec![
+            RgbaImage::from_pixel(64, 64, Rgba([0, 0, 0, 255]));
+            layers.len().saturating_sub(1).div_ceil(4).max(1)
+        ];
+        for (i, layer) in layers.iter().enumerate().skip(1) {
+            if layer.alpha.len() != 4096 {
+                return Err(invalid("invalid ADT alpha mask"));
+            }
+            let image = &mut images[(i - 1) / 4];
+            let channel = (i - 1) % 4;
+            for (j, pixel) in image.pixels_mut().enumerate() {
+                let at = if fix_edges && j >= 63 * 64 {
+                    j - 64
+                } else if fix_edges && j % 64 == 63 {
+                    j - 1
+                } else {
+                    j
+                };
+                pixel.0[channel] = layer.alpha[at];
+            }
+        }
+        Ok(images)
     }
 
     /// Legacy TEX0-style nearest-neighbor diffuse blending. Missing chunks stay transparent.
@@ -126,8 +179,8 @@ impl TerrainTextures {
                     .filter(|img| img.width() > 0 && img.height() > 0)
                     .map_or([128, 128, 128, 255], |img| {
                         img.get_pixel(
-                            ((u * 8.).fract() * img.width() as f32) as u32,
-                            ((v * 8.).fract() * img.height() as f32) as u32,
+                            ((u * 8. / layer.scale).fract() * img.width() as f32) as u32,
+                            ((v * 8. / layer.scale).fract() * img.height() as f32) as u32,
                         )
                         .0
                     });
@@ -205,6 +258,45 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::Interrupted);
     }
     #[test]
+    fn alpha_packing_and_legacy_edge_fill() {
+        let layer = |id, alpha| TextureLayer {
+            diffuse_id: id,
+            height_id: 0,
+            flags: 0,
+            effect_id: 0,
+            scale: 1.,
+            height_scale: 0.,
+            height_offset: 1.,
+            alpha,
+        };
+        let mut mask = vec![10; 4096];
+        mask[62] = 77;
+        mask[63] = 255;
+        mask[4031] = 99;
+        let textures = TerrainTextures {
+            chunks: vec![vec![
+                layer(1, vec![255; 4096]),
+                layer(2, mask),
+                layer(3, vec![20; 4096]),
+                layer(4, vec![30; 4096]),
+                layer(5, vec![40; 4096]),
+                layer(6, vec![50; 4096]),
+            ]],
+        };
+        let images = textures.alpha_chunk(0, true).unwrap();
+        assert_eq!(images.len(), 2);
+        assert_eq!(images[0].get_pixel(0, 0).0, [10, 20, 30, 40]);
+        assert_eq!(images[0].get_pixel(63, 0).0, [77, 20, 30, 40]);
+        assert_eq!(images[0].get_pixel(63, 63).0, [99, 20, 30, 40]);
+        assert_eq!(images[1].get_pixel(0, 0).0, [50, 0, 0, 255]);
+        assert_eq!(
+            textures.alpha_chunk(0, false).unwrap()[0]
+                .get_pixel(63, 0)
+                .0[0],
+            255
+        );
+    }
+    #[test]
     fn alpha_and_atlas_orientation() {
         assert_eq!(
             &decode_alpha(&[0xf0; 2048], 0, Some(0)).unwrap()[..2],
@@ -226,6 +318,9 @@ mod tests {
             height_id: 0,
             flags: 0,
             effect_id: 0,
+            scale: 1.,
+            height_scale: 0.,
+            height_offset: 1.,
             alpha,
         };
         let textures = TerrainTextures {

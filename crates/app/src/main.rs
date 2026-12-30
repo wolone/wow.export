@@ -3219,6 +3219,7 @@ fn verify_source(
         let mut map_step = 0;
         let mut raw_map_step = 0;
         let mut quality_step = 0;
+        let mut alpha_map_step = 0;
         let mut minimap_step=0;
         let mut map_directory_step=0;
         let mut mpq_step=0;
@@ -3759,6 +3760,26 @@ fn verify_source(
                                 _=>{let image=image::open(path.join("quality-medium/adt_2_3/tex_adt_2_3.png")).unwrap().into_rgba8();assert_eq!(image.dimensions(),(4096,4096));assert_eq!(image.get_pixel(256,1).0,[230,20,10,255]);view.prefs.remember_terrain(TerrainOptions::default());view.map_selected.clear();println!("TERRAIN QUALITY SMOKE PASS: 128 height seam, geometry-only, original minimap 512 and 4K CPU atlas");}
                             }
                             quality_step+=1;return false;
+                        }
+                        if view.installation.as_ref().is_some_and(|p|p.join("alpha-map.fixture").is_file())&&alpha_map_step<2{
+                            if alpha_map_step==0{
+                                view.toggle_map_tile(43,_cx);
+                                view.prefs.remember_terrain(map_export::TerrainOptions{texture:map_export::TextureQuality::AlphaMaps,height_resolution:1024});
+                                let output=path.join("alpha");std::fs::create_dir(&output).unwrap();view.export_map(MapExport::Scene,Some(output),_cx);
+                            }else{
+                                let dir=path.join("alpha/adt_2_3");
+                                let png=image::open(dir.join("tex_2_3_0.png")).unwrap().into_rgba8();
+                                assert_eq!(png.dimensions(),(64,64));assert_eq!(png.get_pixel(0,0).0,[32,0,0,255]);assert_eq!(png.get_pixel(63,0).0,[77,0,0,255]);assert_eq!(png.get_pixel(63,63).0,[99,0,0,255]);
+                                let meta:serde_json::Value=serde_json::from_slice(&std::fs::read(dir.join("tex_2_3_0.json")).unwrap()).unwrap();
+                                assert_eq!(meta["layers"][1]["scale"],4.);assert_eq!(meta["layers"][1]["heightScale"],0.25);assert_eq!(meta["layers"][1]["heightOffset"],0.75);assert_eq!(meta["layers"][1]["heightFileDataID"],51);assert_eq!(meta["layers"][1]["channelIndex"],0);assert_eq!(meta["vertexColors"][0],16909060);
+                                assert!(dir.join("textures/file_46.png").is_file());assert!(dir.join("textures/file_50.png").is_file());assert!(dir.join("textures/file_51.png").is_file());
+                                assert!(std::fs::read_to_string(dir.join("adt_2_3.obj")).unwrap().contains("usemtl tex_2_3_0"));
+                                assert!(std::fs::read_to_string(dir.join("adt_2_3.mtl")).unwrap().contains("map_Kd tex_2_3_0.png"));
+                                assert!(dir.join("tex_2_3_255.json").is_file());
+                                view.prefs.remember_terrain(map_export::TerrainOptions::default());view.map_selected.clear();
+                                println!("ALPHA MAP SMOKE PASS: actual MCAL/MTXP/MCCV, exact packed edge weights, layer textures and Blender material metadata");
+                            }
+                            alpha_map_step+=1;return false;
                         }
                         match map_step {
                             0 => {

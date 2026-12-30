@@ -47,7 +47,16 @@ fn safe_label(name: &str) -> String {
         .collect()
 }
 
-pub fn write_obj(mesh: &Mesh, library: Option<&str>, mut writer: impl Write) -> io::Result<()> {
+pub fn write_obj(mesh: &Mesh, library: Option<&str>, writer: impl Write) -> io::Result<()> {
+    write_obj_named(mesh, library, |i| format!("material_{i}"), writer)
+}
+
+pub fn write_obj_named(
+    mesh: &Mesh,
+    library: Option<&str>,
+    mut material: impl FnMut(usize) -> String,
+    mut writer: impl Write,
+) -> io::Result<()> {
     validate(mesh)?;
     writeln!(writer, "# Exported using wow.export (Rust)")?;
     if let Some(library) = library {
@@ -68,7 +77,7 @@ pub fn write_obj(mesh: &Mesh, library: Option<&str>, mut writer: impl Write) -> 
     for (i, primitive) in mesh.primitives.iter().enumerate() {
         writeln!(writer, "g {}", safe_label(&primitive.name))?;
         if library.is_some() {
-            writeln!(writer, "usemtl material_{i}")?;
+            writeln!(writer, "usemtl {}", safe_label(&material(i)))?;
         }
         for [a, b, c] in primitive.indices.as_chunks::<3>().0 {
             let (a, b, c) = (a + 1, b + 1, c + 1);

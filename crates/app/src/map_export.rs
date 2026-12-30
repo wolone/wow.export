@@ -13,7 +13,7 @@ use std::{
 };
 use wow_export_core::{
     blp::{Blp, write_png},
-    mesh_export::write_obj,
+    mesh_export::write_obj_named,
     model::{
         Wmo,
         doodads::{Doodads, Reference},
@@ -194,6 +194,7 @@ pub fn export_raw_tiles(
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TextureQuality {
+    AlphaMaps,
     None,
     Minimap,
     #[default]
@@ -201,9 +202,16 @@ pub enum TextureQuality {
     Diffuse4k,
 }
 impl TextureQuality {
-    pub const ALL: [Self; 4] = [Self::None, Self::Minimap, Self::Diffuse1k, Self::Diffuse4k];
+    pub const ALL: [Self; 5] = [
+        Self::AlphaMaps,
+        Self::None,
+        Self::Minimap,
+        Self::Diffuse1k,
+        Self::Diffuse4k,
+    ];
     pub fn code(self) -> i64 {
         match self {
+            Self::AlphaMaps => -1,
             Self::None => 0,
             Self::Minimap => 512,
             Self::Diffuse1k => -2,
@@ -218,6 +226,7 @@ impl TextureQuality {
     }
     pub fn label(self) -> &'static str {
         match self {
+            Self::AlphaMaps => "Alpha Maps",
             Self::None => "None (geometry)",
             Self::Minimap => "Minimap (512)",
             Self::Diffuse1k => "ADT LoD (1k)",
@@ -225,6 +234,116 @@ impl TextureQuality {
         }
     }
 }
+fn chunk_index(name: &str) -> Option<usize> {
+    let (x, y) = name.strip_prefix("chunk_")?.split_once('_')?;
+    Some(x.parse::<usize>().ok()? * 16 + y.parse::<usize>().ok()?)
+}
+fn alpha_material(stem: &str, index: usize) -> String {
+    format!("tex_{}_{index}", stem.strip_prefix("adt_").unwrap_or(stem))
+}
+fn export_alpha_maps(
+    folder: &Path,
+    stem: &str,
+    terrain: &Terrain,
+    textures: &TerrainTextures,
+    overwrite: bool,
+    cancel: &AtomicBool,
+    mut read: impl FnMut(u32) -> io::Result<Vec<u8>>,
+) -> io::Result<(BTreeSet<usize>, usize)> {
+    let mut available = BTreeSet::new();
+    let mut missing = 0;
+    let check = || {
+        if cancel.load(Ordering::Relaxed) {
+            Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "alpha maps cancelled",
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    let mut exported = BTreeMap::<u32, bool>::new();
+    let dir = folder.join("textures");
+    std::fs::create_dir_all(&dir)?;
+    for (index, layers) in textures.chunks.iter().enumerate() {
+        check()?;
+        if layers.is_empty() {
+            continue;
+        }
+        let Some((fix_edges, colors)) = terrain.chunk_alpha_info(index) else {
+            continue;
+        };
+        let mut valid = true;
+        for id in layers
+            .iter()
+            .flat_map(|layer| [layer.diffuse_id, layer.height_id])
+            .filter(|&id| id != 0)
+        {
+            check()?;
+            let ok = exported.entry(id).or_insert_with(|| {
+                read(id)
+                    .and_then(|bytes| Blp::parse(&bytes)?.decode(0, 15))
+                    .and_then(|image| {
+                        write_atomic(
+                            &dir.join(format!("file_{id}.png")),
+                            overwrite,
+                            cancel,
+                            |f| write_png(&image, f).map_err(io::Error::other),
+                        )
+                    })
+                    .is_ok()
+            });
+            if !*ok {
+                valid = false;
+                missing += 1;
+            }
+        }
+        if !valid || layers.iter().any(|l| l.diffuse_id == 0) {
+            continue;
+        }
+        let mat = alpha_material(stem, index);
+        for (i, image) in textures
+            .alpha_chunk(index, fix_edges)?
+            .into_iter()
+            .enumerate()
+        {
+            check()?;
+            let suffix = if i == 0 {
+                String::new()
+            } else {
+                format!("_{i}")
+            };
+            write_atomic(
+                &folder.join(format!("{mat}{suffix}.png")),
+                overwrite,
+                cancel,
+                |f| write_png(&image, f).map_err(io::Error::other),
+            )?;
+        }
+        let layers:Vec<_>=layers.iter().enumerate().map(|(i,layer)|{
+            let mut value=serde_json::json!({"index":i,"effectID":layer.effect_id,"imageIndex":i.saturating_sub(1)/4,"channelIndex":if i==0{-1}else{((i-1)%4) as i32},
+                "scale":layer.scale,"fileDataID":layer.diffuse_id,"file":format!("textures/file_{}.png",layer.diffuse_id),"heightScale":layer.height_scale,"heightOffset":layer.height_offset});
+            if layer.height_id!=0{
+                value["heightFileDataID"]=serde_json::json!(layer.height_id);
+                value["heightFile"]=serde_json::json!(format!("textures/file_{}.png",layer.height_id));
+            }
+            value
+        }).collect();
+        let mut data = serde_json::json!({"layers":layers});
+        if let Some(colors) = colors {
+            data["vertexColors"] = serde_json::json!(colors);
+        }
+        write_atomic(
+            &folder.join(format!("{mat}.json")),
+            overwrite,
+            cancel,
+            |f| serde_json::to_writer(f, &data).map_err(io::Error::other),
+        )?;
+        available.insert(index);
+    }
+    Ok((available, missing))
+}
+
 pub const HEIGHT_RESOLUTIONS: [u32; 6] = [64, 128, 512, 1024, 2048, 4096];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -330,9 +449,24 @@ pub fn export_tiles(
         }
         let folder = directory.join(&stem);
         std::fs::create_dir_all(&folder)?;
-        let mesh = terrain.mesh(true)?;
+        let mut mesh = terrain.mesh(true)?;
         let mut atlas = false;
-        if options.texture == TextureQuality::Minimap {
+        let mut alpha_chunks = BTreeSet::new();
+        if options.texture == TextureQuality::AlphaMaps {
+            for vertex in &mut mesh.vertices {
+                vertex.uv = vertex.uv2;
+            }
+            if tile.tex0_adt != 0 {
+                let textures = TerrainTextures::parse(&read(tile.tex0_adt)?, Some(entry.flags))?;
+                let (chunks, skipped) = export_alpha_maps(
+                    &folder, &stem, &terrain, &textures, overwrite, cancel, &mut read,
+                )?;
+                alpha_chunks = chunks;
+                missing += skipped;
+            } else {
+                missing += 1;
+            }
+        } else if options.texture == TextureQuality::Minimap {
             match crate::map_minimap::tile_image(tile, map_name, false, &mut read, |name| {
                 build.resolve_name(name, list)
             }) {
@@ -386,11 +520,30 @@ pub fn export_tiles(
             )?;
             atlas = true;
         }
+        let material_names: Vec<_> = mesh
+            .primitives
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                if options.texture == TextureQuality::AlphaMaps
+                    && let Some(index) = chunk_index(&p.name)
+                {
+                    alpha_material(&stem, index)
+                } else {
+                    format!("material_{i}")
+                }
+            })
+            .collect();
         let mtl = format!("{stem}.mtl");
         write_atomic(&folder.join(&mtl), overwrite, cancel, |f| {
-            for i in 0..mesh.primitives.len() {
-                writeln!(f, "newmtl material_{i}\nKd 1 1 1\nd 1")?;
-                if atlas {
+            for (i, name) in material_names.iter().enumerate() {
+                writeln!(f, "newmtl {name}\nKd 1 1 1\nd 1")?;
+                if options.texture == TextureQuality::AlphaMaps
+                    && chunk_index(&mesh.primitives[i].name)
+                        .is_some_and(|index| alpha_chunks.contains(&index))
+                {
+                    writeln!(f, "map_Kd {name}.png")?;
+                } else if atlas {
                     writeln!(f, "map_Kd tex_{stem}.png")?;
                 }
             }
@@ -554,7 +707,12 @@ pub fn export_tiles(
             cancel,
             |f| {
                 let mut writer = io::BufWriter::new(f);
-                write_obj(&mesh, Some(&mtl), &mut writer)?;
+                write_obj_named(
+                    &mesh,
+                    Some(&mtl),
+                    |i| material_names[i].clone(),
+                    &mut writer,
+                )?;
                 writer.flush()
             },
         )?;

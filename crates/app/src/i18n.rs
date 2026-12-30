@@ -173,6 +173,7 @@ impl Language {
             "Export Global WMO" => "导出全局 WMO",
             "Export WMO Minimap" => "导出 WMO 小地图",
             "Terrain texture quality" => "地形纹理质量",
+            "Alpha Maps" => "Alpha 权重图",
             "Heightmap resolution" => "高度图分辨率",
             "None (geometry)" => "无纹理（几何）",
             "Minimap (512)" => "小地图（512）",

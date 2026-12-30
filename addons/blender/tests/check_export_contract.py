@@ -49,6 +49,22 @@ def check_scene(root_obj):
             elif line.startswith("map_Kd "):
                 texture = path.parent / line.split()[1]
                 assert texture.is_file(), f"missing texture: {texture}"
+                metadata = texture.with_suffix(".json")
+                if metadata.is_file():
+                    layer_data = json.loads(metadata.read_text("utf-8"))
+                    if "layers" in layer_data:
+                        for index, layer in enumerate(layer_data["layers"]):
+                            assert layer["index"] == index
+                            assert layer["imageIndex"] == max(0, index - 1) // 4
+                            assert layer["channelIndex"] == (-1 if index == 0 else (index - 1) % 4)
+                            assert (path.parent / layer["file"]).is_file()
+                            if "heightFile" in layer:
+                                assert (path.parent / layer["heightFile"]).is_file()
+                            if layer["imageIndex"]:
+                                extra = texture.with_name(f"{texture.stem}_{layer['imageIndex']}{texture.suffix}")
+                                assert extra.is_file()
+                        if "vertexColors" in layer_data:
+                            assert len(layer_data["vertexColors"]) == 145
         group = False
         for line in content:
             if line.startswith("g "):
