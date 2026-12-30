@@ -122,6 +122,8 @@ pub struct Asset {
     pub text_page: usize,
     pub font: Option<crate::font_ui::FontPreview>,
     pub model: Option<ModelPreview>,
+    pub ribbon: Vec<(u32, Arc<RenderImage>)>,
+    pub ribbon_texture: Option<(u32, Texture)>,
     pub map: Option<(wow_export_core::terrain::Wdt, Arc<RenderImage>)>,
     pub terrain: Option<Arc<wow_export_core::terrain::Terrain>>,
     pub map_tile: Option<crate::map_export::MapTile>,
@@ -225,6 +227,10 @@ impl Asset {
         } else {
             (None, None)
         };
+        let ribbon = model
+            .as_ref()
+            .map(crate::model_ui::texture_ribbon)
+            .unwrap_or_default();
         let (data, data_error) = match inspect_data(&bytes) {
             Ok(data) => (data, None),
             Err(error) => (None, Some(error.to_string())),
@@ -240,6 +246,8 @@ impl Asset {
             text_page: 0,
             font: None,
             model,
+            ribbon,
+            ribbon_texture: None,
             map,
             terrain,
             map_tile: None,

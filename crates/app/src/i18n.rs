@@ -86,6 +86,9 @@ impl Language {
             "Open with Windows viewer" => "使用 Windows 查看器打开",
             "Import DBD" => "导入 DBD",
             "Glyphs" => "字形",
+            "Camera and model groups" => "相机与模型分组",
+            "Close Preview" => "关闭预览",
+            "Export texture PNG" => "导出纹理 PNG",
             "Clear preview text" => "清空预览文字",
             "Native font preview unavailable; raw export remains available." => {
                 "无法原生预览该字体；仍可导出原始文件。"

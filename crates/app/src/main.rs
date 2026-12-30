@@ -13,6 +13,7 @@ mod map_ui;
 mod media;
 mod model_export;
 mod model_preview;
+mod model_ui;
 mod pose;
 mod preferences;
 mod schema_source;
@@ -107,6 +108,8 @@ struct SourceView {
     data_query: String,
     texture_export_format: ExportFormat,
     texture_menu_open: bool,
+    model_export_format: Option<ModelFormat>,
+    model_menu_open: bool,
     filtered_ids: Option<Vec<u32>>,
     page: usize,
     inspected: Option<Asset>,
@@ -187,6 +190,8 @@ impl SourceView {
             data_query: String::new(),
             texture_export_format: ExportFormat::Png,
             texture_menu_open: false,
+            model_export_format: Some(ModelFormat::Obj),
+            model_menu_open: false,
             filtered_ids: None,
             page: 0,
             inspected: None,
@@ -732,6 +737,7 @@ impl SourceView {
     fn clear_inspection(&mut self) {
         self.data_query.clear();
         self.texture_menu_open = false;
+        self.model_menu_open = false;
         self.compact_preview = false;
         self.stop_animation();
         self.map_page = 0;
@@ -750,6 +756,11 @@ impl SourceView {
             }
             if let Some(model) = asset.model {
                 self.retired_images.push(model.image);
+            }
+            self.retired_images
+                .extend(asset.ribbon.into_iter().map(|(_, image)| image));
+            if let Some((_, texture)) = asset.ribbon_texture {
+                self.retired_images.push(texture.image);
             }
         }
         self.export_status = None;
@@ -1110,7 +1121,12 @@ impl SourceView {
         }));
     }
 
-    fn model_controls(&self, model: &ModelPreview, cx: &mut Context<Self>) -> impl IntoElement {
+    fn model_controls(
+        &self,
+        model: &ModelPreview,
+        cx: &mut Context<Self>,
+        show_export: bool,
+    ) -> impl IntoElement {
         let (yaw, zoom) = (model.yaw, model.zoom);
         div()
             .flex()
@@ -1236,32 +1252,34 @@ impl SourceView {
                     }),
                 ),
             )
-            .child(
-                div().flex().flex_wrap().gap_1().children(
-                    [
-                        (ModelFormat::Obj, "OBJ/MTL"),
-                        (ModelFormat::Gltf, "glTF"),
-                        (ModelFormat::Glb, "GLB"),
-                        (ModelFormat::Stl, "STL"),
-                    ]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, (format, label))| {
-                        div()
-                            .id(("model-export", i))
-                            .role(Role::Button)
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(rgb(0x22b549))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                view.export_model(format, None, cx)
-                            }))
-                            .child(self.t(label))
-                    }),
-                ),
-            )
+            .when(show_export, |p| {
+                p.child(
+                    div().flex().flex_wrap().gap_1().children(
+                        [
+                            (ModelFormat::Obj, "OBJ/MTL"),
+                            (ModelFormat::Gltf, "glTF"),
+                            (ModelFormat::Glb, "GLB"),
+                            (ModelFormat::Stl, "STL"),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, (format, label))| {
+                            div()
+                                .id(("model-export", i))
+                                .role(Role::Button)
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .bg(rgb(0x22b549))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.export_model(format, None, cx)
+                                }))
+                                .child(self.t(label))
+                        }),
+                    ),
+                )
+            })
     }
 
     fn export_asset(
@@ -2005,7 +2023,7 @@ impl SourceView {
                     })
                     .when_some(asset.model.as_ref(), |panel, model| {
                         panel
-                            .child(self.model_controls(model, cx))
+                            .child(self.model_controls(model, cx, true))
                             .when(asset.character_model.is_some(), |panel| {
                                 panel.child(self.character_controls(cx))
                             })
@@ -2401,6 +2419,7 @@ impl SourceView {
                             div()
                                 .flex_1()
                                 .when(wide && self.data_names.is_some(), |p|p.flex_none().w(window.viewport_size().width*0.23))
+                                .when(wide && (self.category==Some(ui_nav::Category::Models)||self.catalog.is_some()),|p|p.flex_none().w(window.viewport_size().width*0.33))
                                 .min_h_0()
                                 .min_w_0()
                                 .flex()
@@ -2615,7 +2634,7 @@ impl SourceView {
                                         .flex_col()
                                         .gap_2()
                                         .when_some(self.inspected.as_ref(), |panel, asset| {
-                                            if self.category==Some(ui_nav::Category::Textures) && let Some(texture)=asset.texture.as_ref(){panel.child(self.texture_panel(asset,texture,window,cx))}else if self.category==Some(ui_nav::Category::Text){panel.child(self.text_panel(asset,window,cx))}else if self.category==Some(ui_nav::Category::Fonts){panel.child(self.font_panel(asset,window,cx))}else{panel.child(self.asset_panel(asset,cx)).when(asset.map.is_some()||asset.terrain.is_some(),|panel|panel.child(self.map_controls(asset,cx)))}
+                                            if self.category==Some(ui_nav::Category::Textures) && let Some(texture)=asset.texture.as_ref(){panel.child(self.texture_panel(asset,texture,window,cx))}else if self.category==Some(ui_nav::Category::Text){panel.child(self.text_panel(asset,window,cx))}else if self.category==Some(ui_nav::Category::Fonts){panel.child(self.font_panel(asset,window,cx))}else if (self.category==Some(ui_nav::Category::Models)||self.catalog.is_some()) && let Some(model)=asset.model.as_ref(){panel.child(self.model_panel(asset,model,window,cx))}else{panel.child(self.asset_panel(asset,cx)).when(asset.map.is_some()||asset.terrain.is_some(),|panel|panel.child(self.map_controls(asset,cx)))}
                                         })
                                         .when(self.inspected.is_none(), |panel| {
                                             panel.child(
@@ -2861,6 +2880,7 @@ fn verify_source(
         let mut text_step = 0;
         let text_output=verify_text.then(|| tempfile::tempdir().expect("text smoke output"));
         let mut model_step = 0;
+        let mut ribbon_step=0;
         let mut map_step = 0;
         let mut mpq_step=0;
         let mut animation_step=0;
@@ -2957,6 +2977,7 @@ fn verify_source(
                         navigation_step+=1;
                         return false;
                     }
+                    if model_output.is_some() && !matches!(view.active_build,Some(ActiveBuild::Mpq(_))) && view.category!=Some(ui_nav::Category::Models){view.select_category(ui_nav::Category::Models,_cx);return false;}
                     if view.listfile.is_some() && !attempted_search {
                         attempted_search = true;
                         view.search_query = "synthetic/asset".to_owned();
@@ -3378,6 +3399,15 @@ fn verify_source(
                     if !is_mpq && let Some(path) = model_output.as_ref() {
                         let asset = view.inspected.as_ref().expect("inspected model");
                         let model = asset.model.as_ref().expect("decoded model preview");
+                        if ribbon_step<4{
+                            match ribbon_step{
+                                0=>{assert_eq!(asset.ribbon.iter().map(|(id,_)|*id).collect::<Vec<_>>(),[44]);view.preview_ribbon_texture(44,_cx);},
+                                1=>{let (id,texture)=asset.ribbon_texture.as_ref().unwrap();assert_eq!((*id,texture.width,texture.height),(44,1,1));view.export_ribbon_texture(Some(path.join("ribbon.png")),_cx);},
+                                2=>{assert_eq!(image::open(path.join("ribbon.png")).unwrap().to_rgba8().as_raw(),&[230,20,10,255]);view.close_ribbon_texture(_cx);},
+                                _=>{assert!(asset.ribbon_texture.is_none());assert_eq!(asset.id,42);println!("MODEL RIBBON SMOKE PASS: actual texture, full-resolution PNG and retained model");}
+                            }
+                            ribbon_step+=1;return false;
+                        }
                         match model_step {
                             0 => {
                                 assert_eq!((model.mesh.vertices.len(),model.mesh.triangle_count()),(3,1));
