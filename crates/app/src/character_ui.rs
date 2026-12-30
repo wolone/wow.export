@@ -13,9 +13,9 @@ use wow_export_core::{
     character_skin::SkinLayer,
     customization::{
         CharacterItemSelection, NpcBinding, NpcEquipmentPlan, active_direct_materials,
-        active_skin_layers, character_equipment_plan, character_items, hidden_groups,
-        hidden_groups_on_base, load_options, npc_appearance, npc_equipment_models_from,
-        npc_equipment_plan, npc_equipment_rules_from, npc_equipment_skin_layers,
+        active_skin_layers, character_equipment_plan, character_items, hidden_groups_on_base,
+        load_options, npc_appearance, npc_equipment_models_from, npc_equipment_plan,
+        npc_equipment_rules_from, npc_equipment_skin_layers,
     },
     model::{M2, Mesh, Rig, attachment_points},
 };
@@ -83,22 +83,8 @@ fn build_appearance_preview(
     Ok((preview, Arc::new(generated)))
 }
 
-/// Apply the creature's saved character appearance at inspection time.
-pub(super) fn apply_npc_appearance(
-    asset: &mut Asset,
-    context: &TableContext<'_>,
-    display: u32,
-    model_id: u32,
-    resource_ids: &[u32],
-) -> io::Result<()> {
-    let appearance = npc_appearance(display, model_id, |table, fields| {
-        read_table(context, table, fields)
-    })?;
-    let Some(model) = asset.model.as_ref() else {
-        return Ok(());
-    };
-    let default_hidden: BTreeSet<_> = model
-        .mesh
+fn default_character_hidden(model: &Mesh) -> BTreeSet<usize> {
+    model
         .primitives
         .iter()
         .enumerate()
@@ -113,7 +99,24 @@ pub(super) fn apply_npc_appearance(
             let default = id == 0 || id % 100 == 1 || id / 100 == 32;
             (!default || matches!(id / 100, 17 | 35)).then_some(index)
         })
-        .collect();
+        .collect()
+}
+
+/// Apply the creature's saved character appearance at inspection time.
+pub(super) fn apply_npc_appearance(
+    asset: &mut Asset,
+    context: &TableContext<'_>,
+    display: u32,
+    model_id: u32,
+    resource_ids: &[u32],
+) -> io::Result<()> {
+    let appearance = npc_appearance(display, model_id, |table, fields| {
+        read_table(context, table, fields)
+    })?;
+    let Some(model) = asset.model.as_ref() else {
+        return Ok(());
+    };
+    let default_hidden = default_character_hidden(&model.mesh);
     let hidden = Arc::new(hidden_groups_on_base(
         model.mesh.primitives.iter().map(|p| &p.name),
         appearance.geosets,
@@ -656,11 +659,20 @@ impl SourceView {
                 match result {
                     Ok(options) => {
                         view.character_options = options;
-                        view.character_choices.clear();
+                        let previous = std::mem::take(&mut view.character_choices);
+                        view.character_choices = view
+                            .character_options
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, option)| !option.choices.is_empty())
+                            .map(|(i, _)| (i, 0))
+                            .collect();
                         view.character_page = 0;
                         if view.character_options.is_empty() {
                             view.error =
                                 Some("No customization options available for this model".into());
+                        } else {
+                            view.apply_character_selection(previous, cx);
                         }
                     }
                     Err(e) => view.error = Some(e.to_string()),
@@ -687,14 +699,22 @@ impl SourceView {
             .skip(previous.map_or(0, |i| i + 1))
             .find(|(_, choice)| choice.supported())
             .map(|(i, _)| i);
-        let reapply = !self.player_equipped.is_empty();
-        if reapply {
-            self.restore_equipment_base(false, cx);
-        }
         if let Some(next) = next {
             self.character_choices.insert(index, next);
         } else {
             self.character_choices.remove(&index);
+        }
+        self.apply_character_selection(previous_choices, cx);
+    }
+
+    fn apply_character_selection(
+        &mut self,
+        previous_choices: BTreeMap<usize, usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let reapply = !self.player_equipped.is_empty();
+        if reapply {
+            self.restore_equipment_base(false, cx);
         }
         let active: Vec<_> = self
             .character_choices
@@ -713,9 +733,15 @@ impl SourceView {
         let Some(model) = asset.model.as_mut() else {
             return;
         };
-        let hidden = Arc::new(hidden_groups(
+        let default_hidden = if self.character_choices.is_empty() {
+            BTreeSet::new()
+        } else {
+            default_character_hidden(&model.mesh)
+        };
+        let hidden = Arc::new(hidden_groups_on_base(
             model.mesh.primitives.iter().map(|p| &p.name),
             targets,
+            &default_hidden,
         ));
         let (yaw, zoom, pose, options) = (model.yaw, model.zoom, model.pose, model.options);
         if asset.character_direct == textures && asset.character_skin_layers == layers {

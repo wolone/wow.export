@@ -844,6 +844,9 @@ impl SourceView {
                         if auto_font {
                             view.register_font(&mut asset, cx);
                         }
+                        let auto_character = asset.npc_display.is_none()
+                            && asset.character_model.is_some()
+                            && asset.model.is_some();
                         let auto_equipment = asset.npc_display.is_some()
                             && asset.character_model.is_some()
                             && asset.model.is_some();
@@ -851,6 +854,8 @@ impl SourceView {
                         view.compact_preview = true;
                         if auto_equipment {
                             view.toggle_npc_equipment(cx);
+                        } else if auto_character {
+                            view.load_character_options(cx);
                         }
                     }
                     Err(error) => view.error = Some(error.to_string()),
@@ -3447,8 +3452,8 @@ fn verify_source(
                                     assert_eq!(entry.name,"Test Race / Male");assert_eq!(entry.character_model,Some(13));
                                     view.inspect_variant(42,None,entry.textures.clone(),entry.character_model.map(|model|(model,Some(entry.id))),None,_cx);
                                 }
-                                2=>{assert_eq!(view.inspected.as_ref().unwrap().model.as_ref().unwrap().mesh.primitives.len(),2);view.load_character_options(_cx);}
-                                3=>{assert_eq!(view.character_options[0].name,"Hair");view.cycle_character_choice(0,_cx);}
+                                2=>{assert_eq!(view.inspected.as_ref().unwrap().model.as_ref().unwrap().mesh.primitives.len(),2);assert!(!view.character_options.is_empty());assert_eq!(view.character_choices.get(&0),Some(&0));assert_eq!(*view.inspected.as_ref().unwrap().model.as_ref().unwrap().hidden,BTreeSet::from([1]));println!("CHARACTER DEFAULT OPTIONS SMOKE PASS: model automatically loads real default customization choices");}
+                                3=>{assert_eq!(view.character_options[0].name,"Hair");if direct_fixture {assert_eq!(view.character_choices.get(&1),Some(&0));view.cycle_character_choice(1,_cx);}}
                                 4=>{assert_eq!(*view.inspected.as_ref().unwrap().model.as_ref().unwrap().hidden,BTreeSet::from([1]));view.cycle_character_choice(0,_cx);}
                                 5=>{let asset=view.inspected.as_ref().unwrap();assert_eq!(*asset.model.as_ref().unwrap().hidden,BTreeSet::from([0]));if skin_fixture {assert_eq!(asset.generated_textures.len(),1);let (key,texture)=asset.generated_textures.iter().next().unwrap();assert_eq!(texture.texture_type,1);assert_eq!(asset.model.as_ref().unwrap().mesh.primitives[1].materials[0].texture_ids,[*key]);assert_eq!(wow_export_core::blp::Blp::parse(&texture.bytes).unwrap().decode(0,15).unwrap().as_raw(),&[100,20,10,255,100,20,10,255]);view.cycle_character_choice(1,_cx);}else if direct_fixture {assert!(asset.character_direct.is_empty());assert_eq!(asset.model.as_ref().unwrap().mesh.primitives[1].materials[0].texture_ids,[44]);assert_eq!(view.character_options[1].name,"Eyes");assert!(view.character_options[1].choices[0].supported());view.cycle_character_choice(1,_cx);}else{view.export_model(ModelFormat::Stl,Some(path.clone()),_cx);}}
                                 9 if player_equipment_fixture=>{let asset=view.inspected.as_ref().unwrap();assert_eq!(asset.character_race_entry,Some(15));assert!(asset.model.as_ref().unwrap().hidden.is_empty());view.open_player_item_picker(0,_cx);}

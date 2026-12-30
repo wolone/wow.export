@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | P0 | CASC 初始化与 DB2 | 本地/CDN 读取、Listfile 和 TACT 自动加载、目录/角色/Data 自动 DBD 与 manifest，手工覆盖与缓存 | 真实在线元数据与游戏版本验收（遵守授权原始数据边界） |
 | P0 | 资源浏览 | 原版源选择/图标导航、Data/Textures/Text/Fonts/Models/Maps 专用工作区及目录 | 未知文件识别、原始文件细节与真实视觉对比 |
-| P0 | Character / Creature / ItemSet | 角色/NPC/物品/套装/装饰目录、几何组/材质/皮肤合成、NPC 默认外观及装备、Characters 实际槽位物品挑选/替换/移除/外观切换和导出 | 角色默认选项、条件模型、真实复杂装备组合与视觉验收 |
+| P0 | Character / Creature / ItemSet | 角色/NPC/物品/套装/装饰目录、几何组/材质/皮肤合成、NPC 默认外观及装备、Characters 实际槽位物品挑选/替换/移除/外观切换和导出 | 条件模型、真实复杂装备组合与视觉验收 |
 | P1 | Zones | Area/UiMap 目录、资料片筛选、相位切换、底图与叠加层透明拼接及原尺寸 PNG | 批量导出、真实客户端数据与截图验收 |
 | P1 | Blender | OBJ、glTF、GLB、STL 和放置 CSV 等输出 | Blender addon 安装/检测/导入工作流，真实 Blender 和 UE 场景验证 |
 | P1 | Audio / Video / Fonts / Text | 资源签名和本地系统查看器、RAW；Text 等宽分页、Fonts 实际字形与进程内预览 | 应用内音视频播放、VP9 AVI 解码、完整字体输入法与字体覆盖、真实资源验收（不下载未授权音乐） |
@@ -87,3 +87,5 @@
 - 角色型 NPC 默认装备：选中真实种族性别身体模型时自动恢复固定外观并启用所有实际装备槽，清单默认勾选，不需要额外点击应用；普通 NPC 路径保留。90 项测试、Clippy、28/25/24资源 GPUI 自动装备验收与20/8普通NPC、18角色皮肤回归通过。
 
 - Characters 角色装备：保留 ChrRaceXChrModel 的具体角色身份，真实 ItemSparse 名称/品质/InventoryType、ItemModifiedAppearance 修饰符、ItemAppearance/Display，支持15个装备槽位、物品搜索与分页、替换/移除/清空/切换外观，复用装备关系、骨骼、材质、皮肤叠层、头盔规则与模型导出。91 项测试（1项实时联网忽略）、Clippy、24资源 GPUI 验收实际头盔选择、默认及替换模型46/48、GLB、自定义选项变化后仍装备且无重复顶点、移除恢复选定外观；16/18角色和28/20NPC回归通过。真实客户端、全种族复杂装备和其余条件模型尚待验收。
+
+- Characters 默认自定义选项：选择实际人物模型时自动加载 DB2 选项并激活每项首个选择，复用原版默认 geoset 规则及材质/皮肤流程；手动调整或清空与既有装备保持一致。91 个测试、Clippy 及五类 GPUI 合成回归通过（角色装备、材质、皮肤、基础选项、NPC 装备皮肤）。
