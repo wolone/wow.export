@@ -1,8 +1,103 @@
-//! Apply a user-selected DBD to the inspected legacy DBC.
+//! Shared typed preview for automatic and manually selected DBC/DB2 definitions.
 use crate::{SourceView, assets::DataPreview};
 use gpui::{AppContext, Context, PathPromptOptions};
-use std::{io::Read, path::PathBuf, sync::Arc};
+use std::{
+    io::{self, Read},
+    path::{Path, PathBuf},
+    sync::{Arc, atomic::AtomicBool},
+};
 use wow_export_core::{dbd::Schema, table_data::Dbc, wdc::Wdc};
+
+pub(super) fn is_table(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"WDBC")
+        || matches!(
+            bytes.get(..4),
+            Some(b"WDC2" | b"WDC3" | b"WDC4" | b"WDC5" | b"1SLC")
+        )
+}
+
+fn typed_preview(
+    bytes: &[u8],
+    select: impl FnOnce(Option<u32>) -> io::Result<Schema>,
+) -> io::Result<(Arc<Schema>, DataPreview)> {
+    let (schema, preview) = if bytes.starts_with(b"WDBC") {
+        let schema = select(None)?;
+        let table = Dbc::parse(bytes)?;
+        let mut preview = format!(
+            "Typed DBC: {} records | {}",
+            table.record_count,
+            schema
+                .fields
+                .iter()
+                .take(8)
+                .map(|f| f.name.as_str())
+                .collect::<Vec<_>>()
+                .join("; ")
+        );
+        for i in 0..table.record_count.min(6) {
+            let row = schema.dbc_row(&table, i)?;
+            preview.push_str(&format!("\n{i}: {:?}", &row[..row.len().min(8)]));
+        }
+        (schema, preview)
+    } else {
+        let table = Wdc::parse(bytes)?;
+        let schema = select(Some(table.layout_hash))?;
+        let mut preview = format!(
+            "Typed WDC{}: {} records, {} encrypted skipped | {}",
+            table.version,
+            table.record_count,
+            table.skipped_encrypted,
+            schema
+                .fields
+                .iter()
+                .take(8)
+                .map(|f| f.name.as_str())
+                .collect::<Vec<_>>()
+                .join("; ")
+        );
+        for (id, row) in table.typed_preview(&schema, 6)? {
+            preview.push_str(&format!("\n{id}: {:?}", &row[..row.len().min(8)]));
+        }
+        (schema, preview)
+    };
+    Ok((
+        Arc::new(schema),
+        DataPreview {
+            content: preview,
+            csv: true,
+            text: false,
+        },
+    ))
+}
+
+pub(super) fn automatic_preview(
+    asset: &mut crate::assets::Asset,
+    build: Option<&str>,
+    dir: Option<&Path>,
+    cache: Option<&Path>,
+    cancel: &AtomicBool,
+) {
+    if !is_table(&asset.bytes) {
+        return;
+    }
+    match typed_preview(&asset.bytes, |layout| {
+        crate::schema_source::load_for_asset(
+            asset.id,
+            asset.display_name.as_deref(),
+            build,
+            layout,
+            dir,
+            cache,
+            cancel,
+        )
+    }) {
+        Ok((schema, data)) => {
+            asset.schema = Some(schema);
+            asset.data = Some(data);
+        }
+        Err(error) => asset.preview_error = Some(format!("Automatic DBD unavailable: {error}")),
+    }
+}
 
 impl SourceView {
     pub(super) fn import_dbd(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
@@ -12,12 +107,7 @@ impl SourceView {
         let Some(asset) = self.inspected.as_ref() else {
             return;
         };
-        if !asset.bytes.starts_with(b"WDBC")
-            && !matches!(
-                asset.bytes.get(..4),
-                Some(b"WDC2" | b"WDC3" | b"WDC4" | b"WDC5" | b"1SLC")
-            )
-        {
+        if !is_table(&asset.bytes) {
             return;
         }
         let bytes = asset.bytes.clone();
@@ -54,56 +144,10 @@ impl SourceView {
                         std::fs::File::open(path)?
                             .take(4 * 1024 * 1024 + 1)
                             .read_to_string(&mut text)?;
-                        let (schema, preview) = if bytes.starts_with(b"WDBC") {
-                            let schema = Schema::select(&text, build.as_deref(), None)?;
-                            let table = Dbc::parse(&bytes)?;
-                            let mut preview = format!(
-                                "Typed DBC: {} records | {}",
-                                table.record_count,
-                                schema
-                                    .fields
-                                    .iter()
-                                    .take(8)
-                                    .map(|f| f.name.as_str())
-                                    .collect::<Vec<_>>()
-                                    .join("; ")
-                            );
-                            for i in 0..table.record_count.min(6) {
-                                let row = schema.dbc_row(&table, i)?;
-                                preview.push_str(&format!("\n{i}: {:?}", &row[..row.len().min(8)]));
-                            }
-                            (schema, preview)
-                        } else {
-                            let table = Wdc::parse(&bytes)?;
-                            let schema =
-                                Schema::select(&text, build.as_deref(), Some(table.layout_hash))?;
-                            let mut preview = format!(
-                                "Typed WDC{}: {} records, {} encrypted skipped | {}",
-                                table.version,
-                                table.record_count,
-                                table.skipped_encrypted,
-                                schema
-                                    .fields
-                                    .iter()
-                                    .take(8)
-                                    .map(|f| f.name.as_str())
-                                    .collect::<Vec<_>>()
-                                    .join("; ")
-                            );
-                            for (id, row) in table.typed_preview(&schema, 6)? {
-                                preview
-                                    .push_str(&format!("\n{id}: {:?}", &row[..row.len().min(8)]));
-                            }
-                            (schema, preview)
-                        };
-                        Ok::<_, std::io::Error>(Some((
-                            Arc::new(schema),
-                            DataPreview {
-                                content: preview,
-                                csv: true,
-                                text: false,
-                            },
-                        )))
+                        typed_preview(&bytes, |layout| {
+                            Schema::select(&text, build.as_deref(), layout)
+                        })
+                        .map(Some)
                     })
                     .await
                     .map_err(|e| e.to_string()),
@@ -116,7 +160,8 @@ impl SourceView {
                     Ok(Some((schema, data))) => {
                         if let Some(asset) = view.inspected.as_mut() {
                             asset.schema = Some(schema);
-                            asset.data = Some(data)
+                            asset.data = Some(data);
+                            asset.preview_error = None;
                         }
                     }
                     Ok(None) => {}

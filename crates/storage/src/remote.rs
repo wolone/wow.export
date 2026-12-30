@@ -344,8 +344,30 @@ pub fn download_dbd(table: &str, cancel: &AtomicBool, max_bytes: usize) -> io::R
         ),
         format!("https://www.kruithne.net/wow.export/data/dbd/?def={table}"),
     ];
+    download_dbd_metadata(sources, cancel, max_bytes)
+}
+
+/// Public mapping of DB2 FileDataIDs to their canonical definition names.
+pub fn download_dbd_manifest(cancel: &AtomicBool, max_bytes: usize) -> io::Result<Vec<u8>> {
+    download_dbd_metadata(
+        [
+            String::from(
+                "https://raw.githubusercontent.com/wowdev/WoWDBDefs/refs/heads/master/manifest.json",
+            ),
+            String::from("https://www.kruithne.net/wow.export/data/dbd"),
+        ],
+        cancel,
+        max_bytes,
+    )
+}
+
+fn download_dbd_metadata(
+    sources: [String; 2],
+    cancel: &AtomicBool,
+    max_bytes: usize,
+) -> io::Result<Vec<u8>> {
     let agent = https_agent();
-    let mut last = io::Error::other("DBD unavailable");
+    let mut last = io::Error::other("DBD metadata unavailable");
     for url in sources {
         if cancel.load(Ordering::Relaxed) {
             return Err(io::Error::new(

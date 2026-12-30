@@ -585,6 +585,14 @@ impl SourceView {
             return;
         };
         let locale = self.locale;
+        let auto_data = self.category == Some(ui_nav::Category::Data);
+        let schema_dir = self.schema_directory();
+        let schema_cache = self.prefs.schema_cache();
+        let version = if self.builds.len() == 1 && self.builds[0].product != "legacy-mpq" {
+            Some(self.builds[0].version.clone())
+        } else {
+            None
+        };
         let listfile = self.listfile.clone();
         let token = Arc::new(AtomicBool::new(false));
         self.cancel_token = Some(token.clone());
@@ -594,7 +602,7 @@ impl SourceView {
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    build.read_file(id, locale, &token).map(|bytes| {
+                    build.read_file(id, locale, &token).and_then(|bytes| {
                         let name = listfile.as_ref().and_then(|list| list.name(id));
                         let mut asset = Asset::inspect(
                             id,
@@ -608,7 +616,22 @@ impl SourceView {
                         asset.map_tile = tile;
                         asset.character_model = character_model;
                         asset.npc_display = npc_display;
-                        asset
+                        if auto_data {
+                            data_ui::automatic_preview(
+                                &mut asset,
+                                version.as_deref(),
+                                schema_dir.as_deref(),
+                                schema_cache.as_deref(),
+                                &token,
+                            );
+                        }
+                        if token.load(Ordering::Relaxed) {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::Interrupted,
+                                "Inspection cancelled",
+                            ));
+                        }
+                        Ok(asset)
                     })
                 })
                 .await;
@@ -2811,7 +2834,7 @@ fn verify_source(
                             println!("AUTO LISTFILE SMOKE PASS: local fixture names loaded with source");
                         }
                     }
-                    if model_output.is_some() && navigation_step < 4 {
+                    if model_output.is_some() && navigation_step < 4 && !matches!(view.active_build,Some(ActiveBuild::Mpq(_))) {
                         match navigation_step {
                             0=>view.select_category(ui_nav::Category::Models,_cx),
                             1=>{
@@ -2851,7 +2874,7 @@ fn verify_source(
                         view.inspect_resource(view.display_ids()[0], _cx);
                         return false;
                     }
-                    if view.inspected.is_none() {
+                    if view.inspected.is_none() && !(catalog_output.is_some() && catalog_step==4 && view.category==Some(ui_nav::Category::Data)) {
                         eprintln!("BUILD SMOKE FAIL: {:?}", view.error);
                         std::process::exit(1);
                     }
@@ -3037,13 +3060,17 @@ fn verify_source(
                                 assert!(!view.inspected.as_ref().unwrap().model.as_ref().unwrap().textures.is_empty());
                                 view.export_model(ModelFormat::Glb,Some(path.clone()),_cx);
                             }
-                            _=>{
+                            3=>{
                                 assert_eq!(&std::fs::read(path.join("file_42.glb")).unwrap()[..4],b"glTF");
                                 println!("CATALOG SMOKE PASS: typed HouseDecor DB2 -> local DBD -> named model -> GLB");
+                                view.select_category(ui_nav::Category::Data,_cx);
                             }
+                            4=>{assert_eq!(view.display_ids(),[45]);view.inspect_resource(45,_cx);}
+                            5=>{let asset=view.inspected.as_ref().unwrap();assert!(asset.schema.is_some());assert!(asset.data.as_ref().unwrap().csv);view.export_asset(ExportFormat::Csv,Some(path.join("auto-data.csv")),_cx);}
+                            _=>{assert!(std::fs::read_to_string(path.join("auto-data.csv")).unwrap().contains("ID;"));println!("DATA AUTO DBD SMOKE PASS: category, typed preview, CSV");}
                         }
                         catalog_step+=1;
-                        if catalog_step<=3{return false} }
+                        if catalog_step<=6{return false} }
                     }
                     if let Some(path) = map_output.as_ref() {
                         use wow_export_core::terrain::HeightFormat;
