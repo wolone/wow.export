@@ -3725,6 +3725,22 @@ fn verify_source(
                                 assert!(dir.join("adt_2_3_LiquidInformation.json").is_file());
                                 assert!(dir.join("adt_2_3_ModelPlacementInformation.csv").is_file());
                                 assert!(dir.join("models/file_48.obj").is_file());
+                                if view.installation.as_ref().is_some_and(|p|p.join("scene-wmo.fixture").is_file()){
+                                    let csv=std::fs::read_to_string(dir.join("adt_2_3_ModelPlacementInformation.csv")).unwrap();
+                                    let lines:Vec<_>=csv.lines().collect();
+                                    assert_eq!(lines.len(),4);
+                                    assert!(lines[1].contains("models/file_48.obj") && lines[1].contains(";m2;48;"));
+                                    assert!(lines[2].starts_with("models/wmo_50_sets_0/file_50.obj;")&&lines[2].ends_with(";wmo;50;0;First"));
+                                    assert!(lines[3].starts_with("models/wmo_50_sets_1/file_50.obj;")&&lines[3].ends_with(";wmo;50;1;Second"));
+                                    for (set,count) in [(0,2),(1,3)]{
+                                        let base=dir.join(format!("models/wmo_50_sets_{set}"));
+                                        assert!(base.join("file_50.obj").is_file());
+                                        assert!(base.join("models/file_48.obj").is_file());
+                                        let child_csv=std::fs::read_to_string(base.join("file_50_ModelPlacementInformation.csv")).unwrap();
+                                        assert_eq!(child_csv.lines().count(),count);
+                                    }
+                                    println!("ADT WMO SCENE SMOKE PASS: named M2/WMO, original set names, distinct nested child layouts and default set");
+                                }
                                 let atlas=image::open(dir.join("tex_adt_2_3.png")).unwrap().to_rgba8();
                                 assert_eq!(atlas.dimensions(),(1024,1024));
                                 assert_eq!(atlas.get_pixel(66,1).0,[230,20,10,255]);

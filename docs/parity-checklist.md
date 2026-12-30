@@ -103,3 +103,5 @@
 - WMO 小地图：实际 MOHD 内部 ID、MOGI 边界及 WMOMinimapTexture DB2 的 GroupNum/BlockX/BlockY/FileDataID，复用原版 2 px/单位、256 px 分块、Y 轴翻转、低层先合成及裁剪块左下锚定；限制画布和块数量，部分缺失保留其他有效块。Maps 显示小地图，无数据回退 3D，Models 提供 WMO 导出及附属组/角色装备控件；原分辨率 PNG + 世界坐标/原始 MODF JSON。98 个测试、Clippy、9 资源 GPUI 512px 精确合成和 PNG/JSON 验收，6/24 资源回归通过。遭遇标记、非整数像素亚像素细节及真实客户端仍待验收。
 
 - ADT 原版 RAW 分块：按 MAID FileDataID 优先、实际 Listfile 命名回退解析地形 root、TEX0、OBJ0、OBJ1、LOD；MPHD 中明确存在的 LGT/OCC/FOGS/MPV/TEX/WDL/PD4 与 WDT 本体仅导出一次，按安全文件名原字节保存，不需要先解析网格，遵守禁止覆盖。99 个测试、Clippy、13 资源 GPUI 验证第二瓦片命名回退、12 个 RAW 文件逐字节相等，并通过原 8 资源场景/高度/液体回归。真实客户端仍待验收。
+
+- ADT 场景子模型：通过实际名称资源（MDX 名称回退 M2）或 FileDataID 解析 M2/WMO，按每个 WMO 选择的 doodad set 序列建立独立嵌套场景目录，包含原版默认组0及指定组；父级 CSV 写入真实 DoodadSetIndexes/DoodadSetNames 和相对 OBJ 路径，子 WMO CSV 及自身子模型与材质可供 Blender 递归导入。99 个测试、Clippy、10 资源 GPUI 验证旧名称和两个不同组的嵌套布局；13 资源 RAW/地形场景回归通过。真实 Blender 导入仍待验收。

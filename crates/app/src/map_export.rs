@@ -2,7 +2,8 @@
 use crate::{
     assets::write_atomic,
     model_export::{ModelFormat, export_model},
-    model_preview::ModelPreview,
+    sources::ActiveBuild,
+    wmo_ui,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -13,11 +14,16 @@ use std::{
 use wow_export_core::{
     blp::{Blp, write_png},
     mesh_export::write_obj,
+    model::{
+        Wmo,
+        doodads::{Doodads, Reference},
+    },
     terrain::{HeightFormat, Terrain, Tile},
     terrain_liquid::liquids,
     terrain_scene::{placements, write_placements},
     terrain_texture::TerrainTextures,
 };
+use wow_export_storage::listfile::Listfile;
 
 #[derive(Clone, Copy)]
 pub struct MapTile {
@@ -186,14 +192,26 @@ pub fn export_raw_tiles(
     Ok((completed, missing))
 }
 
+pub struct MapSource<'a> {
+    pub build: &'a ActiveBuild,
+    pub list: Option<&'a Listfile>,
+    pub locale: u32,
+    pub cancel: &'a AtomicBool,
+}
 pub fn export_tiles(
     directory: &Path,
     tiles: &[MapTile],
     format: MapExport,
     overwrite: bool,
-    cancel: &AtomicBool,
-    mut read: impl FnMut(u32) -> io::Result<Vec<u8>>,
+    source: MapSource<'_>,
 ) -> io::Result<(usize, usize)> {
+    let MapSource {
+        build,
+        list,
+        locale,
+        cancel,
+    } = source;
+    let mut read = |id| build.read_file(id, locale, cancel);
     let check = || {
         if cancel.load(Ordering::Relaxed) {
             Err(io::Error::new(
@@ -300,56 +318,143 @@ pub fn export_tiles(
             )?;
         }
         if tile.obj0_adt != 0 {
-            let objects = placements(&read(tile.obj0_adt)?)?;
-            let mut exported = BTreeSet::new();
-            let mut failed = BTreeSet::new();
+            let mut objects = placements(&read(tile.obj0_adt)?)?;
             let models = folder.join("models");
             std::fs::create_dir_all(&models)?;
-            for p in &objects {
+            // A WMO used with different doodad sets needs an independent child
+            // scene directory, otherwise a later placement overwrites its CSV.
+            let mut exported = BTreeMap::<(u32, bool, Vec<u16>), Option<(String, String)>>::new();
+            let mut rows = Vec::new();
+            for (index, p) in objects.iter_mut().enumerate() {
                 check()?;
-                if p.id == 0 || exported.contains(&p.id) || failed.contains(&p.id) {
+                if let Some(name) = p.name.as_mut() {
+                    if !p.wmo && name.to_ascii_lowercase().ends_with(".mdx") {
+                        name.truncate(name.len() - 4);
+                        name.push_str(".m2");
+                    }
+                    p.id = build.resolve_name(name, list).unwrap_or(0);
+                }
+                if p.id == 0 {
+                    missing += 1;
                     continue;
                 }
-                let result = read(p.id)
-                    .and_then(|bytes| ModelPreview::load(&bytes, &mut read))
-                    .and_then(|model| {
-                        export_model(
-                            &models,
-                            p.id,
-                            &model.mesh,
-                            ModelFormat::Obj,
-                            overwrite,
-                            cancel,
-                            &mut read,
-                        )
-                    });
-                match result {
-                    Ok(report) => {
-                        missing += report.missing_textures;
-                        exported.insert(p.id);
-                    }
-                    Err(_) => {
-                        failed.insert(p.id);
-                    }
+                let mut mask = p.doodad_sets.clone();
+                if p.wmo {
+                    mask.push(0);
+                    mask.sort_unstable();
+                    mask.dedup();
+                } else {
+                    mask.clear();
+                }
+                let key = (p.id, p.wmo, p.doodad_sets.clone());
+                let path = exported.entry(key).or_insert_with(|| {
+                    let result = (|| -> io::Result<(String, String)> {
+                        let name = p
+                            .name
+                            .as_deref()
+                            .or_else(|| list.and_then(|l| l.name(p.id)));
+                        if p.wmo {
+                            let bytes = read(p.id)?;
+                            let mesh = if let Ok(wmo) = Wmo::parse(&bytes) {
+                                wmo.mesh(&mut read)?
+                            } else {
+                                wow_export_core::model::legacy_mesh(
+                                    &bytes,
+                                    name.ok_or_else(|| io::Error::other("WMO name unavailable"))?,
+                                    |name| build.resolve_name(name, list),
+                                    &mut read,
+                                )?
+                                .0
+                            };
+                            let data = Doodads::parse(&bytes)?;
+                            let suffix = p
+                                .doodad_sets
+                                .iter()
+                                .map(u16::to_string)
+                                .collect::<Vec<_>>()
+                                .join("_");
+                            let sub = format!("wmo_{}_sets_{suffix}", p.id);
+                            let dir = models.join(&sub);
+                            std::fs::create_dir_all(&dir)?;
+                            let names = data
+                                .as_ref()
+                                .map(|data| {
+                                    p.doodad_sets
+                                        .iter()
+                                        .map(|&i| {
+                                            data.sets
+                                                .get(usize::from(i))
+                                                .map_or("", |s| s.name.as_str())
+                                        })
+                                        .collect::<Vec<_>>()
+                                        .join(",")
+                                })
+                                .unwrap_or_default();
+                            if let Some(data) = data {
+                                let selected = mask
+                                    .iter()
+                                    .map(|&i| usize::from(i))
+                                    .filter(|&i| i < data.sets.len())
+                                    .collect::<BTreeSet<_>>();
+                                let (_, _, _, skipped, textures) = wmo_ui::export_scene(
+                                    &dir, p.id, &mesh, &data, &selected, build, list, locale,
+                                    overwrite, cancel,
+                                )?;
+                                missing += skipped + textures;
+                            } else {
+                                missing += export_model(
+                                    &dir,
+                                    p.id,
+                                    &mesh,
+                                    ModelFormat::Obj,
+                                    overwrite,
+                                    cancel,
+                                    &mut read,
+                                )?
+                                .missing_textures;
+                            }
+                            Ok((format!("models/{sub}/file_{}.obj", p.id), names))
+                        } else {
+                            let reference = p.name.as_ref().map_or(Reference::File(p.id), |name| {
+                                Reference::Name(name.clone())
+                            });
+                            let mesh =
+                                wmo_ui::load_doodad(p.id, &reference, build, list, locale, cancel)?;
+                            missing += export_model(
+                                &models,
+                                p.id,
+                                &mesh,
+                                ModelFormat::Obj,
+                                overwrite,
+                                cancel,
+                                &mut read,
+                            )?
+                            .missing_textures;
+                            Ok((format!("models/file_{}.obj", p.id), String::new()))
+                        }
+                    })();
+                    result.ok()
+                });
+                if let Some((path, names)) = path {
+                    rows.push((index, path.clone(), names.clone()));
+                } else {
+                    missing += 1;
                 }
             }
-            let rows: Vec<_> = objects
-                .iter()
-                .filter_map(|p| {
-                    if exported.contains(&p.id) {
-                        Some((p, format!("models/file_{}.obj", p.id)))
-                    } else {
-                        missing += 1;
-                        None
-                    }
-                })
-                .collect();
+            check()?;
             if !rows.is_empty() {
                 write_atomic(
                     &folder.join(format!("{stem}_ModelPlacementInformation.csv")),
                     overwrite,
                     cancel,
-                    |f| write_placements(rows.iter().map(|(p, path)| (*p, path.as_str(), "")), f),
+                    |f| {
+                        write_placements(
+                            rows.iter().map(|(index, path, names)| {
+                                (&objects[*index], path.as_str(), names.as_str())
+                            }),
+                            f,
+                        )
+                    },
                 )?;
             }
         }

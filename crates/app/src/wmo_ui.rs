@@ -31,7 +31,7 @@ fn resolve_reference(
         Reference::Name(name) => build.resolve_name(name, list),
     }
 }
-fn load_doodad(
+pub(super) fn load_doodad(
     file: u32,
     reference: &Reference,
     build: &ActiveBuild,
@@ -353,7 +353,7 @@ impl SourceView {
 // Export a separate root mesh and one OBJ/MTL per unique child, then write
 // original native placement transforms for successful child exports only.
 #[allow(clippy::too_many_arguments)]
-fn export_scene(
+pub(super) fn export_scene(
     directory: &Path,
     id: u32,
     base: &Mesh,

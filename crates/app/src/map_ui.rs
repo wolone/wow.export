@@ -292,6 +292,7 @@ impl SourceView {
             cx.notify();
             return;
         }
+        let list = self.listfile.clone();
         let raw_name = tiles.first().and_then(|entry| {
             self.map_entries
                 .as_ref()
@@ -348,8 +349,12 @@ impl SourceView {
                                 &tiles,
                                 format,
                                 overwrite,
-                                &token,
-                                |id| build.read_file(id, locale, &token),
+                                map_export::MapSource {
+                                    build: &build,
+                                    list: list.as_deref(),
+                                    locale,
+                                    cancel: &token,
+                                },
                             )
                         }
                         .map(Some)
