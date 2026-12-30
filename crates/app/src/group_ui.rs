@@ -38,12 +38,9 @@ impl SourceView {
                     .flex()
                     .gap_2()
                     .flex_wrap()
-                    .child(format!(
-                        "Groups: {}/{} visible | {}/{}",
-                        count - model.hidden.len(),
-                        count,
-                        page + 1,
-                        pages
+                    .child(self.fmt(
+                        "Groups: {0}/{1} visible | {2}/{3}",
+                        &[&(count - model.hidden.len()), &count, &(page + 1), &pages],
                     ))
                     .child(
                         div()
@@ -84,15 +81,17 @@ impl SourceView {
                             .text_sm()
                             .px_1()
                             .bg(rgb(0x343c46))
-                            .child(format!(
-                                "{} {} ({} triangles)",
-                                if model.hidden.contains(&index) {
-                                    "[ ]"
-                                } else {
-                                    "[x]"
-                                },
-                                p.name,
-                                p.indices.len() / 3
+                            .child(self.fmt(
+                                "{0} {1} ({2} triangles)",
+                                &[
+                                    &if model.hidden.contains(&index) {
+                                        "[ ]"
+                                    } else {
+                                        "[x]"
+                                    },
+                                    &p.name,
+                                    &(p.indices.len() / 3),
+                                ],
                             ))
                             .on_click(cx.listener(move |v, _, _, cx| v.toggle_group(index, cx)))
                     }),

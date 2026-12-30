@@ -257,13 +257,16 @@ impl SourceView {
                         .flex()
                         .flex_wrap()
                         .gap_2()
-                        .child(format!(
-                            "{}: {count}/{} entries | {} missing links | {}/{}",
-                            self.t(kind.title()),
-                            catalog.entries.len(),
-                            catalog.missing_links,
-                            page + 1,
-                            pages
+                        .child(self.fmt(
+                            "{0}: {1}/{2} entries | {3} missing links | {4}/{5}",
+                            &[
+                                &self.t(kind.title()),
+                                &count,
+                                &catalog.entries.len(),
+                                &catalog.missing_links,
+                                &(page + 1),
+                                &pages,
+                            ],
                         ))
                         .child(
                             div()
@@ -314,7 +317,7 @@ impl SourceView {
                     div()
                         .text_sm()
                         .text_color(rgb(0xefab85))
-                        .child(warning.clone()),
+                        .child(self.t(warning).to_owned()),
                 );
             }
             panel = panel.children(
@@ -326,19 +329,23 @@ impl SourceView {
                     .take(5)
                     .enumerate()
                     .map(|(i, entry)| {
-                        let mut row = div().flex().flex_wrap().gap_1().child(format!(
-                            "{} [{}] display {} | {} models / {} textures",
-                            entry.name,
-                            entry.id,
-                            entry.display_id,
-                            entry.models.len(),
-                            entry.textures.iter().filter(|&&id| id != 0).count()
+                        let mut row = div().flex().flex_wrap().gap_1().child(self.fmt(
+                            "{0} [{1}] display {2} | {3} models / {4} textures",
+                            &[
+                                &entry.name,
+                                &entry.id,
+                                &entry.display_id,
+                                &entry.models.len(),
+                                &entry.textures.iter().filter(|&&id| id != 0).count(),
+                            ],
                         ));
                         if !entry.item_members.is_empty() {
-                            row = row.child(format!(
-                                "{} member items: {:?}",
-                                entry.item_members.len(),
-                                entry.item_members
+                            row = row.child(self.fmt(
+                                "{0} member items: {1}",
+                                &[
+                                    &entry.item_members.len(),
+                                    &format!("{:?}", entry.item_members),
+                                ],
                             ));
                         }
                         for (j, &id) in entry.models.iter().take(8).enumerate() {
@@ -355,7 +362,7 @@ impl SourceView {
                                     .px_1()
                                     .bg(rgb(0x315e86))
                                     .cursor_pointer()
-                                    .child(format!("Model {id}"))
+                                    .child(self.fmt("Model {0}", &[&id]))
                                     .on_click(cx.listener(move |view, _, _, cx| {
                                         view.inspect_variant(
                                             id,
@@ -381,7 +388,7 @@ impl SourceView {
                                     .px_1()
                                     .bg(rgb(0x343c46))
                                     .cursor_pointer()
-                                    .child(format!("Texture {id}"))
+                                    .child(self.fmt("Texture {0}", &[&id]))
                                     .on_click(cx.listener(move |view, _, _, cx| {
                                         view.inspect_resource(id, cx)
                                     })),

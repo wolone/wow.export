@@ -86,9 +86,9 @@ struct SourceView {
     inspected: Option<Asset>,
     retired_images: Vec<Arc<RenderImage>>,
     media_temp: Vec<tempfile::TempPath>,
-    export_status: Option<String>,
+    export_status: Option<i18n::Notice>,
     selected: BTreeSet<u32>,
-    batch_status: Option<String>,
+    batch_status: Option<i18n::Notice>,
     batch_running: bool,
     animation_playing: bool,
     animation_task: Option<gpui::Task<()>>,
@@ -111,6 +111,10 @@ struct SourceView {
 impl SourceView {
     fn t<'a>(&self, text: &'a str) -> &'a str {
         self.prefs.language.text(text)
+    }
+
+    fn fmt(&self, message: &str, args: &[&dyn std::fmt::Display]) -> String {
+        self.prefs.language.format(message, args)
     }
 
     fn set_ui_language(&mut self, language: i18n::Language, cx: &mut Context<Self>) {
@@ -928,11 +932,7 @@ impl SourceView {
                 view.cancel_token = None;
                 match result {
                     Ok(Some(report)) => {
-                        view.export_status = Some(format!(
-                            "Exported {} | Missing textures: {} | Missing/unsupported animation tracks: {}",
-                            report.path.display(),
-                            report.missing_textures, report.missing_animation_tracks
-                        ))
+                        view.export_status = Some(i18n::Notice::new("Exported {0} | Missing textures: {1} | Missing/unsupported animation tracks: {2}", &[&report.path.display(), &report.missing_textures, &report.missing_animation_tracks]))
                     }
                     Ok(None) => {}
                     Err(error) => view.error = Some(error),
@@ -952,14 +952,18 @@ impl SourceView {
             .when(model.mesh.primitives.len() > 1, |panel| {
                 panel.child(self.group_controls(model, cx))
             })
-            .child(div().text_sm().child(format!(
-                "{} joints | {} clips{}",
-                model.mesh.rig.bones.len(),
-                model.mesh.rig.clips.len(),
-                model.pose.map_or(String::new(), |(index, time)| format!(
-                    " | Clip {} @ {} ms",
-                    model.mesh.rig.clips[index].id, time
-                ))
+            .child(div().text_sm().child(self.fmt(
+                "{0} joints | {1} clips{2}",
+                &[
+                    &model.mesh.rig.bones.len(),
+                    &model.mesh.rig.clips.len(),
+                    &model.pose.map_or(String::new(), |(index, time)| {
+                        self.fmt(
+                            " | Clip {0} @ {1} ms",
+                            &[&model.mesh.rig.clips[index].id, &time],
+                        )
+                    }),
+                ],
             )))
             .when(!model.mesh.rig.clips.is_empty(), |panel| {
                 panel.child(
@@ -1025,16 +1029,18 @@ impl SourceView {
                         }),
                 )
             })
-            .child(div().text_sm().child(format!(
-                "Static mesh | {} vertices | {} triangles | {} groups{}",
-                model.mesh.vertices.len(),
-                model.mesh.triangle_count(),
-                model.mesh.primitives.len(),
-                if model.limited {
-                    " | Bounded preview"
-                } else {
-                    ""
-                }
+            .child(div().text_sm().child(self.fmt(
+                "Static mesh | {0} vertices | {1} triangles | {2} groups{3}",
+                &[
+                    &model.mesh.vertices.len(),
+                    &model.mesh.triangle_count(),
+                    &model.mesh.primitives.len(),
+                    &if model.limited {
+                        self.t(" | Bounded preview")
+                    } else {
+                        ""
+                    },
+                ],
             )))
             .child(
                 div().flex().flex_wrap().gap_1().children(
@@ -1182,7 +1188,8 @@ impl SourceView {
                 view.cancel_token = None;
                 match result {
                     Ok(Some(path)) => {
-                        view.export_status = Some(format!("Exported {}", path.display()))
+                        view.export_status =
+                            Some(i18n::Notice::new("Exported {0}", &[&path.display()]))
                     }
                     Ok(None) => {}
                     Err(error) => view.error = Some(error),
@@ -1264,14 +1271,16 @@ impl SourceView {
                 match result {
                     Ok(Some(report)) => {
                         view.selected = report.retry.into_iter().collect();
-                        view.batch_status = Some(format!(
-                            "Exported {} | Failed {} | Cancelled {}{}",
-                            report.written,
-                            report.failed,
-                            report.cancelled,
-                            report
-                                .first_failure
-                                .map_or(String::new(), |error| format!(" | {error}"))
+                        view.batch_status = Some(i18n::Notice::new(
+                            "Exported {0} | Failed {1} | Cancelled {2}{3}",
+                            &[
+                                &report.written,
+                                &report.failed,
+                                &report.cancelled,
+                                &report
+                                    .first_failure
+                                    .map_or(String::new(), |error| format!(" | {error}")),
+                            ],
                         ));
                     }
                     Ok(None) => {
@@ -1399,7 +1408,7 @@ impl SourceView {
                     ),
             )
             .when_some(self.batch_status.as_ref(), |panel, status| {
-                panel.child(div().text_sm().child(status.clone()))
+                panel.child(div().text_sm().child(status.render(self.prefs.language)))
             })
     }
 
@@ -1451,11 +1460,11 @@ impl SourceView {
                 directories: binary,
                 multiple: false,
                 prompt: Some(
-                    if binary {
+                    self.t(if binary {
                         "Open binary listfile folder"
                     } else {
                         "Open FileDataID;path text listfile"
-                    }
+                    })
                     .into(),
                 ),
             })
@@ -1614,19 +1623,19 @@ impl SourceView {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_sm().text_color(rgb(0x7dc9a2)).child(format!(
-                        "{} {} - {} decoded bytes",
-                        if matches!(self.active_build, Some(ActiveBuild::Mpq(_))) {
-                            "MPQ catalog index"
-                        } else {
-                            if asset.id == 0 {
+                    .child(div().text_sm().text_color(rgb(0x7dc9a2)).child(self.fmt(
+                        "{0} {1} - {2} decoded bytes",
+                        &[
+                            &self.t(if matches!(self.active_build, Some(ActiveBuild::Mpq(_))) {
+                                "MPQ catalog index"
+                            } else if asset.id == 0 {
                                 "Install catalog index"
                             } else {
                                 "Verified FileDataID"
-                            }
-                        },
-                        asset.id,
-                        asset.bytes.len()
+                            }),
+                            &asset.id,
+                            &asset.bytes.len(),
+                        ],
                     )))
                     .when_some(asset.display_name.as_ref(), |panel, name| {
                         panel.child(name.clone())
@@ -1636,7 +1645,7 @@ impl SourceView {
                             div()
                                 .text_sm()
                                 .text_color(rgb(0xefab85))
-                                .child(error.clone()),
+                                .child(self.t(error).to_owned()),
                         )
                     })
                     .child(
@@ -1821,7 +1830,7 @@ impl SourceView {
                             div()
                                 .text_sm()
                                 .text_color(rgb(0x7dc9a2))
-                                .child(status.clone()),
+                                .child(status.render(self.prefs.language)),
                         )
                     }),
             )
@@ -1925,10 +1934,9 @@ impl SourceView {
                         self.listfile.as_ref().map_or_else(
                             || self.t("No names loaded").to_owned(),
                             |listfile| {
-                                format!(
-                                    "{} names · {} skipped",
-                                    listfile.count(),
-                                    listfile.skipped()
+                                self.fmt(
+                                    "{0} names · {1} skipped",
+                                    &[&listfile.count(), &listfile.skipped()],
                                 )
                             },
                         ),
@@ -2112,13 +2120,19 @@ impl SourceView {
                                                 "[ ]"
                                             }),
                                     )
-                                    .child(format!(
-                                        "{} [{id}]  ·  Inspect",
-                                        self.listfile
-                                            .as_ref()
-                                            .and_then(|list| list.name(id))
-                                            .unwrap_or("Unnamed")
-                                    ))
+                                    .child(
+                                        self.fmt(
+                                            "{0} [{1}]  ·  Inspect",
+                                            &[
+                                                &self
+                                                    .listfile
+                                                    .as_ref()
+                                                    .and_then(|list| list.name(id))
+                                                    .unwrap_or(self.t("Unnamed")),
+                                                &id,
+                                            ],
+                                        ),
+                                    )
                             }),
                     ),
             )
@@ -2335,7 +2349,7 @@ impl Render for SourceView {
                                     .child(div().text_sm().child(
                                         self.tact_keys.as_ref().map_or_else(
                                             || self.t("No local keys").to_owned(),
-                                            |keys| format!("{} local keys", keys.count()),
+                                            |keys| self.fmt("{0} local keys", &[&keys.count()]),
                                         ),
                                     )),
                             )
@@ -2350,7 +2364,7 @@ impl Render for SourceView {
                                 .p_3()
                                 .bg(rgb(0x47282d))
                                 .rounded_md()
-                                .child(error.clone()),
+                                .child(self.t(error).to_owned()),
                         )
                     })
                     .when(self.active_build.is_none(), |panel| {
@@ -2549,13 +2563,13 @@ fn verify_source(
                             }
                             6 => {
                                 assert!(view.selected.contains(&42));
-                                assert!(view.batch_status.as_deref().unwrap().contains("Failed 1"));
+                                assert!(view.batch_status.as_ref().unwrap().render(i18n::Language::English).contains("Failed 1"));
                                 view.overwrite = true;
                                 view.export_batch(ExportFormat::Png, Some(path.to_path_buf()), _cx);
                             }
                             _ => {
                                 assert!(view.selected.is_empty());
-                                assert!(view.batch_status.as_deref().unwrap().contains("Exported 1"));
+                                assert!(view.batch_status.as_ref().unwrap().render(i18n::Language::English).contains("Exported 1"));
                                 view.overwrite = false;
                                 println!("TEXTURE SMOKE PASS: mip/channel preview, RAW/PNG/WebP, batch retry and overwrite verified");
                             }
@@ -2697,7 +2711,7 @@ fn verify_source(
                                 let atlas=image::open(dir.join("tex_adt_2_3.png")).unwrap().to_rgba8();
                                 assert_eq!(atlas.dimensions(),(1024,1024));
                                 assert_eq!(atlas.get_pixel(66,1).0,[230,20,10,255]);
-                                assert!(view.export_status.as_deref().unwrap().contains("Missing textures/placements: 0"));
+                                assert!(view.export_status.as_ref().unwrap().render(i18n::Language::English).contains("Missing textures/placements: 0"));
                                 println!("MAP SMOKE PASS: WDT overview, adjacent heightmap seams, ADT preview, OBJ, atlas, CSV and liquid JSON");
                             }
                         }
@@ -2852,7 +2866,7 @@ fn verify_source(
                             }
                             7 => {
                                 assert_eq!(&std::fs::read(path.join("file_45.glb")).unwrap()[..4],b"glTF");
-                                assert!(view.export_status.as_deref().unwrap().contains("Missing textures: 0"));
+                                assert!(view.export_status.as_ref().unwrap().render(i18n::Language::English).contains("Missing textures: 0"));
                                 assert_eq!(model.mesh.primitives.len(),2);
                                 view.toggle_group(1,_cx);
                             }

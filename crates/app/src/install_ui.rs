@@ -226,15 +226,16 @@ impl SourceView {
                 match result {
                     Ok(Some(report)) => {
                         view.install_selected = report.retry.into_iter().collect();
-                        view.batch_status = Some(format!(
-                            "Exported {} | Failed {} | Cancelled {}{}",
-                            report.written,
-                            report.failed,
-                            report.cancelled,
-                            report
-                                .first_failure
-                                .map_or(String::new(), |e| format!(" | {e}")
-                                    .replace("FileDataID", "Install index"))
+                        view.batch_status = Some(crate::i18n::Notice::new(
+                            "Exported {0} | Failed {1} | Cancelled {2}{3}",
+                            &[
+                                &report.written,
+                                &report.failed,
+                                &report.cancelled,
+                                &report.first_failure.map_or(String::new(), |e| {
+                                    format!(" | {e}").replace("FileDataID", "Install index")
+                                }),
+                            ],
                         ));
                     }
                     Ok(None) => {}
@@ -270,25 +271,28 @@ impl SourceView {
             let page = self.install_page.min(pages - 1);
             let tag = self
                 .install_tag
-                .map_or("All tags", |i| catalog.tags[i].0.as_str());
+                .map_or(self.t("All tags"), |i| catalog.tags[i].0.as_str());
             panel = panel.child(
                 div()
                     .flex()
                     .flex_wrap()
                     .gap_2()
-                    .child(format!(
-                        "Install: {count}/{} files | {}/{} | {} selected",
-                        catalog.files.len(),
-                        page + 1,
-                        pages,
-                        self.install_selected.len()
+                    .child(self.fmt(
+                        "Install: {0}/{1} files | {2}/{3} | {4} selected",
+                        &[
+                            &count,
+                            &catalog.files.len(),
+                            &(page + 1),
+                            &pages,
+                            &self.install_selected.len(),
+                        ],
                     ))
                     .child(
                         div()
                             .id("install-tag")
                             .role(Role::Button)
                             .cursor_pointer()
-                            .child(format!("Tag: {tag}"))
+                            .child(self.fmt("Tag: {0}", &[&tag]))
                             .on_click(cx.listener(|v, _, _, cx| {
                                 if let Some(c) = &v.install_catalog {
                                     v.install_tag = match v.install_tag {
@@ -368,7 +372,7 @@ impl SourceView {
                             .id(("install-file", i))
                             .role(Role::Button)
                             .cursor_pointer()
-                            .child(format!("{} ({} bytes)", entry.name, entry.size))
+                            .child(self.fmt("{0} ({1} bytes)", &[&entry.name, &entry.size]))
                             .on_click(cx.listener(move |v, _, _, cx| v.inspect_install(id, cx))),
                     )
             }));

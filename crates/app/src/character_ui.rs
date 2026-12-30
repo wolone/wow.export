@@ -112,14 +112,14 @@ impl SourceView {
                 .on_click(cx.listener(|v,_,_,cx|v.load_character_options(cx))))
             .when(count>0,|panel|panel
                 .child(div().text_sm().child(self.t("Geometry only; choices reset manual group visibility. Materials, dependent choices and equipment are not applied.")))
-                .child(div().flex().gap_2().child(format!("Options {}/{}",page+1,pages))
+                .child(div().flex().gap_2().child(self.fmt("Options {0}/{1}", &[&(page+1),&pages]))
                     .child(div().id("character-prev").role(Role::Button).cursor_pointer().child(self.t("Previous")).on_click(cx.listener(move|v,_,_,cx|{v.character_page=page.saturating_sub(1);cx.notify();})))
                     .child(div().id("character-next").role(Role::Button).cursor_pointer().child(self.t("Next")).on_click(cx.listener(move|v,_,_,cx|{v.character_page=(page+1).min(pages-1);cx.notify();}))))
                 .children(self.character_options.iter().enumerate().skip(page*5).take(5).map(|(i,option)|{
-                    let label=self.character_choices.get(&i).map_or("Unchanged",|&j|option.choices[j].name.as_str());
+                    let label=self.character_choices.get(&i).map_or(self.t("Unchanged"),|&j|option.choices[j].name.as_str());
                     let supported=option.choices.iter().filter(|c|!c.geosets.is_empty()).count();
                     div().id(("character-option",i)).role(Role::Button).cursor_pointer().text_sm()
-                        .child(format!("{}: {label} ({supported}/{} geometry choices)",option.name,option.choices.len()))
+                        .child(self.fmt("{0}: {1} ({2}/{3} geometry choices)", &[&option.name,&label,&supported,&option.choices.len()]))
                         .on_click(cx.listener(move|v,_,_,cx|v.cycle_character_choice(i,cx)))
                 })))
     }

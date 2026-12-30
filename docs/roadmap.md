@@ -112,3 +112,5 @@ M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立
 - 物品套装目录：复用物品外观／模型／材质 DB2 关联，通过 ItemSet 的成员 ID 聚合已知模型与纹理；搜索支持成员 ID，保留未知成员，提示仅浏览及独立模型导出，不声称装备附着或材质合成。56 项 workspace tests、Clippy 和实际 GPUI 11 个合成 CASC 资源 smoke 通过（成员、模型、纹理关联及 GLB）。真实版本仍待验收。
 
 - 多语言第一阶段：Rust GPUI 内置英文和简体中文，界面语言独立于 CASC locale，使用现有偏好文件持久化，固定文案英文回退。来源／搜索／导航、目录、预览、主要导出与路径选择文本已接入；动态状态和具体错误仍需继续迁移。57 项 workspace tests、Clippy、实际 GPUI --smoke-source 两种语言实时切换和资源 locale 不变均通过。维护规则见 localization.md。
+
+- 多语言第二阶段：编号占位符和 Notice 原始参数分离，模型／目录计数、角色／安装／地图信息、批量及单项导出结果在语言切换时重新渲染，固定错误翻译、原始底层诊断保留。58 项 workspace tests、fmt/check/Clippy 和实际 GPUI 纹理（批量失败重试与覆盖）、模型（OBJ/glTF/GLB/STL）、地图（边缘、OBJ/CSV/JSON）及语言切换通过。用户正在运行旧版调试 exe，Cargo 已编译新版中间产物但无法覆盖旧文件；用同一新版中间 exe 运行回归，未关闭用户程序。

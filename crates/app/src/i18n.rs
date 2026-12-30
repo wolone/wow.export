@@ -141,14 +141,154 @@ impl Language {
                 "仅浏览物品套装：不应用装备附着与纹理合成"
             }
             "WebP lossless" => "WebP 无损",
+            "Selected build has no Build Key in .build.info" => {
+                "所选版本的 .build.info 缺少 Build Key"
+            }
+            "Select at least one model group to export" => "请选择至少一个模型分组进行导出",
+            "Exporting selected resources..." => "正在导出所选资源…",
+            "No directory selected; nothing exported" => "未选择目录，未导出任何文件",
+            "MPQ uses its own named file catalog" => "MPQ 使用独立的文件名目录",
+            "Cancelling after current resource..." => "正在取消；当前资源处理完毕后停止…",
+            "Modern DB2 catalogs require a CASC build" => "现代 DB2 目录需要 CASC 版本",
+            "Import the CASC listfile before loading game catalogs" => {
+                "请先导入 CASC Listfile，再加载游戏目录"
+            }
+            "Load a character catalog with local DBD definitions first" => {
+                "请先使用本地 DBD 定义加载角色目录"
+            }
+            "Select one or more WDT tiles with FileDataIDs" => {
+                "请选择一个或多个具有 FileDataID 的 WDT 地块"
+            }
+            "Requested Windows default viewer" => "已请求 Windows 默认查看器打开资源",
+            "Open binary listfile folder" => "打开二进制 Listfile 目录",
+            "Open FileDataID;path text listfile" => "打开 FileDataID;path 文本 Listfile",
+            "All tags" => "所有标签",
+            "Unnamed" => "未命名",
+            "Model {0}" => "模型 {0}",
+            "Texture {0}" => "纹理 {0}",
+            "{0} joints | {1} clips{2}" => "{0} 个关节 | {1} 段动画{2}",
+            " | Clip {0} @ {1} ms" => " | 动画 {0} @ {1} 毫秒",
+            "Static mesh | {0} vertices | {1} triangles | {2} groups{3}" => {
+                "静态网格 | {0} 个顶点 | {1} 个三角形 | {2} 个分组{3}"
+            }
+            " | Bounded preview" => " | 受限预览",
+            "{0} {1} - {2} decoded bytes" => "{0} {1} - 已解码 {2} 字节",
+            "{0} names · {1} skipped" => "{0} 个名称 · 已跳过 {1} 个",
+            "{0} [{1}]  ·  Inspect" => "{0} [{1}]  ·  查看",
+            "{0} local keys" => "{0} 个本地密钥",
+            "{0}: {1}/{2} entries | {3} missing links | {4}/{5}" => {
+                "{0}：{1}/{2} 条 | {3} 个缺失关联 | {4}/{5} 页"
+            }
+            "{0} [{1}] display {2} | {3} models / {4} textures" => {
+                "{0} [{1}] 外观 {2} | {3} 个模型 / {4} 张纹理"
+            }
+            "{0} member items: {1}" => "{0} 个成员物品：{1}",
+            "Options {0}/{1}" => "选项 {0}/{1}",
+            "{0}: {1} ({2}/{3} geometry choices)" => "{0}：{1}（{2}/{3} 个几何选项）",
+            "Groups: {0}/{1} visible | {2}/{3}" => "分组：{0}/{1} 可见 | {2}/{3} 页",
+            "{0} {1} ({2} triangles)" => "{0} {1}（{2} 个三角形）",
+            "Install: {0}/{1} files | {2}/{3} | {4} selected" => {
+                "安装清单：{0}/{1} 个文件 | {2}/{3} 页 | 已选 {4} 个"
+            }
+            "Tag: {0}" => "标签：{0}",
+            "{0} ({1} bytes)" => "{0}（{1} 字节）",
+            "WDT: {0} tiles | {1} selected | Page {2}/{3}" => {
+                "WDT：{0} 个地块 | 已选 {1} 个 | 第 {2}/{3} 页"
+            }
+            "ADT: {0} chunks | Height {1} to {2}" => "ADT：{0} 个区块 | 高度 {1} 至 {2}",
+            " (no ID)" => "（无 ID）",
+            "Exported {0}" => "已导出 {0}",
+            "Exported {0} | Failed {1} | Cancelled {2}{3}" => {
+                "已导出 {0} | 失败 {1} | 已取消 {2}{3}"
+            }
+            "Exported {0} | Missing textures: {1} | Missing/unsupported animation tracks: {2}" => {
+                "已导出 {0} | 缺失纹理：{1} | 缺失或不支持的动画轨道：{2}"
+            }
+            "Exported {0} tiles | Missing textures/placements: {1}" => {
+                "已导出 {0} 个地块 | 缺失纹理或放置对象：{1}"
+            }
             _ => english,
         }
+    }
+
+    /// Format numbered placeholders without reinterpreting inserted paths, IDs or diagnostics.
+    /// Missing or unknown placeholders remain visible rather than dropping data.
+    pub fn format(self, message: &str, args: &[&dyn std::fmt::Display]) -> String {
+        use std::fmt::Write;
+        let mut rest = self.text(message);
+        let mut result = String::new();
+        while let Some((prefix, placeholder)) = rest.split_once('{') {
+            result.push_str(prefix);
+            let Some((index, tail)) = placeholder.split_once('}') else {
+                result.push('{');
+                result.push_str(placeholder);
+                return result;
+            };
+            if let Some(value) = index.parse::<usize>().ok().and_then(|i| args.get(i)) {
+                let _ = write!(&mut result, "{value}");
+            } else {
+                result.push('{');
+                result.push_str(index);
+                result.push('}');
+            }
+            rest = tail;
+        }
+        result.push_str(rest);
+        result
+    }
+}
+
+/// Store user-facing notices as a template and unmodified arguments so the UI
+/// can render them again on a language switch.
+pub struct Notice {
+    message: &'static str,
+    args: Vec<String>,
+}
+impl Notice {
+    pub fn new(message: &'static str, args: &[&dyn std::fmt::Display]) -> Self {
+        Self {
+            message,
+            args: args.iter().map(|arg| arg.to_string()).collect(),
+        }
+    }
+    pub fn render(&self, language: Language) -> String {
+        let args: Vec<&dyn std::fmt::Display> = self
+            .args
+            .iter()
+            .map(|arg| arg as &dyn std::fmt::Display)
+            .collect();
+        language.format(self.message, &args)
+    }
+}
+impl From<&'static str> for Notice {
+    fn from(message: &'static str) -> Self {
+        Self::new(message, &[])
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn formats_notices_again_after_switch_without_replacing_inserted_values() {
+        let path = "C:/asset/{1}.glb";
+        let notice = Notice::new(
+            "Exported {0} | Missing textures: {1} | Missing/unsupported animation tracks: {2}",
+            &[&path, &2, &3],
+        );
+        assert_eq!(
+            notice.render(Language::English),
+            "Exported C:/asset/{1}.glb | Missing textures: 2 | Missing/unsupported animation tracks: 3"
+        );
+        assert_eq!(
+            notice.render(Language::Chinese),
+            "已导出 C:/asset/{1}.glb | 缺失纹理：2 | 缺失或不支持的动画轨道：3"
+        );
+        assert_eq!(
+            Language::English.format("{1} {0} {9}", &[&"a", &"b"]),
+            "b a {9}"
+        );
+    }
 
     #[test]
     fn language_codes_translate_and_fall_back_without_changing_identifiers() {

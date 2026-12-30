@@ -39,7 +39,7 @@ pub fn export_tiles(
     overwrite: bool,
     cancel: &AtomicBool,
     mut read: impl FnMut(u32) -> io::Result<Vec<u8>>,
-) -> io::Result<String> {
+) -> io::Result<(usize, usize)> {
     let check = || {
         if cancel.load(Ordering::Relaxed) {
             Err(io::Error::new(
@@ -210,8 +210,5 @@ pub fn export_tiles(
             },
         )?;
     }
-    Ok(format!(
-        "Exported {} tiles | Missing textures/placements: {missing}",
-        tiles.len()
-    ))
+    Ok((tiles.len(), missing))
 }

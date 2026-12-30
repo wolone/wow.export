@@ -49,12 +49,14 @@ impl SourceView {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(format!(
-                                "WDT: {} tiles | {} selected | Page {}/{}",
-                                map.tiles.len(),
-                                self.map_selected.len(),
-                                page + 1,
-                                pages
+                            .child(self.fmt(
+                                "WDT: {0} tiles | {1} selected | Page {2}/{3}",
+                                &[
+                                    &map.tiles.len(),
+                                    &self.map_selected.len(),
+                                    &(page + 1),
+                                    &pages,
+                                ],
                             ))
                             .child(
                                 div()
@@ -141,7 +143,7 @@ impl SourceView {
                                                     "{},{}{}",
                                                     tile.x,
                                                     tile.y,
-                                                    if id == 0 { " (no ID)" } else { "" }
+                                                    if id == 0 { self.t(" (no ID)") } else { "" }
                                                 ))
                                                 .on_click(cx.listener(move |view, _, _, cx| {
                                                     if id != 0 {
@@ -156,11 +158,13 @@ impl SourceView {
         }
         if let Some(terrain) = &asset.terrain {
             let (lo, hi) = terrain.height_range();
-            panel = panel.child(format!(
-                "ADT: {} chunks | Height {:.2} to {:.2}",
-                terrain.chunk_count(),
-                lo,
-                hi
+            panel = panel.child(self.fmt(
+                "ADT: {0} chunks | Height {1} to {2}",
+                &[
+                    &terrain.chunk_count(),
+                    &format!("{lo:.2}"),
+                    &format!("{hi:.2}"),
+                ],
             ));
             if let Some(entry) = asset.map_tile {
                 panel = panel.child(
@@ -300,7 +304,12 @@ impl SourceView {
                 view.loading = false;
                 view.cancel_token = None;
                 match result {
-                    Ok(Some(report)) => view.export_status = Some(report),
+                    Ok(Some((tiles, missing))) => {
+                        view.export_status = Some(crate::i18n::Notice::new(
+                            "Exported {0} tiles | Missing textures/placements: {1}",
+                            &[&tiles, &missing],
+                        ))
+                    }
                     Ok(None) => {}
                     Err(e) => view.error = Some(e),
                 }
