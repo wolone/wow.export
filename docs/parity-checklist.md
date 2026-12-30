@@ -89,3 +89,5 @@
 - Characters 角色装备：保留 ChrRaceXChrModel 的具体角色身份，真实 ItemSparse 名称/品质/InventoryType、ItemModifiedAppearance 修饰符、ItemAppearance/Display，支持15个装备槽位、物品搜索与分页、替换/移除/清空/切换外观，复用装备关系、骨骼、材质、皮肤叠层、头盔规则与模型导出。91 项测试（1项实时联网忽略）、Clippy、24资源 GPUI 验收实际头盔选择、默认及替换模型46/48、GLB、自定义选项变化后仍装备且无重复顶点、移除恢复选定外观；16/18角色和28/20NPC回归通过。真实客户端、全种族复杂装备和其余条件模型尚待验收。
 
 - Characters 默认自定义选项：选择实际人物模型时自动加载 DB2 选项并激活每项首个选择，复用原版默认 geoset 规则及材质/皮肤流程；手动调整或清空与既有装备保持一致。91 个测试、Clippy 及五类 GPUI 合成回归通过（角色装备、材质、皮肤、基础选项、NPC 装备皮肤）。
+
+- Characters 外部蒙皮模型：按实际 ChrCustomizationElement → ChrCustomizationSkinnedModel 累积同一 CollectionsFileDataID 的 geoset，合并选中组及 ID0，隐藏基础模型的被替换组；复用 CRC/枢轴骨骼重映射、直接材质和合成皮肤（type8 缺失回退 type1），切换时重新计算并保留装备流程。92 个测试（1 个实时网络忽略）、Clippy、25 资源 GPUI 实际 DB2 合成夹具验证基础组隐藏、权重/关节、直接纹理、GLB 和复位；24/18/28 资源装备/皮肤回归通过。真实客户端和复合组合仍待验收。

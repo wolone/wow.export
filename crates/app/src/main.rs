@@ -3441,6 +3441,17 @@ fn verify_source(
                             }
                             catalog_step+=1;
                             if catalog_step<=3{return false;}
+                        } else if character_fixture && view.installation.as_ref().is_some_and(|p|p.join("definitions/ChrCustomizationSkinnedModel.dbd").is_file()) {
+                            match catalog_step {
+                                0=>{view.load_catalog(CatalogKind::Characters,false,_cx);}
+                                1=>{let entry=&view.catalog.as_ref().unwrap().entries[0];assert_eq!(entry.character_model,Some(13));view.inspect_variant(42,None,entry.textures.clone(),entry.character_model.map(|m|(m,Some(entry.id))),None,_cx);}
+                                2=>{let asset=view.inspected.as_ref().unwrap();let model=asset.model.as_ref().unwrap();assert_eq!(*model.hidden,BTreeSet::from([1]));assert!(asset.character_skinned.is_empty());view.cycle_character_choice(0,_cx);}
+                                3=>{let asset=view.inspected.as_ref().unwrap();let model=asset.model.as_ref().unwrap();assert_eq!(asset.character_skinned,std::collections::BTreeMap::from([(52,BTreeSet::from([801]))]));assert_eq!(*model.hidden,BTreeSet::from([0,1]));assert_eq!(model.mesh.primitives.len(),3);assert_eq!(model.mesh.primitives[2].name,"collection_52_geoset_801_0");assert_eq!(model.mesh.vertices[3].weights,[128,127,0,0]);assert_eq!(model.mesh.vertices[3].joints,[1,0,0,0]);assert_eq!(model.mesh.primitives[2].materials[0].texture_ids,[47]);view.export_model(ModelFormat::Glb,Some(path.clone()),_cx);}
+                                4=>{assert_eq!(&std::fs::read(path.join("file_42.glb")).unwrap()[..4],b"glTF");view.cycle_character_choice(0,_cx);}
+                                _=>{let asset=view.inspected.as_ref().unwrap();let model=asset.model.as_ref().unwrap();assert!(asset.character_skinned.is_empty());assert!(model.hidden.is_empty());assert_eq!(model.mesh.primitives.len(),2);assert_eq!(model.mesh.vertices.len(),3);println!("CHARACTER SKINNED MODELS SMOKE PASS: actual DB2 external mesh, replaced base geosets, bone remap, direct material, GLB and reset");}
+                            }
+                            catalog_step+=1;
+                            if catalog_step<=5{return false;}
                         } else if character_fixture {
                             let direct_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/ChrCustomizationMaterial.dbd").is_file());
                             let skin_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/ChrModelMaterial.dbd").is_file());

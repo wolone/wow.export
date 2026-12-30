@@ -12,6 +12,7 @@ pub struct Choice {
     pub materials: Vec<DirectMaterial>,
     pub skin_layers: Vec<SkinLayer>,
     pub material_gate: bool,
+    pub skinned_models: SkinnedModels,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DirectMaterial {
@@ -25,6 +26,7 @@ impl Choice {
             || !self.materials.is_empty()
             || !self.skin_layers.is_empty()
             || self.material_gate
+            || !self.skinned_models.is_empty()
     }
 }
 
@@ -54,6 +56,20 @@ pub fn active_skin_layers<'a>(choices: impl IntoIterator<Item = &'a Choice>) -> 
         .copied()
         .collect()
 }
+/// External collection file -> selected geosets. Multiple active choices can
+/// contribute distinct groups from the same model.
+pub type SkinnedModels = BTreeMap<u32, BTreeSet<u32>>;
+
+pub fn active_skinned_models<'a>(choices: impl IntoIterator<Item = &'a Choice>) -> SkinnedModels {
+    let mut result = SkinnedModels::new();
+    for choice in choices {
+        for (&file, geosets) in &choice.skinned_models {
+            result.entry(file).or_default().extend(geosets);
+        }
+    }
+    result
+}
+
 #[derive(Clone, Debug)]
 pub struct OptionGroup {
     pub id: u32,
@@ -247,8 +263,20 @@ pub fn load_options(
             "ChrCustomizationGeosetID",
             "RelatedChrCustomizationChoiceID",
             "ChrCustomizationMaterialID",
+            "ChrCustomizationSkinnedModelID",
         ],
     )
+    .or_else(|_| {
+        load(
+            "ChrCustomizationElement",
+            &[
+                "ChrCustomizationChoiceID",
+                "ChrCustomizationGeosetID",
+                "RelatedChrCustomizationChoiceID",
+                "ChrCustomizationMaterialID",
+            ],
+        )
+    })
     .or_else(|_| {
         load(
             "ChrCustomizationElement",
@@ -261,6 +289,27 @@ pub fn load_options(
     })?;
     let (mut materials, mut skin_layers) =
         appearance_materials(model, &elements, &mut load).unwrap_or_default();
+    let mut skinned = BTreeMap::<u32, SkinnedModels>::new();
+    if elements.values().any(|row| number(row, 4) != 0)
+        && let Ok(models) = load(
+            "ChrCustomizationSkinnedModel",
+            &["CollectionsFileDataID", "GeosetType", "GeosetID"],
+        )
+    {
+        for row in elements.values() {
+            if let Some(child) = models.get(&number(row, 4)) {
+                let (file, group, value) = (number(child, 0), number(child, 1), number(child, 2));
+                if file != 0 && group < 655 && (1..100).contains(&value) {
+                    skinned
+                        .entry(number(row, 0))
+                        .or_default()
+                        .entry(file)
+                        .or_default()
+                        .insert(group * 100 + value);
+                }
+            }
+        }
+    }
     let gate_ids: BTreeSet<_> = materials
         .values()
         .flatten()
@@ -298,6 +347,7 @@ pub fn load_options(
                 materials: materials.remove(&id).unwrap_or_default(),
                 skin_layers: skin_layers.remove(&id).unwrap_or_default(),
                 material_gate: gate_ids.contains(&id),
+                skinned_models: skinned.remove(&id).unwrap_or_default(),
                 name: name(&row, 1, "Choice", id),
                 geosets: targets
                     .remove(&id)
@@ -1575,6 +1625,42 @@ mod tests {
         assert_eq!(
             (layer.file_id, layer.texture_type, layer.blend, layer.rect),
             (43, 1, 0, [0, 0, 2, 1])
+        );
+    }
+    #[test]
+    fn external_model_choices_accumulate_geosets_by_collection_file() {
+        let options = load_options(7, |table, _| {
+            Ok(match table {
+                "ChrCustomizationOption" => {
+                    Table::from([row(1, &["7", "Arms", "0"]), row(2, &["7", "Legs", "1"])])
+                }
+                "ChrCustomizationChoice" => {
+                    Table::from([row(3, &["1", "Metal", "0"]), row(4, &["2", "Metal", "0"])])
+                }
+                "ChrCustomizationGeoset" => Table::new(),
+                "ChrCustomizationElement" => Table::from([
+                    row(1, &["3", "0", "0", "0", "10"]),
+                    row(2, &["3", "0", "0", "0", "11"]),
+                    row(3, &["4", "0", "0", "0", "12"]),
+                    row(4, &["4", "0", "0", "0", "10"]),
+                ]),
+                "ChrCustomizationSkinnedModel" => Table::from([
+                    row(10, &["52", "8", "1"]),
+                    row(11, &["52", "9", "2"]),
+                    row(12, &["53", "10", "3"]),
+                ]),
+                _ => unreachable!(),
+            })
+        })
+        .unwrap();
+        let choices = options.iter().map(|o| &o.choices[0]);
+        assert!(choices.clone().all(Choice::supported));
+        assert_eq!(
+            active_skinned_models(choices),
+            BTreeMap::from([
+                (52, BTreeSet::from([801, 902])),
+                (53, BTreeSet::from([1003])),
+            ])
         );
     }
     #[test]

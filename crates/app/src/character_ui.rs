@@ -12,10 +12,11 @@ use std::{
 use wow_export_core::{
     character_skin::SkinLayer,
     customization::{
-        CharacterItemSelection, NpcBinding, NpcEquipmentPlan, active_direct_materials,
-        active_skin_layers, character_equipment_plan, character_items, hidden_groups_on_base,
-        load_options, npc_appearance, npc_equipment_models_from, npc_equipment_plan,
-        npc_equipment_rules_from, npc_equipment_skin_layers,
+        CharacterItemSelection, NpcBinding, NpcEquipmentPlan, SkinnedModels,
+        active_direct_materials, active_skin_layers, active_skinned_models,
+        character_equipment_plan, character_items, hidden_groups_on_base, load_options,
+        npc_appearance, npc_equipment_models_from, npc_equipment_plan, npc_equipment_rules_from,
+        npc_equipment_skin_layers,
     },
     model::{M2, Mesh, Rig, attachment_points},
 };
@@ -29,6 +30,7 @@ fn build_appearance_preview(
     rig: Rig,
     textures: &BTreeMap<u32, u32>,
     layers: &[SkinLayer],
+    skinned: &SkinnedModels,
     resource_ids: &[u32],
     mut read: impl FnMut(u32) -> io::Result<Vec<u8>>,
 ) -> io::Result<(crate::ModelPreview, Arc<GeneratedTextures>)> {
@@ -40,7 +42,7 @@ fn build_appearance_preview(
     let visible_layers: Vec<_> = layers
         .iter()
         .copied()
-        .filter(|layer| source.has_texture_type(layer.texture_type))
+        .filter(|layer| !skinned.is_empty() || source.has_texture_type(layer.texture_type))
         .collect();
     for (texture_type, image) in
         wow_export_core::character_skin::compose(&visible_layers, &mut read)?
@@ -71,7 +73,30 @@ fn build_appearance_preview(
     }
     source.set_skin_textures(&skin_ids);
     source.rig = rig;
-    let mesh = source.mesh(&read(source.skin_ids[0])?)?;
+    let mut mesh = source.mesh(&read(source.skin_ids[0])?)?;
+    // Collection meshes use the character composite and map their weighted
+    // bones to the body rig; keep only geoset zero and the selected groups.
+    if let Some(&body_skin) = skin_ids.get(&1) {
+        skin_ids.entry(8).or_insert(body_skin);
+    }
+    for (&file, geosets) in skinned {
+        let mut child = M2::parse(&read(file)?)?;
+        if let Some(id) = child.skeleton_id {
+            child.rig = crate::model_preview::load_skeleton(id, &mut read)?;
+        }
+        child.set_direct_textures(textures);
+        child.set_skin_textures(&skin_ids);
+        let mut collection = child.mesh(&read(child.skin_ids[0])?)?;
+        collection
+            .primitives
+            .retain(|p| geoset_id(&p.name).is_some_and(|id| id == 0 || geosets.contains(&id)));
+        if collection.primitives.is_empty() {
+            return Err(io::Error::other(
+                "customization collection has no matching geosets",
+            ));
+        }
+        mesh.merge_collection(collection, &file.to_string())?;
+    }
     let mut preview = crate::ModelPreview::with_textures(Arc::new(mesh), |id| {
         if let Some(texture) = generated.get(&id) {
             Ok((*texture.bytes).clone())
@@ -81,6 +106,44 @@ fn build_appearance_preview(
     });
     Arc::make_mut(&mut preview.textures).extend(skin_previews);
     Ok((preview, Arc::new(generated)))
+}
+
+fn geoset_id(name: &str) -> Option<u32> {
+    name.strip_prefix("geoset_")?
+        .split('_')
+        .next()?
+        .parse()
+        .ok()
+}
+
+fn character_hidden(
+    model: &Mesh,
+    targets: &[u32],
+    active: bool,
+    skinned: &SkinnedModels,
+) -> BTreeSet<usize> {
+    let default = if active {
+        default_character_hidden(model)
+    } else {
+        BTreeSet::new()
+    };
+    let mut hidden = hidden_groups_on_base(
+        model.primitives.iter().map(|p| &p.name),
+        targets.iter().copied(),
+        &default,
+    );
+    let groups: BTreeSet<_> = skinned.values().flatten().map(|id| id / 100).collect();
+    hidden.extend(
+        model
+            .primitives
+            .iter()
+            .enumerate()
+            .filter_map(|(index, p)| {
+                let id = geoset_id(&p.name)?;
+                (id % 100 != 0 && groups.contains(&(id / 100))).then_some(index)
+            }),
+    );
+    hidden
 }
 
 fn default_character_hidden(model: &Mesh) -> BTreeSet<usize> {
@@ -135,6 +198,7 @@ pub(super) fn apply_npc_appearance(
                 model.mesh.rig.clone(),
                 &appearance.direct_textures,
                 &appearance.skin_layers,
+                &SkinnedModels::new(),
                 resource_ids,
                 |id| context.build.read_file(id, context.locale, context.cancel),
             )?;
@@ -367,6 +431,7 @@ impl SourceView {
         let asset_id = asset.id;
         let fixed_generated = asset.equipment_base_generated.clone();
         let base_direct = asset.character_direct.clone();
+        let base_skinned = asset.character_skinned.clone();
         let mut base_layers = asset.character_skin_layers.clone();
         let character_model = asset.character_model;
         let resource_ids = self.resource_ids.clone();
@@ -466,6 +531,7 @@ impl SourceView {
                             base_mesh.rig.clone(),
                             &base_direct,
                             &base_layers,
+                            &base_skinned,
                             &resource_ids,
                             |id| build.read_file(id, locale, &token),
                         )?;
@@ -726,25 +792,26 @@ impl SourceView {
             .flat_map(|choice| choice.geosets.iter().copied())
             .collect();
         let layers = active_skin_layers(active.iter().copied());
+        let skinned = active_skinned_models(active.iter().copied());
         let textures = active_direct_materials(active);
+        let has_choices = !self.character_choices.is_empty();
         let Some(asset) = self.inspected.as_mut() else {
             return;
         };
         let Some(model) = asset.model.as_mut() else {
             return;
         };
-        let default_hidden = if self.character_choices.is_empty() {
-            BTreeSet::new()
-        } else {
-            default_character_hidden(&model.mesh)
-        };
-        let hidden = Arc::new(hidden_groups_on_base(
-            model.mesh.primitives.iter().map(|p| &p.name),
-            targets,
-            &default_hidden,
-        ));
         let (yaw, zoom, pose, options) = (model.yaw, model.zoom, model.pose, model.options);
-        if asset.character_direct == textures && asset.character_skin_layers == layers {
+        if asset.character_direct == textures
+            && asset.character_skin_layers == layers
+            && asset.character_skinned == skinned
+        {
+            let hidden = Arc::new(character_hidden(
+                &model.mesh,
+                &targets,
+                has_choices,
+                &skinned,
+            ));
             model.hidden = hidden.clone();
             asset.equipment_base_hidden = hidden;
             if reapply {
@@ -778,19 +845,25 @@ impl SourceView {
                         rig,
                         &textures,
                         &layers,
+                        &skinned,
                         &resource_ids,
                         read,
                     )?;
-                    preview.hidden = hidden;
+                    preview.hidden = Arc::new(character_hidden(
+                        &preview.mesh,
+                        &targets,
+                        has_choices,
+                        &skinned,
+                    ));
                     preview.options = options;
-                    Ok::<_, io::Error>((preview, textures, layers, generated))
+                    Ok::<_, io::Error>((preview, textures, layers, skinned, generated))
                 })
                 .await;
             this.update(cx, |view, cx| {
                 view.loading = false;
                 view.cancel_token = None;
                 match result {
-                    Ok((preview, textures, layers, generated)) => {
+                    Ok((preview, textures, layers, skinned, generated)) => {
                         if let Some(asset) = view.inspected.as_mut().filter(|asset| asset.id == id)
                         {
                             view.retired_images.extend(
@@ -811,6 +884,7 @@ impl SourceView {
                             }
                             asset.character_direct = textures;
                             asset.character_skin_layers = layers;
+                            asset.character_skinned = skinned;
                             asset.generated_textures = generated;
                             if reapply {
                                 view.apply_player_equipment(view.player_equipped.clone(), cx);
