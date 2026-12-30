@@ -167,6 +167,23 @@ impl SourceView {
             }).ok();
         }));
     }
+    pub(super) fn export_global_wmo(&mut self, directory: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self
+            .inspected
+            .as_ref()
+            .is_some_and(|asset| asset.global_wmo_id.is_some())
+        {
+            if self
+                .inspected
+                .as_ref()
+                .is_some_and(|asset| asset.wmo_doodads.is_some())
+            {
+                self.export_wmo_scene(directory, cx);
+            } else {
+                self.export_model(ModelFormat::Obj, directory, cx);
+            }
+        }
+    }
     pub(super) fn export_wmo_scene(&mut self, directory: Option<PathBuf>, cx: &mut Context<Self>) {
         if self.loading {
             return;
@@ -179,7 +196,22 @@ impl SourceView {
         else {
             return;
         };
-        if wmo.selected.is_empty() {
+        let selected = if asset.global_wmo_id.is_some() {
+            asset
+                .map
+                .as_ref()
+                .and_then(|(map, _)| map.global_wmo.as_ref())
+                .map(|global| usize::from(global.doodad_set))
+                .filter(|&index| index < wmo.data.sets.len())
+                .into_iter()
+                .collect()
+        } else {
+            wmo.selected.clone()
+        };
+        if selected.is_empty() {
+            if asset.global_wmo_id.is_some() {
+                self.export_model(ModelFormat::Obj, directory, cx);
+            }
             return;
         }
         let base = selected_mesh(wmo.base.clone(), &model.hidden);
@@ -188,9 +220,8 @@ impl SourceView {
             cx.notify();
             return;
         }
-        let id = asset.id;
+        let id = asset.global_wmo_id.unwrap_or(asset.id);
         let data = wmo.data.clone();
-        let selected = wmo.selected.clone();
         let list = self.listfile.clone();
         let locale = self.locale;
         let overwrite = self.overwrite;

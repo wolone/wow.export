@@ -169,6 +169,8 @@ impl Language {
             }
             "Conditional model: {0}" => "条件模型：{0}",
             "Doodad sets {0}/{1}" => "附属模型组 {0}/{1}",
+            "Global WMO: {0}" => "全局 WMO：{0}",
+            "Export Global WMO" => "导出全局 WMO",
             "Export WMO scene (OBJ + CSV)" => "导出 WMO 场景（OBJ + CSV）",
             "Exported {0} | Models: {1} | Placements: {2} | Skipped: {3} | Missing textures: {4}" => {
                 "已导出 {0} | 模型：{1} | 实例：{2} | 跳过：{3} | 缺少纹理：{4}"

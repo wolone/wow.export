@@ -294,7 +294,23 @@ impl SourceView {
                                     .child(self.resource_label(asset.id).to_owned()),
                             )
                             .when_some(asset.map.as_ref(), |p, (map, _)| {
-                                p.child(self.map_grid(asset, map, window, cx))
+                                if map.tiles.is_empty()
+                                    && let (Some(id), Some(model)) =
+                                        (asset.global_wmo_id, asset.model.as_ref())
+                                {
+                                    p.child(
+                                        div().text_sm().child(self.fmt("Global WMO: {0}", &[&id])),
+                                    )
+                                    .child(
+                                        img(model.image.clone())
+                                            .h(px(height))
+                                            .w_full()
+                                            .object_fit(ObjectFit::Contain)
+                                            .bg(rgb(0x2c3136)),
+                                    )
+                                } else {
+                                    p.child(self.map_grid(asset, map, window, cx))
+                                }
                             })
                             .when_some(
                                 asset.terrain.as_ref().and(asset.model.as_ref()),
@@ -314,6 +330,14 @@ impl SourceView {
                                     .flex_wrap()
                                     .gap_2()
                                     .justify_end()
+                                    .when(asset.global_wmo_id.is_some(), |panel| {
+                                        panel.child(
+                                            button("map-global-wmo", "Export Global WMO", true)
+                                                .on_click(cx.listener(|view, _, _, cx| {
+                                                    view.export_global_wmo(None, cx)
+                                                })),
+                                        )
+                                    })
                                     .child(button("map-menu-raw", "Export RAW", false).on_click(
                                         cx.listener(|view, _, _, cx| {
                                             view.export_asset(ExportFormat::Raw, None, cx)

@@ -97,3 +97,5 @@
 - WMO 附属模型组：读取 MODS/MODD/MODI/MODN，独立多选、同一 FileDataID 多实例、姿态四元数与位置/缩放转换，基础组保持，当前合并模型可导出，现代 CASC 与按名旧版 M2 路径复用现有解析器；限制 4096 个预览实例和顶点/索引预算，缺失资源明确报告。95 个测试、Clippy、5 资源 GPUI 验证两组实例、GLB 与复位，27 资源条件模型回归通过。原版独立模型文件及 placement CSV 的导出待下一阶段，实际客户端仍未验收。
 
 - WMO 原版布局导出：所选组的根 WMO 单独 OBJ/MTL，唯一子模型输出 models/file_ID.obj（含材质及纹理），file_ID_ModelPlacementInformation.csv 使用原版分号表头、未转换 WoW 位置与 WXYZ 四元数、缩放/组名/FileDataID，重复实例仅导出一份模型，失败实例跳过并计数，保留原有禁止覆盖和原子 CSV 写入。96 个测试、Clippy、5 资源 GPUI 验证两个实例的精确 CSV、分离根/子 OBJ 各三顶点、MTL/PNG、GLB 与复位；真实 Blender 导入待验收。
+
+- 全局 WMO 地图：WDT 读取 MODF/MWMO、保留原生位置/旋转/边界/组索引，允许仅 WMO 的地图无 MAIN；按 FileDataID 或真实名称解析，Maps 显示 WMO 根模型预览，导出实际 WMO ID 与 MODF 指定的附属组独立 OBJ/CSV，RAW 仍为原始 WDT。97 个测试、Clippy、6 资源 GPUI 验证无地形、真实模型预览、仅第二组 CSV 和 RAW；5 资源普通 WMO 回归通过。原版 WMO minimap 与遭遇标记仍待迁移。

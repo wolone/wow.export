@@ -787,6 +787,57 @@ impl SourceView {
                                 Err(error) => asset.preview_error = Some(error.to_string()),
                             }
                         }
+                        if let Some(global) = asset
+                            .map
+                            .as_ref()
+                            .and_then(|(map, _)| map.global_wmo.as_ref())
+                        {
+                            let file = if let Some(name) = global.name.as_deref() {
+                                build.resolve_name(name, listfile.as_deref())
+                            } else {
+                                (global.file_id != 0).then_some(global.file_id)
+                            };
+                            if let Some(file) = file {
+                                let result = (|| {
+                                    let bytes = build.read_file(file, locale, &token)?;
+                                    let model = if matches!(build, ActiveBuild::Mpq(_)) {
+                                        let name = global.name.as_deref().ok_or_else(|| {
+                                            std::io::Error::other("global WMO name unavailable")
+                                        })?;
+                                        let (mesh, _) = wow_export_core::model::legacy_mesh(
+                                            &bytes,
+                                            name,
+                                            |name| build.resolve_name(name, listfile.as_deref()),
+                                            |id| build.read_file(id, locale, &token),
+                                        )?;
+                                        ModelPreview::with_textures(Arc::new(mesh), |id| {
+                                            build.read_file(id, locale, &token)
+                                        })
+                                    } else {
+                                        ModelPreview::load(&bytes, |id| {
+                                            build.read_file(id, locale, &token)
+                                        })?
+                                    };
+                                    let doodads = wmo_ui::WmoPreview::new(&bytes, &model)?;
+                                    Ok::<_, std::io::Error>((model, doodads))
+                                })();
+                                match result {
+                                    Ok((model, doodads)) => {
+                                        asset.global_wmo_id = Some(file);
+                                        asset.ribbon = model_ui::texture_ribbon(&model);
+                                        asset.model = Some(model);
+                                        asset.wmo_doodads = doodads;
+                                    }
+                                    Err(error) => {
+                                        asset.preview_error =
+                                            Some(format!("Global WMO unavailable: {error}"))
+                                    }
+                                }
+                            } else {
+                                asset.preview_error =
+                                    Some("Global WMO resource unavailable".into());
+                            }
+                        }
                         if auto_map && let Some((map, _)) = asset.map.as_ref() {
                             let preview = map_minimap::load_batch(
                                 &map.tiles,
@@ -1225,7 +1276,7 @@ impl SourceView {
         let id = asset
             .character_source
             .as_ref()
-            .map_or(asset.id, |(id, _)| *id);
+            .map_or(asset.global_wmo_id.unwrap_or(asset.id), |(id, _)| *id);
         let locale = self.locale;
         let overwrite = self.overwrite;
         let token = Arc::new(AtomicBool::new(false));
@@ -3176,6 +3227,7 @@ fn verify_source(
                         }
                         zone_step+=1;return false;
                     }
+                    if catalog_output.is_some() && view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-global-wmo")) && view.category!=Some(ui_nav::Category::Maps){view.select_category(ui_nav::Category::Maps,_cx);return false;}
                     if verify_font && view.category!=Some(ui_nav::Category::Fonts){view.select_category(ui_nav::Category::Fonts,_cx);return false;}
                     if verify_text && view.category!=Some(ui_nav::Category::Text){view.select_category(ui_nav::Category::Text,_cx);return false;}
                     if verify_texture && view.category!=Some(ui_nav::Category::Textures){view.select_category(ui_nav::Category::Textures,_cx);return false;}
@@ -3388,7 +3440,16 @@ fn verify_source(
                         let character_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/ChrModel.dbd").is_file());
                         let itemset_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/ItemSet.dbd").is_file());
                         let npc_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/NPCModelItemSlotDisplayInfo.dbd").is_file());
-                        if view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-wmo-doodads")) {
+                        if view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-global-wmo")) {
+                            match catalog_step{
+                                0=>{view.inspect_variant(42,None,Vec::new(),None,None,_cx);}
+                                1=>{let asset=view.inspected.as_ref().unwrap();assert_eq!(asset.id,42);assert_eq!(asset.global_wmo_id,Some(43));let map=&asset.map.as_ref().unwrap().0;assert!(map.tiles.is_empty());let global=map.global_wmo.as_ref().unwrap();assert_eq!(global.doodad_set,1);assert_eq!(global.position,[1.,2.,3.]);assert_eq!(asset.model.as_ref().unwrap().mesh.vertices.len(),3);view.export_global_wmo(Some(path.clone()),_cx);}
+                                2=>{let csv=std::fs::read_to_string(path.join("file_43_ModelPlacementInformation.csv")).unwrap();let lines:Vec<_>=csv.lines().collect();assert_eq!(lines.len(),2);assert_eq!(lines[1],"models/file_46.obj;4;5;6;0.70710677;0;0;0.70710677;1;Second;46");assert!(path.join("file_43.obj").is_file());assert!(path.join("models/file_46.obj").is_file());view.export_asset(ExportFormat::Raw,Some(path.join("original.wdt")),_cx);}
+                                _=>{assert_eq!(std::fs::read(path.join("original.wdt")).unwrap(),*view.inspected.as_ref().unwrap().bytes);println!("GLOBAL WMO SMOKE PASS: no MAIN terrain, native MODF, actual WMO preview, selected doodad-set OBJ/CSV and WDT RAW");}
+                            }
+                            catalog_step+=1;
+                            if catalog_step<=3{return false;}
+                        } else if view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-wmo-doodads")) {
                             match catalog_step {
                                 0=>{view.inspect_variant(42,None,Vec::new(),None,None,_cx);}
                                 1=>{let asset=view.inspected.as_ref().unwrap();let wmo=asset.wmo_doodads.as_ref().unwrap();assert_eq!(wmo.data.sets.len(),2);assert!(wmo.selected.is_empty());assert_eq!(asset.model.as_ref().unwrap().mesh.vertices.len(),3);view.toggle_wmo_doodad_set(0,_cx);}

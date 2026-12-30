@@ -26,9 +26,25 @@ pub struct Tile {
     pub minimap_texture: u32,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct GlobalWmo {
+    pub file_id: u32,
+    pub name: Option<String>,
+    pub unique_id: u32,
+    pub position: [f32; 3],
+    pub rotation: [f32; 3],
+    pub upper_extents: [f32; 3],
+    pub lower_extents: [f32; 3],
+    pub doodad_set: u16,
+    pub name_set: u16,
+    pub flags: u16,
+    pub scale: u16,
+}
+
 pub struct Wdt {
     pub flags: u32,
     pub tiles: Vec<Tile>,
+    pub global_wmo: Option<GlobalWmo>,
 }
 
 impl Wdt {
@@ -36,8 +52,37 @@ impl Wdt {
         let chunks = chunks(bytes)?;
         version(&chunks)?;
         let header = required(&chunks, b"DHPM")?;
-        let (main, tail) = required(&chunks, b"NIAM")?.as_chunks::<8>();
-        if header.len() < 32 || !tail.is_empty() || main.len() != MAP_SIDE * MAP_SIDE {
+        let global_wmo = if let Some(row) = get(&chunks, b"FDOM") {
+            if row.len() != 64 {
+                return Err(invalid("invalid WDT global WMO placement"));
+            }
+            let name = get(&chunks, b"OMWM")
+                .and_then(|bytes| bytes.split(|&b| b == 0).next())
+                .filter(|s| !s.is_empty())
+                .map(|s| std::str::from_utf8(s).map(str::to_owned))
+                .transpose()
+                .map_err(io::Error::other)?;
+            Some(GlobalWmo {
+                file_id: u32_at(row, 0),
+                name,
+                unique_id: u32_at(row, 4),
+                position: [float(row, 8)?, float(row, 12)?, float(row, 16)?],
+                rotation: [float(row, 20)?, float(row, 24)?, float(row, 28)?],
+                upper_extents: [float(row, 32)?, float(row, 36)?, float(row, 40)?],
+                lower_extents: [float(row, 44)?, float(row, 48)?, float(row, 52)?],
+                flags: u16_at(row, 56),
+                doodad_set: u16_at(row, 58),
+                name_set: u16_at(row, 60),
+                scale: u16_at(row, 62),
+            })
+        } else {
+            None
+        };
+        let (main, tail) = get(&chunks, b"NIAM").unwrap_or(&[]).as_chunks::<8>();
+        if header.len() < 32
+            || !tail.is_empty()
+            || (main.len() != MAP_SIDE * MAP_SIDE && !(main.is_empty() && global_wmo.is_some()))
+        {
             return Err(invalid("invalid WDT tile header"));
         }
         let ids = match get(&chunks, b"DIAM") {
@@ -74,6 +119,7 @@ impl Wdt {
         Ok(Self {
             flags: u32_at(header, 0),
             tiles,
+            global_wmo,
         })
     }
 }
@@ -407,6 +453,42 @@ mod tests {
             }
         }
         Terrain::parse(&bytes).unwrap()
+    }
+    #[test]
+    fn global_wmo_map_without_terrain_keeps_native_placement() {
+        let mut root = Vec::new();
+        let push = |root: &mut Vec<u8>, tag: &[u8; 4], bytes: &[u8]| {
+            root.extend(tag);
+            root.extend((bytes.len() as u32).to_le_bytes());
+            root.extend(bytes);
+        };
+        push(&mut root, b"REVM", &18u32.to_le_bytes());
+        push(&mut root, b"DHPM", &[0; 32]);
+        let mut row = [0; 64];
+        row[..4].copy_from_slice(&43u32.to_le_bytes());
+        row[4..8].copy_from_slice(&100u32.to_le_bytes());
+        row[8..12].copy_from_slice(&12.5f32.to_le_bytes());
+        row[58..60].copy_from_slice(&1u16.to_le_bytes());
+        row[62..64].copy_from_slice(&1024u16.to_le_bytes());
+        push(&mut root, b"FDOM", &row);
+        let wdt = Wdt::parse(&root).unwrap();
+        assert!(wdt.tiles.is_empty());
+        let world = wdt.global_wmo.unwrap();
+        assert_eq!(world.file_id, 43);
+        assert_eq!(world.unique_id, 100);
+        assert_eq!(world.position, [12.5, 0., 0.]);
+        assert_eq!(world.doodad_set, 1);
+        assert_eq!(world.scale, 1024);
+        push(&mut root, b"OMWM", b"World/Test.wmo\0");
+        assert_eq!(
+            Wdt::parse(&root)
+                .unwrap()
+                .global_wmo
+                .unwrap()
+                .name
+                .as_deref(),
+            Some("World/Test.wmo")
+        );
     }
     #[test]
     fn wdt_selects_correct_transposed_tile_and_file_ids() {

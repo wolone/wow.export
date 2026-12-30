@@ -167,6 +167,19 @@ impl SourceView {
                     ),
             );
         }
+        if let Some(id) = asset.global_wmo_id {
+            panel = panel
+                .child(div().text_sm().child(self.fmt("Global WMO: {0}", &[&id])))
+                .child(
+                    div()
+                        .id("map-global-export")
+                        .role(Role::Button)
+                        .cursor_pointer()
+                        .bg(rgb(0x22b549))
+                        .child(self.t("Export Global WMO"))
+                        .on_click(cx.listener(|view, _, _, cx| view.export_global_wmo(None, cx))),
+                );
+        }
         if let Some(terrain) = &asset.terrain {
             let (lo, hi) = terrain.height_range();
             panel = panel.child(self.fmt(
