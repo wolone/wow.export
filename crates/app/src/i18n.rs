@@ -315,6 +315,15 @@ impl Language {
             "World of Warcraft and related trademarks are registered trademarks of Blizzard Entertainment whom this application is not affiliated with." => {
                 "World of Warcraft 及相关商标为暴雪娱乐的注册商标，本应用与该公司无关联。"
             }
+            "Zones" => "区域",
+            "Filter zones by ID or name" => "按区域 ID 或名称筛选",
+            "{0} zones | Page {1}/{2}" => "{0} 个区域 | 第 {1}/{2} 页",
+            "Phase" => "相位",
+            "Phase {0}" => "相位 {0}",
+            "Export Map" => "导出地图",
+            "No map art available for this zone" => "该区域没有地图图块数据",
+            "Select a zone to preview its map." => "选择区域预览地图。",
+            "{0} x {1} | {2} tiles, {3} unavailable" => "{0} x {1} | {2} 个图块，{3} 个不可用",
             "Maps" => "地图",
             "Data" => "数据",
             "Text" => "文本",

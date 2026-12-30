@@ -10,6 +10,7 @@ pub mod table_data;
 pub mod terrain;
 pub mod texture_atlas;
 pub mod wdc;
+pub mod zone;
 
 use std::fs::File;
 use std::io::{self, Read};

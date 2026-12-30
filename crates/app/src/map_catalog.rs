@@ -237,6 +237,68 @@ impl SourceView {
             self.apply_filter(cx);
         }
     }
+    pub(super) fn expansion_buttons(
+        &self,
+        scope: &'static str,
+        selected: Option<u32>,
+        select: fn(&mut Self, Option<u32>, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .id(scope)
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .child(
+                div()
+                    .id("all-expansions")
+                    .role(Role::Button)
+                    .bg(rgb(if selected.is_none() {
+                        0x22b549
+                    } else {
+                        0x3c4147
+                    }))
+                    .px_2()
+                    .py_1()
+                    .cursor_pointer()
+                    .child(self.t("Show All"))
+                    .on_click(cx.listener(move |view, _, _, cx| select(view, None, cx))),
+            )
+            .children(EXPANSIONS.iter().enumerate().map(|(i, (name, _))| {
+                let name = *name;
+                div()
+                    .id(("expansion", i))
+                    .role(Role::Button)
+                    .cursor_pointer()
+                    .w(px(34.))
+                    .h(px(34.))
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(if selected == Some(i as u32) {
+                        0x22b549
+                    } else {
+                        0x6c757d
+                    }))
+                    .bg(rgb(0x3c4147))
+                    .when_some(
+                        self.expansion_icons.get(i).and_then(Option::as_ref),
+                        |p, image| {
+                            p.child(
+                                img(image.clone())
+                                    .size_full()
+                                    .object_fit(ObjectFit::Contain),
+                            )
+                        },
+                    )
+                    .when(
+                        self.expansion_icons.get(i).is_none_or(Option::is_none),
+                        |p| p.child(format!("{i}")),
+                    )
+                    .tooltip(move |_, cx| cx.new(|_| ExpansionTip(name)).into())
+                    .on_click(cx.listener(move |view, _, _, cx| select(view, Some(i as u32), cx)))
+            }))
+    }
     pub(super) fn map_expansion_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
@@ -247,67 +309,12 @@ impl SourceView {
                     .as_ref()
                     .is_some_and(|entries| entries.values().any(|e| e.map_id.is_some())),
                 |p| {
-                    p.child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .id("map-all-expansions")
-                                    .role(Role::Button)
-                                    .bg(rgb(if self.map_expansion.is_none() {
-                                        0x22b549
-                                    } else {
-                                        0x3c4147
-                                    }))
-                                    .px_2()
-                                    .py_1()
-                                    .cursor_pointer()
-                                    .child(self.t("Show All"))
-                                    .on_click(cx.listener(|view, _, _, cx| {
-                                        view.select_map_expansion(None, cx)
-                                    })),
-                            )
-                            .children(EXPANSIONS.iter().enumerate().map(|(i, (name, _))| {
-                                let name = *name;
-                                div()
-                                    .id(("map-expansion", i))
-                                    .role(Role::Button)
-                                    .cursor_pointer()
-                                    .w(px(34.))
-                                    .h(px(34.))
-                                    .rounded_md()
-                                    .border_1()
-                                    .border_color(rgb(if self.map_expansion == Some(i as u32) {
-                                        0x22b549
-                                    } else {
-                                        0x6c757d
-                                    }))
-                                    .bg(rgb(0x3c4147))
-                                    .when_some(
-                                        self.expansion_icons
-                                            .get(i)
-                                            .and_then(|image| image.as_ref()),
-                                        |p, image| {
-                                            p.child(
-                                                img(image.clone())
-                                                    .size_full()
-                                                    .object_fit(ObjectFit::Contain),
-                                            )
-                                        },
-                                    )
-                                    .when(
-                                        self.expansion_icons.get(i).is_none_or(Option::is_none),
-                                        |p| p.child(format!("{i}")),
-                                    )
-                                    .tooltip(move |_, cx| cx.new(|_| ExpansionTip(name)).into())
-                                    .on_click(cx.listener(move |view, _, _, cx| {
-                                        view.select_map_expansion(Some(i as u32), cx)
-                                    }))
-                            })),
-                    )
+                    p.child(self.expansion_buttons(
+                        "map-expansion-buttons",
+                        self.map_expansion,
+                        SourceView::select_map_expansion,
+                        cx,
+                    ))
                 },
             )
             .when(

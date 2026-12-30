@@ -27,6 +27,7 @@ mod texture_atlas_ui;
 mod texture_ui;
 mod ui_nav;
 mod ui_source;
+mod zone_ui;
 
 use assets::{Asset, ExportFormat, ExportOptions, Texture};
 use model_export::ModelFormat;
@@ -107,6 +108,13 @@ struct SourceView {
     data_names: Option<Arc<std::collections::BTreeMap<u32, String>>>,
     map_entries: Option<Arc<map_catalog::Directory>>,
     map_expansion: Option<u32>,
+    zone_catalog: Option<Arc<Vec<wow_export_core::zone::Zone>>>,
+    zone_area: Option<u32>,
+    zone_phase: Option<u32>,
+    zone_preview: Option<zone_ui::ZonePreview>,
+    zone_expansion: Option<u32>,
+    zone_page: usize,
+    zone_menu_open: bool,
     expansion_icons: Vec<Option<Arc<RenderImage>>>,
     nav_extra_open: bool,
     listfile: Option<Arc<Listfile>>,
@@ -195,6 +203,13 @@ impl SourceView {
             data_names: None,
             map_entries: None,
             map_expansion: None,
+            zone_catalog: None,
+            zone_area: None,
+            zone_phase: None,
+            zone_preview: None,
+            zone_expansion: None,
+            zone_page: 0,
+            zone_menu_open: false,
             expansion_icons: map_catalog::icons(),
             nav_extra_open: false,
             listfile: None,
@@ -1738,6 +1753,7 @@ impl SourceView {
     }
 
     fn clear_filter(&mut self) {
+        self.zone_page = 0;
         self.search_query.clear();
         self.filtered_ids = None;
         self.page = 0;
@@ -1856,6 +1872,11 @@ impl SourceView {
 
     fn apply_filter(&mut self, cx: &mut Context<Self>) {
         if self.loading {
+            return;
+        }
+        if self.zone_catalog.is_some() {
+            self.zone_page = 0;
+            cx.notify();
             return;
         }
         if self.search_query.trim().is_empty() {
@@ -2414,7 +2435,7 @@ impl SourceView {
                         div()
                             .id("resource-search")
                             .role(Role::TextInput)
-                            .aria_label(self.t("Filter by FileDataID or path"))
+                            .aria_label(self.t(if self.zone_catalog.is_some(){"Filter zones by ID or name"}else{"Filter by FileDataID or path"}))
                             .track_focus(&self.search_focus)
                             .flex_1()
                             .min_w_0()
@@ -2496,7 +2517,7 @@ impl SourceView {
                     ),
                 )
             })
-            .child(
+            .when(self.zone_catalog.is_none(), |panel|panel.child(
                 div()
                     .flex_1()
                     .min_h_0()
@@ -2745,7 +2766,8 @@ impl SourceView {
                                 ),
                         )
                     }),
-            )
+            ))
+            .when(self.zone_catalog.is_some(),|p|p.child(self.zone_workspace(window,cx)))
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
@@ -2933,6 +2955,7 @@ enum SmokeOutput {
     Map,
     Catalog,
     Install,
+    Zone,
 }
 fn verify_source(
     window: &mut Window,
@@ -2944,13 +2967,15 @@ fn verify_source(
     output_mode: Option<(SmokeOutput, PathBuf)>,
 ) {
     cx.spawn_in(window, async move |this, cx| {
-        let (model_output,map_output,catalog_output,install_output)=match output_mode{
-            Some((SmokeOutput::Model,p))=>(Some(p),None,None,None),
-            Some((SmokeOutput::Map,p))=>(None,Some(p),None,None),
-            Some((SmokeOutput::Catalog,p))=>(None,None,Some(p),None),
-            Some((SmokeOutput::Install,p))=>(None,None,None,Some(p)),
-            None=>(None,None,None,None),
+        let (model_output,map_output,catalog_output,install_output,zone_output)=match output_mode{
+            Some((SmokeOutput::Model,p))=>(Some(p),None,None,None,None),
+            Some((SmokeOutput::Map,p))=>(None,Some(p),None,None,None),
+            Some((SmokeOutput::Catalog,p))=>(None,None,Some(p),None,None),
+            Some((SmokeOutput::Install,p))=>(None,None,None,Some(p),None),
+            Some((SmokeOutput::Zone,p))=>(None,None,None,None,Some(p)),
+            None=>(None,None,None,None,None),
         };
+        let mut zone_step=0;
         let mut language_step=0;
         let mut source_restore=None;
         let mut source_roundtrip=false;
@@ -2979,7 +3004,7 @@ fn verify_source(
         let mut mpq_step=0;
         let mut animation_step=0;
         let output = verify_texture.then(|| tempfile::tempdir().expect("smoke output directory"));
-        for _ in 0..if map_output.is_some() || model_output.is_some() || catalog_output.is_some() || install_output.is_some() {120} else {30} {
+        for _ in 0..if map_output.is_some() || model_output.is_some() || catalog_output.is_some() || install_output.is_some() || zone_output.is_some() {120} else {30} {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(1))
                 .await;
@@ -3045,6 +3070,17 @@ fn verify_source(
                             if binary { assert!(path.is_dir()); }
                             println!("AUTO LISTFILE SMOKE PASS: local fixture names loaded with source");
                         }
+                    }
+                    if let Some(path)=zone_output.as_ref(){
+                        match zone_step {
+                            0=>view.load_zones(_cx),
+                            1=>{let zones=view.zone_catalog.as_ref().unwrap();assert_eq!(zones.len(),1);assert_eq!(zones[0].id,100);assert_eq!(zones[0].phases.iter().map(|p|p.id).collect::<Vec<_>>(),[0,7]);view.search_query="100".into();view.apply_filter(_cx); assert_eq!(view.filtered_zones().len(),1);view.select_zone(100,Some(0),_cx);},
+                            2=>{let p=view.zone_preview.as_ref().unwrap();assert_eq!(p.source.as_raw(),&[230,20,10,255,10,20,230,255]);view.export_zone_png(Some(path.join("phase0.png")),_cx);},
+                            3=>{assert_eq!(image::open(path.join("phase0.png")).unwrap().to_rgba8().as_raw(),&[230,20,10,255,10,20,230,255]);view.select_zone(100,Some(7),_cx);},
+                            4=>{assert_eq!(view.zone_preview.as_ref().unwrap().source.as_raw(),&[10,20,230,255,230,20,10,255]);view.export_zone_png(Some(path.join("phase7.png")),_cx);},
+                            _=>{assert_eq!(image::open(path.join("phase7.png")).unwrap().to_rgba8().as_raw(),&[10,20,230,255,230,20,10,255]);println!("ZONE SMOKE PASS: actual AreaTable/UiMap linking, phase switch, exact tile composition and PNG");window.remove_window();return true;}
+                        }
+                        zone_step+=1;return false;
                     }
                     if verify_font && view.category!=Some(ui_nav::Category::Fonts){view.select_category(ui_nav::Category::Fonts,_cx);return false;}
                     if verify_text && view.category!=Some(ui_nav::Category::Text){view.select_category(ui_nav::Category::Text,_cx);return false;}
@@ -3660,11 +3696,13 @@ fn main() {
     let mpq_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-mpq"));
     let install_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-install"));
     let catalog_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-catalog"));
+    let zone_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-zone"));
     let map_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-map"));
     let build_smoke = install_smoke
         || catalog_smoke
         || mpq_smoke
         || map_smoke
+        || zone_smoke
         || animation_smoke
         || model_smoke
         || texture_smoke
@@ -3673,7 +3711,9 @@ fn main() {
         || first.as_deref() == Some(std::ffi::OsStr::new("--smoke-build"));
     let smoke = build_smoke || first.as_deref() == Some(std::ffi::OsStr::new("--smoke-source"));
     let installation = if smoke { args.next() } else { first }.map(PathBuf::from);
-    let mode = if install_smoke {
+    let mode = if zone_smoke {
+        Some(SmokeOutput::Zone)
+    } else if install_smoke {
         Some(SmokeOutput::Install)
     } else if catalog_smoke {
         Some(SmokeOutput::Catalog)

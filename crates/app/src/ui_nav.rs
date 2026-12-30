@@ -70,7 +70,7 @@ impl Section {
             Self::Catalog(kind) => kind.title(),
             Self::Raw => "Browse Raw Client Files",
             Self::Install => "Browse Install Manifest",
-            Self::Zones => "Zones (not migrated)",
+            Self::Zones => "Zones",
         }
     }
     fn icon(self) -> &'static [u8] {
@@ -198,7 +198,9 @@ impl Render for NavTooltip {
 }
 impl SourceView {
     fn active_section(&self) -> Section {
-        if let Some(catalog) = &self.catalog {
+        if self.zone_catalog.is_some() {
+            Section::Zones
+        } else if let Some(catalog) = &self.catalog {
             Section::Catalog(catalog.kind)
         } else if self.install_catalog.is_some() {
             Section::Install
@@ -215,6 +217,7 @@ impl SourceView {
         self.data_names = None;
         self.map_entries = None;
         self.map_expansion = None;
+        self.clear_zones();
     }
     pub(super) fn select_raw_section(&mut self, cx: &mut Context<Self>) {
         if self.loading {
@@ -327,10 +330,7 @@ impl SourceView {
             Section::Catalog(kind) => self.load_catalog(kind, false, cx),
             Section::Raw => self.select_raw_section(cx),
             Section::Install => self.load_install(cx),
-            Section::Zones => {
-                self.error = Some("Zones (not migrated)".into());
-                cx.notify();
-            }
+            Section::Zones => self.load_zones(cx),
         }
     }
     pub(super) fn original_navigation(&self, cx: &mut Context<Self>) -> impl IntoElement {
