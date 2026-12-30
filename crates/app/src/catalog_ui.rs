@@ -210,7 +210,7 @@ impl SourceView {
                 .gap_1()
                 .p_1()
                 .rounded_md()
-                .bg(rgb(0x222a34))
+                .bg(rgb(0x3c4147))
                 .child(
                     div().flex().flex_wrap().gap_1().children(
                         [
@@ -229,7 +229,7 @@ impl SourceView {
                                 .px_2()
                                 .py_1()
                                 .rounded_md()
-                                .bg(rgb(0x315e86))
+                                .bg(rgb(0x22b549))
                                 .cursor_pointer()
                                 .child(self.t(kind.title()))
                                 .on_click(cx.listener(move |view, _, _, cx| {
@@ -362,7 +362,7 @@ impl SourceView {
                                     .id(("catalog-model", i * 16 + j))
                                     .role(Role::Button)
                                     .px_1()
-                                    .bg(rgb(0x315e86))
+                                    .bg(rgb(0x22b549))
                                     .cursor_pointer()
                                     .child(self.fmt("Model {0}", &[&id]))
                                     .on_click(cx.listener(move |view, _, _, cx| {
@@ -389,7 +389,7 @@ impl SourceView {
                                     .id(("catalog-texture", i * 16 + j))
                                     .role(Role::Button)
                                     .px_1()
-                                    .bg(rgb(0x343c46))
+                                    .bg(rgb(0x3c4147))
                                     .cursor_pointer()
                                     .child(self.fmt("Texture {0}", &[&id]))
                                     .on_click(cx.listener(move |view, _, _, cx| {

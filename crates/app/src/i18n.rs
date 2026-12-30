@@ -253,6 +253,24 @@ impl Language {
             "Automatic listfile unavailable; import manually" => {
                 "无法自动加载 Listfile；请手动导入"
             }
+            "Open Local Installation (Recommended)" => "打开本地安装（推荐）",
+            "Explore a locally installed World of Warcraft installation on your machine" => {
+                "浏览当前电脑上已安装的魔兽世界资源"
+            }
+            "Use Battle.net CDN" => "使用 Battle.net CDN",
+            "Explore available builds without installation directly from the Battle.net servers" => {
+                "直接从 Battle.net 服务器浏览可用版本，无需安装游戏"
+            }
+            "Open Legacy Installation" => "打开旧版安装",
+            "Explore a legacy MPQ-based installation on your machine" => {
+                "浏览当前电脑上基于 MPQ 的旧版客户端"
+            }
+            "Select Build" => "选择版本",
+            "Return to Installations" => "返回安装来源",
+            "Website" => "网站",
+            "World of Warcraft and related trademarks are registered trademarks of Blizzard Entertainment whom this application is not affiliated with." => {
+                "World of Warcraft 及相关商标为暴雪娱乐的注册商标，本应用与该公司无关联。"
+            }
             _ => english,
         }
     }

@@ -14,3 +14,9 @@
 使用合成资源运行现有 GPUI smoke，例如 wow-export-app --smoke-model <installation> <empty-output-directory>，验证窗口由 1040×680 缩小到 720×520、紧凑资源/预览入口状态切换及恢复宽窗口，随后验证模型导出行为。普通 fmt/check/Clippy 和 workspace tests 仍为必要检查。
 
 视觉截图工具暂不可用，实际 GPUI 窗口缩放和操作已经验证，但未完成截图级像素对比。后续可依据真实用户使用反馈调整分栏比例、信息密度和细节。
+
+## 原版界面复刻阶段
+
+以用户最新要求为准，原 JavaScript/NW.js 的 src/index.html、src/app.css、source selector、各 tab 模块与原图标为视觉和交互基线，不再任意另创整体样式。第一阶段还原原版深灰/绿色主题、32px 现有 logo、底部原版链接与商标说明，以及来源选择三个虚线卡片（本地、CDN、旧版 MPQ）和独立版本选择页。保留 Rust 双语、自适应及真实功能；CDN 产品选择当前仍复用 Rust 原工作流，后续向原版交互等价。
+
+实际合成 GPUI 验证来源卡片/返回/版本加载、宽窄窗口、自动 Listfile 与模型输出；60 项测试和 Clippy 通过。原版资源导航和各专用页面继续分阶段迁移，不以外壳或截图冒充功能完整等价；截图级视觉审阅仍待补。

@@ -195,7 +195,7 @@ impl SourceView {
         let count = self.character_options.len();
         let pages = count.div_ceil(5).max(1);
         let page = self.character_page.min(pages - 1);
-        div().flex().flex_col().gap_1().p_1().bg(rgb(0x222a34))
+        div().flex().flex_col().gap_1().p_1().bg(rgb(0x3c4147))
             .child(div().id("character-options").role(Role::Button).cursor_pointer().child(self.t("Load character geoset options"))
                 .on_click(cx.listener(|v,_,_,cx|v.load_character_options(cx))))
             .when(count>0,|panel|panel

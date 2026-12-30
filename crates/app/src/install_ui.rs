@@ -254,7 +254,7 @@ impl SourceView {
             .gap_1()
             .p_1()
             .rounded_md()
-            .bg(rgb(0x222a34))
+            .bg(rgb(0x3c4147))
             .child(
                 div()
                     .id("load-install")

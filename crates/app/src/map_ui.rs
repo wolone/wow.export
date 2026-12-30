@@ -20,7 +20,7 @@ impl SourceView {
                     .px_2()
                     .py_1()
                     .rounded_md()
-                    .bg(rgb(0x315e86))
+                    .bg(rgb(0x22b549))
                     .cursor_pointer()
                     .on_click(cx.listener(move |view, _, _, cx| view.export_map(format, None, cx)))
                     .child(self.t(label))
@@ -31,7 +31,7 @@ impl SourceView {
             .gap_2()
             .p_2()
             .rounded_md()
-            .bg(rgb(0x222a34));
+            .bg(rgb(0x3c4147));
         if let Some((map, image)) = &asset.map {
             let page = self.map_page;
             let start = page * 16;
@@ -114,7 +114,7 @@ impl SourceView {
                                     div()
                                         .flex()
                                         .gap_1()
-                                        .bg(rgb(0x343c46))
+                                        .bg(rgb(0x3c4147))
                                         .rounded_md()
                                         .px_1()
                                         .py_1()

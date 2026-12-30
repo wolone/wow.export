@@ -14,6 +14,7 @@ mod model_preview;
 mod pose;
 mod preferences;
 mod sources;
+mod ui_source;
 
 use assets::{Asset, ExportFormat, ExportOptions, Texture};
 use model_export::ModelFormat;
@@ -68,6 +69,7 @@ actions!(wow_export, [OpenInstallation, CancelLoad]);
 struct SourceView {
     focus: FocusHandle,
     prefs: preferences::Preferences,
+    brand_logo: Option<Arc<RenderImage>>,
     search_focus: FocusHandle,
     installation: Option<PathBuf>,
     builds: Vec<BuildInfo>,
@@ -137,6 +139,7 @@ impl SourceView {
         Self {
             focus,
             prefs,
+            brand_logo: ui_source::brand_logo(),
             search_focus: cx.focus_handle(),
             installation: None,
             builds: Vec::new(),
@@ -190,6 +193,15 @@ impl SourceView {
     }
 
     fn load_installation(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.load_installation_kind(path, false, cx);
+    }
+
+    fn load_installation_kind(
+        &mut self,
+        path: Option<PathBuf>,
+        force_legacy: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.loading {
             return;
         }
@@ -218,7 +230,7 @@ impl SourceView {
                 Ok(Some(path)) => {
                     let selected = path.clone();
                     cx.background_spawn(async move {
-                        if path.join(".build.info").is_file() {
+                        if !force_legacy && path.join(".build.info").is_file() {
                             read_build_info(&path)
                         } else {
                             wow_export_storage::mpq::discover(&path)?;
@@ -474,26 +486,26 @@ impl SourceView {
     fn remote_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div().flex().flex_col().gap_2()
             .child(div().id("remote-toggle").role(Role::Button).px_3().py_2().rounded_md()
-                .bg(rgb(0x343c46)).cursor_pointer()
+                .bg(rgb(0x3c4147)).cursor_pointer()
                 .on_click(cx.listener(|view, _, _, cx| {view.remote_visible = !view.remote_visible; cx.notify();}))
                 .child(self.t(if self.remote_visible {"Hide CDN options"} else {"Remote Battle.net CDN"})))
             .when(self.remote_visible, |panel| panel
                 .child(div().flex().flex_wrap().gap_1().children(REGIONS.into_iter().map(|region| {
                     div().id(region).role(Role::Button).px_2().py_1().rounded_md()
-                        .bg(rgb(if self.remote_region == region {0x315e86} else {0x343c46}))
+                        .bg(rgb(if self.remote_region == region {0x22b549} else {0x3c4147}))
                         .cursor_pointer().on_click(cx.listener(move |view, _, _, cx| {view.remote_region=region; cx.notify();}))
                         .child(region)
                 })))
                 .child(div().flex().flex_wrap().gap_1().children(PRODUCTS.into_iter().map(|(product,label)| {
                     div().id(product).role(Role::Button).px_2().py_1().rounded_md()
-                        .bg(rgb(if self.remote_product == product {0x315e86} else {0x343c46}))
+                        .bg(rgb(if self.remote_product == product {0x22b549} else {0x3c4147}))
                         .cursor_pointer().on_click(cx.listener(move |view, _, _, cx| {view.remote_product=product; cx.notify();}))
                         .child(self.t(label))
                 })))
-                .child(div().id("load-remote").role(Role::Button).px_3().py_2().rounded_md().bg(rgb(0x315e86))
+                .child(div().id("load-remote").role(Role::Button).px_3().py_2().rounded_md().bg(rgb(0x22b549))
                     .cursor_pointer().on_click(cx.listener(|view, _, _, cx| view.load_remote(cx)))
                     .child(self.t("Load selected CDN build")))
-                .child(div().text_sm().text_color(rgb(0x9caab8)).child(self.t("Downloads build metadata; game resources are requested only on inspection."))))
+                .child(div().text_sm().text_color(rgb(0xb7b9be)).child(self.t("Downloads build metadata; game resources are requested only on inspection."))))
     }
 
     fn select_locale(&mut self, locale: u32, cx: &mut Context<Self>) {
@@ -1019,7 +1031,7 @@ impl SourceView {
                                 .px_2()
                                 .py_1()
                                 .rounded_md()
-                                .bg(rgb(0x343c46))
+                                .bg(rgb(0x3c4147))
                                 .cursor_pointer()
                                 .on_click(cx.listener(|view, _, _, cx| view.next_clip(cx)))
                                 .child(self.t("Next clip")),
@@ -1031,7 +1043,7 @@ impl SourceView {
                                 .px_2()
                                 .py_1()
                                 .rounded_md()
-                                .bg(rgb(0x315e86))
+                                .bg(rgb(0x22b549))
                                 .cursor_pointer()
                                 .on_click(cx.listener(|view, _, _, cx| view.toggle_animation(cx)))
                                 .child(self.t(if self.animation_playing {
@@ -1047,7 +1059,7 @@ impl SourceView {
                                 .px_2()
                                 .py_1()
                                 .rounded_md()
-                                .bg(rgb(0x343c46))
+                                .bg(rgb(0x3c4147))
                                 .cursor_pointer()
                                 .on_click(cx.listener(|view, _, _, cx| view.preview_pose(None, cx)))
                                 .child(self.t("Bind pose")),
@@ -1060,7 +1072,7 @@ impl SourceView {
                                     .px_2()
                                     .py_1()
                                     .rounded_md()
-                                    .bg(rgb(0x315e86))
+                                    .bg(rgb(0x22b549))
                                     .cursor_pointer()
                                     .on_click(
                                         cx.listener(|view, _, _, cx| view.load_preview_tracks(cx)),
@@ -1101,7 +1113,7 @@ impl SourceView {
                             .px_2()
                             .py_1()
                             .rounded_md()
-                            .bg(rgb(0x343c46))
+                            .bg(rgb(0x3c4147))
                             .cursor_pointer()
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 view.change_model(yaw.rem_euclid(360), zoom, cx)
@@ -1127,7 +1139,7 @@ impl SourceView {
                             .px_2()
                             .py_1()
                             .rounded_md()
-                            .bg(rgb(0x315e86))
+                            .bg(rgb(0x22b549))
                             .cursor_pointer()
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 view.export_model(format, None, cx)
@@ -1357,7 +1369,7 @@ impl SourceView {
                         .px_2()
                         .py_1()
                         .rounded_md()
-                        .bg(rgb(0x343c46))
+                        .bg(rgb(0x3c4147))
                         .cursor_pointer()
                         .on_click(cx.listener(|view, _, _, cx| {
                             if view.loading {
@@ -1382,7 +1394,7 @@ impl SourceView {
                         .px_2()
                         .py_1()
                         .rounded_md()
-                        .bg(rgb(0x343c46))
+                        .bg(rgb(0x3c4147))
                         .cursor_pointer()
                         .on_click(cx.listener(|view, _, _, cx| {
                             if !view.loading {
@@ -1411,9 +1423,9 @@ impl SourceView {
                             .py_1()
                             .rounded_md()
                             .bg(rgb(if self.selected.is_empty() {
-                                0x343c46
+                                0x3c4147
                             } else {
-                                0x315e86
+                                0x22b549
                             }))
                             .cursor_pointer()
                             .on_click(cx.listener(move |view, _, _, cx| {
@@ -1429,7 +1441,7 @@ impl SourceView {
                         .px_2()
                         .py_1()
                         .rounded_md()
-                        .bg(rgb(if self.overwrite { 0x9d4827 } else { 0x343c46 }))
+                        .bg(rgb(if self.overwrite { 0x9d4827 } else { 0x3c4147 }))
                         .cursor_pointer()
                         .on_click(cx.listener(|view, _, _, cx| {
                             if !view.loading {
@@ -1444,6 +1456,18 @@ impl SourceView {
                         })),
                 ),
         )
+    }
+
+    fn return_to_installations(&mut self, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        self.return_to_builds(cx);
+        self.installation = None;
+        self.builds.clear();
+        self.listfile = None;
+        self.remote_visible = false;
+        cx.notify();
     }
 
     fn return_to_builds(&mut self, cx: &mut Context<Self>) {
@@ -1666,7 +1690,7 @@ impl SourceView {
                 .px_2()
                 .py_1()
                 .rounded_md()
-                .bg(rgb(0x315e86))
+                .bg(rgb(0x22b549))
                 .cursor_pointer()
                 .on_click(cx.listener(move |view, _, _, cx| view.export_asset(format, None, cx)))
                 .child(self.t(label))
@@ -1677,7 +1701,7 @@ impl SourceView {
             .gap_3()
             .p_3()
             .rounded_md()
-            .bg(rgb(0x222a34))
+            .bg(rgb(0x3c4147))
             .when_some(asset.model.as_ref(), |panel, model| {
                 panel.child(
                     img(model.image.clone())
@@ -1747,7 +1771,7 @@ impl SourceView {
                                                 .px_2()
                                                 .py_1()
                                                 .rounded_md()
-                                                .bg(rgb(0x315e86))
+                                                .bg(rgb(0x22b549))
                                                 .cursor_pointer()
                                                 .child(self.t("Open with Windows viewer"))
                                                 .on_click(cx.listener(|view, _, _, cx| {
@@ -1771,7 +1795,7 @@ impl SourceView {
                                             .px_2()
                                             .py_1()
                                             .rounded_md()
-                                            .bg(rgb(0x315e86))
+                                            .bg(rgb(0x22b549))
                                             .cursor_pointer()
                                             .child(self.t("Import DBD"))
                                             .on_click(cx.listener(|view, _, _, cx| {
@@ -1791,7 +1815,7 @@ impl SourceView {
                                         .px_2()
                                         .py_1()
                                         .rounded_md()
-                                        .bg(rgb(0x315e86))
+                                        .bg(rgb(0x22b549))
                                         .cursor_pointer()
                                         .child(self.t("Copy text"))
                                         .on_click(cx.listener(|view, _, _, cx| {
@@ -1858,7 +1882,7 @@ impl SourceView {
                                             .px_2()
                                             .py_1()
                                             .rounded_md()
-                                            .bg(rgb(0x343c46))
+                                            .bg(rgb(0x3c4147))
                                             .cursor_pointer()
                                             .on_click(cx.listener(move |view, _, _, cx| {
                                                 if level > 0 {
@@ -1874,7 +1898,7 @@ impl SourceView {
                                             .px_2()
                                             .py_1()
                                             .rounded_md()
-                                            .bg(rgb(0x343c46))
+                                            .bg(rgb(0x3c4147))
                                             .cursor_pointer()
                                             .on_click(cx.listener(move |view, _, _, cx| {
                                                 if level + 1 < mips {
@@ -1893,9 +1917,9 @@ impl SourceView {
                                                     .py_1()
                                                     .rounded_md()
                                                     .bg(rgb(if mask & bit != 0 {
-                                                        0x315e86
+                                                        0x22b549
                                                     } else {
-                                                        0x343c46
+                                                        0x3c4147
                                                     }))
                                                     .cursor_pointer()
                                                     .on_click(cx.listener(move |view, _, _, cx| {
@@ -1954,7 +1978,7 @@ impl SourceView {
                                     .px_3()
                                     .py_2()
                                     .rounded_md()
-                                    .bg(rgb(0x343c46))
+                                    .bg(rgb(0x3c4147))
                                     .cursor_pointer()
                                     .on_click(
                                         cx.listener(|view, _, _, cx| view.return_to_builds(cx)),
@@ -1980,7 +2004,7 @@ impl SourceView {
                             .px_3()
                             .py_2()
                             .rounded_md()
-                            .bg(rgb(0x343c46))
+                            .bg(rgb(0x3c4147))
                             .child(self.t(if self.resource_options_open {
                                 "Hide data options"
                             } else {
@@ -1994,7 +2018,7 @@ impl SourceView {
                     .when(
                         !matches!(self.active_build, Some(ActiveBuild::Mpq(_))),
                         |row| {
-                            row.child(div().text_sm().text_color(rgb(0x9caab8)).child(
+                            row.child(div().text_sm().text_color(rgb(0xb7b9be)).child(
                                 self.listfile.as_ref().map_or_else(
                                     || self.t("No names loaded").to_owned(),
                                     |list| self.fmt("Listfile: {0} names", &[&list.count()]),
@@ -2009,7 +2033,7 @@ impl SourceView {
                                         .px_2()
                                         .py_1()
                                         .rounded_md()
-                                        .bg(rgb(0x343c46))
+                                        .bg(rgb(0x3c4147))
                                         .child(self.t("Load Listfile automatically"))
                                         .on_click(cx.listener(|view, _, _, cx| {
                                             view.retry_automatic_listfile(cx)
@@ -2030,7 +2054,7 @@ impl SourceView {
                         .gap_2()
                         .p_2()
                         .rounded_md()
-                        .bg(rgb(0x1d2630))
+                        .bg(rgb(0x2c3136))
                         .child(
                             div()
                                 .flex()
@@ -2045,9 +2069,9 @@ impl SourceView {
                                         .py_1()
                                         .rounded_md()
                                         .bg(rgb(if self.locale == mask {
-                                            0x315e86
+                                            0x22b549
                                         } else {
-                                            0x343c46
+                                            0x3c4147
                                         }))
                                         .cursor_pointer()
                                         .on_click(cx.listener(move |view, _, _, cx| {
@@ -2069,7 +2093,7 @@ impl SourceView {
                                         .px_2()
                                         .py_1()
                                         .rounded_md()
-                                        .bg(rgb(0x315e86))
+                                        .bg(rgb(0x22b549))
                                         .cursor_pointer()
                                         .on_click(cx.listener(|view, _, _, cx| {
                                             view.load_listfile(None, false, cx)
@@ -2083,14 +2107,14 @@ impl SourceView {
                                         .px_2()
                                         .py_1()
                                         .rounded_md()
-                                        .bg(rgb(0x315e86))
+                                        .bg(rgb(0x22b549))
                                         .cursor_pointer()
                                         .on_click(cx.listener(|view, _, _, cx| {
                                             view.load_listfile(None, true, cx)
                                         }))
                                         .child(self.t("Binary folder")),
                                 )
-                                .child(div().text_sm().text_color(rgb(0x9caab8)).child(
+                                .child(div().text_sm().text_color(rgb(0xb7b9be)).child(
                                     self.listfile.as_ref().map_or_else(
                                         || self.t("No names loaded").to_owned(),
                                         |listfile| {
@@ -2122,11 +2146,11 @@ impl SourceView {
                             .rounded_md()
                             .border_1()
                             .border_color(rgb(if self.search_focus.is_focused(window) {
-                                0x79b4eb
+                                0x57afe2
                             } else {
-                                0x465460
+                                0x6c757d
                             }))
-                            .bg(rgb(0x222a34))
+                            .bg(rgb(0x3c4147))
                             .on_click(cx.listener(|view, _, window, cx| {
                                 window.focus(&view.search_focus, cx)
                             }))
@@ -2146,7 +2170,7 @@ impl SourceView {
                             .px_3()
                             .py_2()
                             .rounded_md()
-                            .bg(rgb(0x315e86))
+                            .bg(rgb(0x22b549))
                             .cursor_pointer()
                             .on_click(cx.listener(|view, _, _, cx| view.apply_filter(cx)))
                             .child(self.t("Search")),
@@ -2158,7 +2182,7 @@ impl SourceView {
                             .px_3()
                             .py_2()
                             .rounded_md()
-                            .bg(rgb(0x343c46))
+                            .bg(rgb(0x3c4147))
                             .cursor_pointer()
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.clear_filter();
@@ -2183,9 +2207,9 @@ impl SourceView {
                                     .py_2()
                                     .rounded_md()
                                     .bg(rgb(if self.compact_preview == preview {
-                                        0x315e86
+                                        0x22b549
                                     } else {
-                                        0x343c46
+                                        0x3c4147
                                     }))
                                     .child(self.t(label))
                                     .on_click(cx.listener(move |view, _, _, cx| {
@@ -2214,7 +2238,7 @@ impl SourceView {
                                 .gap_2()
                                 .p_3()
                                 .rounded_md()
-                                .bg(rgb(0x1b232d))
+                                .bg(rgb(0x343a40))
                                 .child(div().text_lg().child(self.t("Resources")))
                                 .when(raw_view, |panel| {
                                     panel
@@ -2239,7 +2263,7 @@ impl SourceView {
                                                         .px_2()
                                                         .py_1()
                                                         .rounded_md()
-                                                        .bg(rgb(0x343c46))
+                                                        .bg(rgb(0x3c4147))
                                                         .cursor_pointer()
                                                         .on_click(cx.listener(|view, _, _, cx| {
                                                             view.page = view.page.saturating_sub(1);
@@ -2259,7 +2283,7 @@ impl SourceView {
                                                         .px_2()
                                                         .py_1()
                                                         .rounded_md()
-                                                        .bg(rgb(0x343c46))
+                                                        .bg(rgb(0x3c4147))
                                                         .cursor_pointer()
                                                         .on_click(cx.listener(|view, _, _, cx| {
                                                             if view.page + 1
@@ -2306,12 +2330,12 @@ impl SourceView {
                                                                     .as_ref()
                                                                     .is_some_and(|a| a.id == id)
                                                                 {
-                                                                    0x294458
+                                                                    0x2c563d
                                                                 } else {
-                                                                    0x222a34
+                                                                    0x3c4147
                                                                 },
                                                             ))
-                                                            .hover(|style| style.bg(rgb(0x315e86)))
+                                                            .hover(|style| style.bg(rgb(0x22b549)))
                                                             .cursor_pointer()
                                                             .on_click(cx.listener(
                                                                 move |view, _, _, cx| {
@@ -2333,9 +2357,9 @@ impl SourceView {
                                                                             .selected
                                                                             .contains(&id)
                                                                         {
-                                                                            0x315e86
+                                                                            0x22b549
                                                                         } else {
-                                                                            0x343c46
+                                                                            0x3c4147
                                                                         },
                                                                     ))
                                                                     .cursor_pointer()
@@ -2387,7 +2411,7 @@ impl SourceView {
                                                                 div()
                                                                     .flex_shrink_0()
                                                                     .text_sm()
-                                                                    .text_color(rgb(0x9caab8))
+                                                                    .text_color(rgb(0xb7b9be))
                                                                     .child(format!("#{id}")),
                                                             )
                                                         }),
@@ -2425,7 +2449,7 @@ impl SourceView {
                                 .gap_2()
                                 .p_3()
                                 .rounded_md()
-                                .bg(rgb(0x1b232d))
+                                .bg(rgb(0x343a40))
                                 .child(div().text_lg().child(self.t("Preview and export")))
                                 .child(
                                     div()
@@ -2451,7 +2475,7 @@ impl SourceView {
                                                     .items_center()
                                                     .justify_center()
                                                     .text_sm()
-                                                    .text_color(rgb(0x9caab8))
+                                                    .text_color(rgb(0xb7b9be))
                                                     .child(self.t(
                                                         "Select a resource to preview and export.",
                                                     )),
@@ -2507,10 +2531,11 @@ impl Render for SourceView {
             .on_action(cx.listener(|view, _: &OpenInstallation, _, cx| view.open_installation(cx)))
             .on_action(cx.listener(|view, _: &CancelLoad, _, cx| view.cancel(cx)))
             .size_full()
+            .font_family("Segoe UI")
             .flex()
             .flex_col()
-            .bg(rgb(0x15191f))
-            .text_color(rgb(0xe5eaf0))
+            .bg(rgb(0x343a40))
+            .text_color(rgb(0xd5d6d7))
             .child(
                 div()
                     .flex()
@@ -2519,15 +2544,18 @@ impl Render for SourceView {
                     .justify_between()
                     .gap_2()
                     .px_4()
-                    .py_2()
-                    .bg(rgb(0x10141a))
+                    .min_h(px(53.))
+                    .py_1()
+                    .border_b_1()
+                    .border_color(rgb(0x6c757d))
+                    .bg(rgb(0x2c3136))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_3()
-                            .child(div().text_xl().child("wow.export"))
-                            .child(div().text_sm().text_color(rgb(0x8e9cad)).child(self.t(
+                            .child(self.original_brand(cx))
+                            .child(div().text_sm().text_color(rgb(0xb7b9be)).child(self.t(
                                 if self.active_build.is_some() {
                                     "Resource workspace"
                                 } else {
@@ -2544,7 +2572,7 @@ impl Render for SourceView {
                             .child(
                                 div()
                                     .text_sm()
-                                    .text_color(rgb(0x9caab8))
+                                    .text_color(rgb(0xb7b9be))
                                     .child(self.t("Language")),
                             )
                             .child(div().flex().flex_wrap().gap_1().children(
@@ -2558,9 +2586,9 @@ impl Render for SourceView {
                                             .py_1()
                                             .rounded_md()
                                             .bg(rgb(if self.prefs.language == language {
-                                                0x315e86
+                                                0x22b549
                                             } else {
-                                                0x343c46
+                                                0x3c4147
                                             }))
                                             .cursor_pointer()
                                             .child(language.name())
@@ -2579,7 +2607,7 @@ impl Render for SourceView {
                                         .px_3()
                                         .py_2()
                                         .rounded_md()
-                                        .bg(rgb(0x343c46))
+                                        .bg(rgb(0x3c4147))
                                         .cursor_pointer()
                                         .on_click(cx.listener(|view, _, _, cx| view.cancel(cx)))
                                         .child(self.t("Cancel")),
@@ -2596,8 +2624,8 @@ impl Render for SourceView {
                     .px_4()
                     .py_1()
                     .text_sm()
-                    .bg(rgb(0x1b232d))
-                    .text_color(rgb(0x9caab8))
+                    .bg(rgb(0x343a40))
+                    .text_color(rgb(0xb7b9be))
                     .child(self.t(status))
                     .when_some(self.remote_summary.as_ref(), |panel, summary| {
                         panel.child(summary.clone())
@@ -2628,125 +2656,13 @@ impl Render for SourceView {
                     .flex_col()
                     .p_3()
                     .when(self.active_build.is_none(), |panel| {
-                        panel.child(
-                            div()
-                                .id("source-scroll")
-                                .flex_1()
-                                .min_h_0()
-                                .overflow_y_scroll()
-                                .flex()
-                                .flex_col()
-                                .gap_3()
-                                .p_3()
-                                .rounded_md()
-                                .bg(rgb(0x1b232d))
-                                .child(div().text_2xl().child(self.t("Choose a source")))
-                                .child(div().text_sm().text_color(rgb(0x9caab8)).child(
-                                    self.t("Browse local installations or public Battle.net CDN."),
-                                ))
-                                .child(
-                                    div().flex().gap_3().child(
-                                        div()
-                                            .id("open-installation")
-                                            .role(Role::Button)
-                                            .aria_label(self.t("Open local installation"))
-                                            .px_4()
-                                            .py_3()
-                                            .rounded_md()
-                                            .bg(rgb(0x315e86))
-                                            .cursor_pointer()
-                                            .hover(|s| s.bg(rgb(0x4179a8)))
-                                            .on_click(cx.listener(|view, _, _, cx| {
-                                                view.open_installation(cx)
-                                            }))
-                                            .child(self.t("Open local installation (Ctrl+O)")),
-                                    ),
-                                )
-                                .when_some(self.prefs.recent.as_ref(), |panel, recent| {
-                                    let path = recent.clone();
-                                    panel.child(
-                                        div()
-                                            .id("recent-installation")
-                                            .role(Role::Button)
-                                            .cursor_pointer()
-                                            .text_sm()
-                                            .text_color(rgb(0x7dc9a2))
-                                            .child(format!(
-                                                "{} {}",
-                                                self.t("Recent installation:"),
-                                                recent.display()
-                                            ))
-                                            .on_click(cx.listener(move |view, _, _, cx| {
-                                                view.load_installation(Some(path.clone()), cx)
-                                            })),
-                                    )
-                                })
-                                .when(self.active_build.is_none(), |panel| {
-                                    panel
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .gap_2()
-                                                .items_center()
-                                                .child(
-                                                    div()
-                                                        .id("import-tact")
-                                                        .role(Role::Button)
-                                                        .px_3()
-                                                        .py_2()
-                                                        .rounded_md()
-                                                        .bg(rgb(0x343c46))
-                                                        .cursor_pointer()
-                                                        .on_click(cx.listener(|view, _, _, cx| {
-                                                            view.load_tact_keys(None, cx)
-                                                        }))
-                                                        .child(self.t("Import TACT keys")),
-                                                )
-                                                .child(div().text_sm().child(
-                                                    self.tact_keys.as_ref().map_or_else(
-                                                        || self.t("No local keys").to_owned(),
-                                                        |keys| {
-                                                            self.fmt(
-                                                                "{0} local keys",
-                                                                &[&keys.count()],
-                                                            )
-                                                        },
-                                                    ),
-                                                )),
-                                        )
-                                        .child(self.remote_panel(cx))
-                                })
-                                .when_some(self.installation.as_ref(), |panel, path| {
-                                    panel.child(div().text_sm().child(path.display().to_string()))
-                                })
-                                .when(self.active_build.is_none(), |panel| {
-                                    panel.child(
-                                        div().id("build-list").flex().flex_col().gap_2().children(
-                                            self.builds.iter().enumerate().map(|(index, build)| {
-                                                div()
-                                                    .id(("build", index))
-                                                    .role(Role::Button)
-                                                    .cursor_pointer()
-                                                    .on_click(cx.listener(move |view, _, _, cx| {
-                                                        view.load_build(index, cx)
-                                                    }))
-                                                    .p_3()
-                                                    .rounded_md()
-                                                    .bg(rgb(0x222a34))
-                                                    .flex()
-                                                    .gap_4()
-                                                    .child(build.product.clone())
-                                                    .child(self.t(&build.version).to_owned())
-                                            }),
-                                        ),
-                                    )
-                                }),
-                        )
+                        panel.child(self.original_source_panel(cx))
                     })
                     .when(self.active_build.is_some(), |panel| {
                         panel.child(self.resource_panel(window, cx))
                     }),
             )
+            .child(self.original_footer(cx))
     }
 }
 
@@ -2774,6 +2690,8 @@ fn verify_source(
             None=>(None,None,None,None),
         };
         let mut language_step=0;
+        let mut source_restore=None;
+        let mut source_roundtrip=false;
         let mut layout_step=0;
         let mut catalog_step=0;
         let mut install_step=0;
@@ -2796,6 +2714,12 @@ fn verify_source(
                 if view.loading {
                     return false;
                 }
+                if let Some(path)=source_restore.take() {
+                    assert!(view.builds.is_empty() && view.installation.is_none());
+                    view.load_installation(Some(path),_cx);
+                    source_roundtrip=true;
+                    return false;
+                }
                 if view.error.is_some() || view.builds.is_empty() || view.installation.is_none() {
                     eprintln!("SOURCE SMOKE FAIL: {:?}", view.error);
                     std::process::exit(1);
@@ -2812,6 +2736,11 @@ fn verify_source(
                     }
                     assert_eq!(view.locale, locale);
                     language_step += 1;
+                    return false;
+                }
+                if !verify_build && !source_roundtrip {
+                    source_restore=view.installation.clone();
+                    view.return_to_installations(_cx);
                     return false;
                 }
                 if verify_build {
@@ -3324,7 +3253,7 @@ fn verify_source(
                         view.filtered_ids
                     );
                 } else {
-                    println!("SOURCE SMOKE PASS: {} builds loaded", view.builds.len());
+                    assert!(source_roundtrip); println!("SOURCE SMOKE PASS: source cards, return and {} builds loaded", view.builds.len());
                 }
                 window.remove_window();
                 true

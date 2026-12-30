@@ -80,7 +80,7 @@ impl SourceView {
                             .cursor_pointer()
                             .text_sm()
                             .px_1()
-                            .bg(rgb(0x343c46))
+                            .bg(rgb(0x3c4147))
                             .child(self.fmt(
                                 "{0} {1} ({2} triangles)",
                                 &[
