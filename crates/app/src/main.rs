@@ -2635,16 +2635,30 @@ fn verify_source(
                                 assert!(asset.schema.is_some());
                                 view.export_asset(ExportFormat::Csv,Some(path.join("wdc_typed.csv")),_cx);
                             }
-                            _=>{
+                            19=>{
                                 assert_eq!(std::fs::read_to_string(path.join("wdc_typed.csv")).unwrap(),"ID;Name;Value;Count;Parent\n42;\"a;b\";2.5;-3;77\n");
                                 assert!(path.join("file_10.obj").is_file());
                                 assert_eq!(&std::fs::read(path.join("file_7.glb")).unwrap()[..4],b"glTF");
                                 assert!(std::fs::read_to_string(path.join("install.csv")).unwrap().contains("synthetic/file"));
-                                println!("MPQ SMOKE PASS: named catalog, text/DBC/DBD/IN, legacy M2/WMO/MDX/M3 model previews and exports");
+                                view.inspect_resource(12,_cx);
+                            }
+                            20=>{
+                                assert!(!asset.data.as_ref().unwrap().csv);
+                                assert!(asset.data.as_ref().unwrap().content.contains("Sparse"));
+                                let dbd=view.installation.as_ref().unwrap().join("sparse.dbd");
+                                view.import_dbd(Some(dbd),_cx);
+                            }
+                            21=>{
+                                assert!(asset.schema.is_some());
+                                view.export_asset(ExportFormat::Csv,Some(path.join("sparse.csv")),_cx);
+                            }
+                            _=>{
+                                assert_eq!(std::fs::read_to_string(path.join("sparse.csv")).unwrap(),"ID;Name;Number\n7;short;-7\n9;\"longer;name\";99\n");
+                                println!("MPQ SMOKE PASS: named catalog, DBC/DBD/IN, sparse WDC and legacy model previews/exports");
                             }
                         }
                         mpq_step+=1;
-                        if mpq_step<=19{return false;}
+                        if mpq_step<=22{return false;}
                     }
                     if !is_mpq && let Some(path) = model_output.as_ref() {
                         let asset = view.inspected.as_ref().expect("inspected model");

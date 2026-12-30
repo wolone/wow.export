@@ -27,6 +27,70 @@ fn numeric(raw: u64, field: &Field) -> io::Result<String> {
 }
 
 impl Wdc<'_> {
+    fn record<'b>(&self, section: &'b Section<'_>, index: usize) -> &'b [u8] {
+        let (start, size) = if self.sparse {
+            section.offsets[index]
+        } else {
+            (index * self.record_size, self.record_size)
+        };
+        &section.records[start..start + size]
+    }
+    fn sparse_record(
+        &self,
+        s: &Section,
+        index: usize,
+        mut record: &[u8],
+        output_id: u32,
+        schema: &Schema,
+    ) -> io::Result<Vec<String>> {
+        let mut values = Vec::with_capacity(schema.fields.len());
+        let mut fields = 0;
+        for field in &schema.fields {
+            if field.non_inline {
+                if field.is_id {
+                    values.push(output_id.to_string());
+                } else if field.relation {
+                    values.push(s.relations.get(&index).copied().unwrap_or(0).to_string());
+                } else {
+                    return Err(invalid("Unsupported sparse non-inline column"));
+                }
+                continue;
+            }
+            fields += 1;
+            let mut row = Vec::with_capacity(field.count);
+            for _ in 0..field.count {
+                let value = if matches!(field.kind, Kind::String | Kind::Localized) {
+                    let end = record
+                        .iter()
+                        .position(|&b| b == 0)
+                        .ok_or_else(|| invalid("Unterminated sparse string"))?;
+                    let name = std::str::from_utf8(super::take(&mut record, end + 1)?)
+                        .map_err(io::Error::other)?;
+                    name[..end].to_owned()
+                } else {
+                    let width = if matches!(field.kind, Kind::Float) {
+                        4
+                    } else {
+                        field.width
+                    };
+                    let raw = super::take(&mut record, width)?;
+                    let mut number = [0; 8];
+                    number[..width].copy_from_slice(raw);
+                    numeric(u64::from_le_bytes(number), field)?
+                };
+                row.push(value);
+            }
+            values.push(if field.is_id {
+                output_id.to_string()
+            } else {
+                row.join(",")
+            });
+        }
+        if fields != self.fields.len() || !record.is_empty() {
+            return Err(invalid("Sparse DBD layout does not match variable record"));
+        }
+        Ok(values)
+    }
     fn string(
         &self,
         section: &Section,
@@ -70,6 +134,9 @@ impl Wdc<'_> {
         output_id: u32,
         schema: &Schema,
     ) -> io::Result<Vec<String>> {
+        if self.sparse {
+            return self.sparse_record(s, index, record, output_id, schema);
+        }
         let mut values = Vec::with_capacity(schema.fields.len());
         let mut fi = 0;
         for field in &schema.fields {
@@ -174,7 +241,8 @@ impl Wdc<'_> {
         let has_copies = self.sections.iter().any(|s| !s.copies.is_empty());
         let mut sources = BTreeMap::new();
         for (si, s) in self.sections.iter().enumerate() {
-            for (index, record) in s.records.chunks_exact(self.record_size).enumerate() {
+            for index in 0..s.count {
+                let record = self.record(s, index);
                 let id = self.id(s, index, record)?;
                 visit(id, self.typed_record(s, index, record, id, id, schema)?)?;
                 if has_copies {
@@ -193,8 +261,7 @@ impl Wdc<'_> {
                     .get(&source)
                     .ok_or_else(|| invalid("WDC copy source not accessible"))?;
                 let section = &self.sections[si];
-                let record =
-                    &section.records[index * self.record_size..(index + 1) * self.record_size];
+                let record = self.record(section, index);
                 visit(
                     dest,
                     self.typed_record(section, index, record, id, dest, schema)?,
@@ -212,7 +279,8 @@ impl Wdc<'_> {
     ) -> io::Result<Vec<(u32, Vec<String>)>> {
         let mut output = Vec::new();
         for s in &self.sections {
-            for (index, record) in s.records.chunks_exact(self.record_size).enumerate() {
+            for index in 0..s.count {
+                let record = self.record(s, index);
                 if output.len() == limit {
                     return Ok(output);
                 }
@@ -289,5 +357,73 @@ mod tests {
         let mut csv = Vec::new();
         wdc.write_typed_csv(&schema, &mut csv).unwrap();
         assert_eq!(csv, b"ID;Name;Value;Count;Parent\n42;\"a;b\";2.5;-3;77\n");
+    }
+}
+
+#[cfg(test)]
+mod sparse_tests {
+    use super::*;
+    #[test]
+    fn variable_records_inline_strings_copy_ids_and_bounds() {
+        fn put(b: &mut [u8], at: usize, n: u32) {
+            b[at..at + 4].copy_from_slice(&n.to_le_bytes());
+        }
+        let start = 4 + 68 + 40 + 8 + 48;
+        let mut b = vec![0; start];
+        b[..4].copy_from_slice(b"WDC3");
+        for (at, n) in [
+            (4, 2),
+            (8, 2),
+            (24, 0x2222),
+            (40, 1),
+            (44, 2),
+            (56, 48),
+            (68, 1),
+            (80, start as u32),
+            (84, 2),
+            (96, 8),
+            (104, 2),
+            (108, 1),
+        ] {
+            put(&mut b, at, n);
+        }
+        let first = b"short\0";
+        b.extend(first);
+        b.extend((-7i32).to_le_bytes());
+        let second = b"longer;name\0";
+        let second_at = b.len();
+        b.extend(second);
+        b.extend(99i32.to_le_bytes());
+        let end = b.len();
+        put(&mut b, 92, end as u32);
+        for id in [7u32, 9, 11, 7] {
+            b.extend(id.to_le_bytes());
+        }
+        let map = b.len();
+        b.extend((start as u32).to_le_bytes());
+        b.extend(((first.len() + 4) as u16).to_le_bytes());
+        b.extend((second_at as u32).to_le_bytes());
+        b.extend(((second.len() + 4) as u16).to_le_bytes());
+        b.extend(7u32.to_le_bytes());
+        b.extend(9u32.to_le_bytes());
+        let table = Wdc::parse(&b).unwrap();
+        assert!(table.sparse);
+        assert!(table.preview(6).unwrap().is_empty());
+        assert!(table.write_csv(Vec::new()).is_err());
+        let schema=Schema::select("COLUMNS\nint ID\nstring Name\nint Number\n\nLAYOUT 00002222\n$id,noninline$ID<u32>\nName\nNumber<32>\n",None,Some(0x2222)).unwrap();
+        let mut output = Vec::new();
+        table.write_typed_csv(&schema, &mut output).unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "ID;Name;Number\n7;short;-7\n9;\"longer;name\";99\n11;short;-7\n"
+        );
+        let mut bad = b.clone();
+        put(&mut bad, map, 0);
+        assert!(Wdc::parse(&bad).is_err());
+        assert!(Wdc::parse(&b[..b.len() - 1]).is_err());
+        let mut bad = b.clone();
+        bad[start + first.len() - 1] = b'x';
+        let table = Wdc::parse(&bad).unwrap();
+        assert!(table.write_typed_csv(&schema, Vec::new()).is_err());
     }
 }

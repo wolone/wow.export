@@ -163,6 +163,42 @@ fn wdc_fixture() -> Vec<u8> {
     }
     bytes
 }
+fn sparse_fixture() -> Vec<u8> {
+    let start = 4 + 68 + 40 + 8 + 48;
+    let mut bytes = vec![0; start];
+    bytes[..4].copy_from_slice(b"WDC3");
+    for (at, n) in [
+        (4, 2),
+        (8, 2),
+        (24, 0x2222),
+        (40, 1),
+        (44, 2),
+        (56, 48),
+        (68, 1),
+        (80, start as u32),
+        (84, 2),
+        (96, 8),
+        (104, 2),
+    ] {
+        put(&mut bytes, at, n);
+    }
+    bytes.extend(b"short\0");
+    bytes.extend((-7i32).to_le_bytes());
+    let second = bytes.len();
+    bytes.extend(b"longer;name\0");
+    bytes.extend(99i32.to_le_bytes());
+    let end = bytes.len();
+    put(&mut bytes, 92, end as u32);
+    bytes.extend(7u32.to_le_bytes());
+    bytes.extend(9u32.to_le_bytes());
+    for (at, size) in [(start, second - start), (second, end - second)] {
+        bytes.extend((at as u32).to_le_bytes());
+        bytes.extend((size as u16).to_le_bytes());
+    }
+    bytes.extend(7u32.to_le_bytes());
+    bytes.extend(9u32.to_le_bytes());
+    bytes
+}
 fn main() -> io::Result<()> {
     let dir = PathBuf::from(
         std::env::args_os()
@@ -177,6 +213,10 @@ fn main() -> io::Result<()> {
     std::fs::write(
         dir.join("data.dbd"),
         "COLUMNS\nint First\nint Second\n\nBUILD 3.3.5.12340\nFirst<u32>\nSecond<u32>\n",
+    )?;
+    std::fs::write(
+        dir.join("sparse.dbd"),
+        "COLUMNS\nint ID\nstring Name\nint Number\n\nLAYOUT 00002222\n$id,noninline$ID<u32>\nName\nNumber<32>\n",
     )?;
     let mut dbc = b"WDBC".to_vec();
     for value in [1u32, 2, 8, 1, 1, 2] {
@@ -200,6 +240,7 @@ fn main() -> io::Result<()> {
         .add_file_data(m3, "synthetic\\zz_m3.m3")
         .add_file_data(mdx, "synthetic\\zz_mdx.mdx")
         .add_file_data(wdc_fixture(), "synthetic\\zz_wdc.db2")
+        .add_file_data(sparse_fixture(), "synthetic\\zzz_sparse.db2")
         .build(dir.join("base.mpq"))
         .map_err(io::Error::other)?;
     ArchiveBuilder::new()

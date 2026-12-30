@@ -19,6 +19,7 @@ struct Field<'a> {
 }
 struct Section<'a> {
     records: &'a [u8],
+    offsets: Vec<(usize, usize)>,
     ids: &'a [u8],
     count: usize,
     copies: &'a [u8],
@@ -29,6 +30,7 @@ struct Section<'a> {
 }
 pub struct Wdc<'a> {
     pub version: u8,
+    pub sparse: bool,
     pub layout_hash: u32,
     pub record_count: usize,
     pub skipped_encrypted: usize,
@@ -75,13 +77,14 @@ impl<'a> Wdc<'a> {
         let count = u32_at(h, 0) as usize;
         let record_size = u32_at(h, 8) as usize;
         let flags = u16_at(h, 36);
+        let sparse = flags & 1 != 0;
         let total_fields = u32_at(h, 40) as usize;
         let info_size = u32_at(h, 52) as usize;
         let common_size = u32_at(h, 56) as usize;
         let pallet_size = u32_at(h, 60) as usize;
         let sections = u32_at(h, 64) as usize;
         if count > 2_000_000
-            || record_size == 0
+            || (!sparse && record_size == 0)
             || record_size > 65536
             || total_fields == 0
             || total_fields > 1024
@@ -90,10 +93,10 @@ impl<'a> Wdc<'a> {
         {
             return Err(invalid("WDC dimensions exceed limits"));
         }
-        if flags & 1 != 0 {
+        if sparse && version == 2 {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                "sparse WDC records require schema-aware decoding",
+                "WDC2 sparse offset map not supported",
             ));
         }
         let section_size = if version == 2 { 36 } else { 40 };
@@ -133,7 +136,11 @@ impl<'a> Wdc<'a> {
                 }
                 _ => return Err(invalid("unsupported WDC field compression")),
             };
-            if !matches!(compression, Compression::Common(..))
+            if sparse && !matches!(compression, Compression::Raw) {
+                return Err(invalid("Compressed sparse WDC field unsupported"));
+            }
+            if !sparse
+                && !matches!(compression, Compression::Common(..))
                 && (size == 0 || offset + size > record_size * 8)
             {
                 return Err(invalid("WDC field exceeds record"));
@@ -178,11 +185,14 @@ impl<'a> Wdc<'a> {
                     (u32_at(s, 36) as usize)
                         .checked_mul(8)
                         .ok_or_else(|| invalid("WDC copy count overflow"))?,
-                    u32_at(s, 32),
+                    u32_at(s, 32) as usize,
                 )
             };
-            if offset_count != 0
-                || (id_size != 0 && id_size != n * 4)
+            if (if sparse {
+                offset_count != n || strings != 0
+            } else {
+                offset_count != 0
+            }) || (id_size != 0 && id_size != n * 4)
                 || !copy_size.is_multiple_of(8)
                 || copy_size / 8 > 2_000_000
                 || offset < data_start
@@ -192,14 +202,36 @@ impl<'a> Wdc<'a> {
             let mut data = bytes
                 .get(offset..)
                 .ok_or_else(|| invalid("WDC section offset outside input"))?;
-            let records = take(
-                &mut data,
+            let records_size = if sparse {
+                (u32_at(s, 20) as usize)
+                    .checked_sub(offset)
+                    .ok_or_else(|| invalid("WDC sparse record end before start"))?
+            } else {
                 n.checked_mul(record_size)
-                    .ok_or_else(|| invalid("WDC record size overflow"))?,
-            )?;
+                    .ok_or_else(|| invalid("WDC record size overflow"))?
+            };
+            let records = take(&mut data, records_size)?;
             let strings = take(&mut data, strings)?;
             let ids = take(&mut data, id_size)?;
             let copies = take(&mut data, copy_size)?;
+            let mut offsets = Vec::new();
+            if sparse {
+                offsets.reserve(n);
+                for entry in take(&mut data, n * 6)?.as_chunks::<6>().0 {
+                    let start = (u32_at(entry, 0) as usize)
+                        .checked_sub(offset)
+                        .ok_or_else(|| invalid("WDC sparse record offset before data"))?;
+                    let size = u16_at(entry, 4) as usize;
+                    if size == 0
+                        || start
+                            .checked_add(size)
+                            .is_none_or(|end| end > records.len())
+                    {
+                        return Err(invalid("WDC sparse record outside section"));
+                    }
+                    offsets.push((start, size));
+                }
+            }
             let relation_size = u32_at(s, if version == 2 { 32 } else { 28 }) as usize;
             let mut relations = BTreeMap::new();
             if relation_size > 0 {
@@ -218,7 +250,17 @@ impl<'a> Wdc<'a> {
                     }
                 }
             }
+            let ids = if sparse {
+                let offset_ids = take(&mut data, n * 4)?;
+                if !ids.is_empty() && ids != offset_ids {
+                    return Err(invalid("WDC sparse offset IDs differ from ID list"));
+                }
+                offset_ids
+            } else {
+                ids
+            };
             parsed.push(Section {
+                offsets,
                 records,
                 ids,
                 count: n,
@@ -234,6 +276,7 @@ impl<'a> Wdc<'a> {
         }
         Ok(Self {
             version,
+            sparse,
             layout_hash: u32_at(h, 20),
             record_count: count,
             skipped_encrypted: skipped,
@@ -309,6 +352,9 @@ impl<'a> Wdc<'a> {
     }
 
     pub fn preview(&self, limit: usize) -> io::Result<Vec<(u32, Vec<String>)>> {
+        if self.sparse {
+            return Ok(Vec::new());
+        }
         let mut out = Vec::new();
         for s in &self.sections {
             for (i, record) in s.records.chunks_exact(self.record_size).enumerate() {
@@ -323,6 +369,9 @@ impl<'a> Wdc<'a> {
     }
 
     pub fn write_csv(&self, mut output: impl Write) -> io::Result<()> {
+        if self.sparse {
+            return Err(invalid("Sparse WDC requires matching DBD for CSV"));
+        }
         writeln!(
             output,
             "ID;{}",

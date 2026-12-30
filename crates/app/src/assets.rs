@@ -45,19 +45,24 @@ fn inspect_data(bytes: &[u8]) -> io::Result<Option<DataPreview>> {
     ) {
         let wdc = wow_export_core::wdc::Wdc::parse(bytes)?;
         let mut content = format!(
-            "WDC{} layout {:08X}: {} records, {} fields, {} encrypted rows skipped. Raw numeric values, not typed DBD data.",
+            "WDC{} layout {:08X}: {} records, {} fields, {} encrypted rows skipped. {}",
             wdc.version,
             wdc.layout_hash,
             wdc.record_count,
             wdc.field_count(),
-            wdc.skipped_encrypted
+            wdc.skipped_encrypted,
+            if wdc.sparse {
+                "Sparse variable records: import matching DBD."
+            } else {
+                "Raw numeric values, not typed DBD data."
+            }
         );
         for (id, values) in wdc.preview(6)? {
             content.push_str(&format!("\n{id}: {:?}", &values[..values.len().min(8)]));
         }
         return Ok(Some(DataPreview {
             content,
-            csv: true,
+            csv: !wdc.sparse,
             text: false,
         }));
     }
