@@ -99,3 +99,4 @@ M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立
 ## M7 当前进展
 
 - 独立本地配置位于 LOCALAPPDATA/wow.export-rust/preferences.json，使用有界 JSON 读取和原子保存最近有效的本地安装目录、DBD 目录；显式点击打开最近目录，不自动访问源、持久化 TACT 密钥或覆盖标志。所有 smoke 禁用配置读写。55 项 workspace tests、fmt/check/Clippy 通过。
+- Windows x64 便携式发布脚本 scripts/package-rust.ps1、docs/release.md 及 rust CI artifact 配置已准备：锁定 release、构建版本/提交、项目与依赖许可证文件、ZIP 及 SHA256；仍待实际 release 构建和压缩包启动验收，不发布或签名。
