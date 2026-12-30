@@ -271,6 +271,21 @@ impl Language {
             "World of Warcraft and related trademarks are registered trademarks of Blizzard Entertainment whom this application is not affiliated with." => {
                 "World of Warcraft 及相关商标为暴雪娱乐的注册商标，本应用与该公司无关联。"
             }
+            "Maps" => "地图",
+            "Data" => "数据",
+            "Text" => "文本",
+            "Fonts" => "字体",
+            "Videos" => "视频",
+            "Models" => "模型",
+            "Audio" => "音频",
+            "Textures" => "纹理",
+            "Browse Raw Client Files" => "浏览原始客户端文件",
+            "Browse Install Manifest" => "浏览安装清单",
+            "Zones (not migrated)" => "区域地图（尚未迁移）",
+            "More" => "更多",
+            "Load Listfile before selecting a resource category" => {
+                "请先加载 Listfile，再选择资源分类"
+            }
             _ => english,
         }
     }

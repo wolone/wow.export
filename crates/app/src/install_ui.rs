@@ -95,6 +95,8 @@ impl SourceView {
                 match result {
                     Ok((catalog, asset)) => {
                         view.clear_install();
+                        view.reset_category();
+                        view.selected.clear();
                         view.clear_filter();
                         view.catalog = None;
                         view.clear_inspection();

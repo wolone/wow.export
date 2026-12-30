@@ -189,6 +189,8 @@ impl SourceView {
                         view.prefs.remember_schema(&path);
                         view.schema_dir = Some(path);
                         view.clear_install();
+                        view.reset_category();
+                        view.selected.clear();
                         view.clear_filter();
                         view.catalog = Some(catalog);
                         view.catalog_page = 0;

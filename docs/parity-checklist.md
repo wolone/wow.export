@@ -5,7 +5,7 @@
 | 优先级 | 原版入口或模块 | 已实现 | 仍待迁移 / 验收 |
 | --- | --- | --- | --- |
 | P0 | CASC 初始化与 DB2 | 本地/CDN 资源读取、Listfile 自动加载、手动 TACT 密钥、手动 DBD | WoWDBDefs 自动发现和缓存、TACT 密钥自动维护（遵守合法授权与原始数据边界） |
-| P0 | 资源浏览 | GPUI 双栏/窄窗切换，搜索、原始名称/FDID、目录和清单、批量导出 | 原版资源分类专用入口、文件树导航和更细粒度过滤 |
+| P0 | 资源浏览 | GPUI 双栏/窄窗切换，原版图标导航、资源分类、搜索交集、原始名称/FDID、目录与清单、批量导出 | 各分类专用页面完整布局、文件树和更细粒度过滤 |
 | P0 | Character / Creature / ItemSet | 角色、NPC、物品、套装、装饰 DB2 目录，基础 geoset 自定义及 NPC 装备几何 | 装备附件和 collection model，完整皮肤/材质组合，条件自定义、头盔种族/性别规则及 NPC 外观 |
 | P1 | Zones | WDT/ADT 地块、地形及场景基础 | Area/UiMap 区域地图、相位、拼接预览与导出 |
 | P1 | Blender | OBJ、glTF、GLB、STL 和放置 CSV 等输出 | Blender addon 安装/检测/导入工作流，真实 Blender 和 UE 场景验证 |

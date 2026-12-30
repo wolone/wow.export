@@ -14,6 +14,7 @@ mod model_preview;
 mod pose;
 mod preferences;
 mod sources;
+mod ui_nav;
 mod ui_source;
 
 use assets::{Asset, ExportFormat, ExportOptions, Texture};
@@ -87,6 +88,9 @@ struct SourceView {
     tact_keys: Option<Arc<TactKeys>>,
     locale: u32,
     resource_ids: Arc<Vec<u32>>,
+    category: Option<ui_nav::Category>,
+    category_ids: Option<Arc<Vec<u32>>>,
+    nav_extra_open: bool,
     listfile: Option<Arc<Listfile>>,
     search_query: String,
     filtered_ids: Option<Vec<u32>>,
@@ -157,6 +161,9 @@ impl SourceView {
             tact_keys: None,
             locale: 2,
             resource_ids: Arc::new(Vec::new()),
+            category: None,
+            category_ids: None,
+            nav_extra_open: false,
             listfile: None,
             search_query: String::new(),
             filtered_ids: None,
@@ -260,6 +267,7 @@ impl SourceView {
                         view.builds = builds;
                         view.active_build = None;
                         view.resource_ids = Arc::new(Vec::new());
+                        view.reset_category();
                         view.listfile = None;
                         view.clear_filter();
                         view.page = 0;
@@ -407,6 +415,7 @@ impl SourceView {
                         view.listfile = listfile;
                         view.active_build = Some(build);
                         view.resource_ids = Arc::new(ids);
+                        view.reset_category();
                         view.clear_filter();
                         view.page = 0;
                         view.clear_inspection();
@@ -466,6 +475,7 @@ impl SourceView {
                         view.installation = None;
                         view.builds.clear();
                         view.resource_ids = Arc::new(ids);
+                        view.reset_category();
                         view.clear_filter();
                         view.clear_inspection();
                         view.selected.clear();
@@ -528,6 +538,7 @@ impl SourceView {
                     Ok(ids) => {
                         view.locale = locale;
                         view.resource_ids = Arc::new(ids);
+                        view.reset_category();
                         view.clear_filter();
                         view.clear_inspection();
                         view.selected.clear();
@@ -1484,6 +1495,7 @@ impl SourceView {
         self.active_build = None;
         self.remote_summary = None;
         self.resource_ids = Arc::new(Vec::new());
+        self.reset_category();
         self.clear_filter();
         self.clear_inspection();
         self.error = None;
@@ -1494,6 +1506,7 @@ impl SourceView {
     fn display_ids(&self) -> &[u32] {
         self.filtered_ids
             .as_deref()
+            .or_else(|| self.category_ids.as_ref().map(|ids| ids.as_slice()))
             .unwrap_or(self.resource_ids.as_slice())
     }
 
@@ -1532,6 +1545,7 @@ impl SourceView {
                 match result {
                     Ok(list) => {
                         view.listfile = Some(Arc::new(list));
+                        view.reset_category();
                         view.clear_filter();
                     }
                     Err(error) => {
@@ -1602,7 +1616,7 @@ impl SourceView {
                     Ok(Some((path, listfile))) => {
                         view.prefs.remember_listfile(&path);
                         view.listfile = Some(listfile);
-                        view.clear_filter();
+                        view.select_raw_section(cx);
                     }
                     Ok(None) => {}
                     Err(error) => view.error = Some(error),
@@ -1622,7 +1636,10 @@ impl SourceView {
             cx.notify();
             return;
         }
-        let ids = self.resource_ids.clone();
+        let ids = self
+            .category_ids
+            .clone()
+            .unwrap_or_else(|| self.resource_ids.clone());
         let listfile = self.listfile.clone();
         let query = self.search_query.clone();
         self.loading = true;
@@ -2239,17 +2256,9 @@ impl SourceView {
                                 .p_3()
                                 .rounded_md()
                                 .bg(rgb(0x343a40))
-                                .child(div().text_lg().child(self.t("Resources")))
+                                .child(div().text_lg().child(self.t(self.resource_section_label())))
                                 .when(raw_view, |panel| {
                                     panel
-                                        .when(
-                                            !matches!(self.active_build, Some(ActiveBuild::Mpq(_))),
-                                            |panel| {
-                                                panel
-                                                    .child(self.install_controls(cx))
-                                                    .child(self.catalog_controls(cx))
-                                            },
-                                        )
                                         .child(self.batch_panel(cx))
                                         .child(
                                             div()
@@ -2554,15 +2563,11 @@ impl Render for SourceView {
                             .flex()
                             .items_center()
                             .gap_3()
-                            .child(self.original_brand(cx))
-                            .child(div().text_sm().text_color(rgb(0xb7b9be)).child(self.t(
-                                if self.active_build.is_some() {
-                                    "Resource workspace"
-                                } else {
-                                    "Source"
-                                },
-                            ))),
+                            .child(self.original_brand(cx)),
                     )
+                    .when(self.active_build.is_some(), |p| {
+                        p.child(self.original_navigation(cx))
+                    })
                     .child(
                         div()
                             .flex()
@@ -2614,6 +2619,10 @@ impl Render for SourceView {
                                 )
                             }),
                     ),
+            )
+            .when(
+                self.nav_extra_open && self.active_build.is_some(),
+                |panel| panel.child(self.original_extra_menu(cx)),
             )
             .child(
                 div()
@@ -2693,6 +2702,7 @@ fn verify_source(
         let mut source_restore=None;
         let mut source_roundtrip=false;
         let mut layout_step=0;
+        let mut navigation_step=0;
         let mut catalog_step=0;
         let mut install_step=0;
         let mut started_build = false;
@@ -2783,6 +2793,28 @@ fn verify_source(
                             if binary { assert!(path.is_dir()); }
                             println!("AUTO LISTFILE SMOKE PASS: local fixture names loaded with source");
                         }
+                    }
+                    if model_output.is_some() && navigation_step < 4 {
+                        match navigation_step {
+                            0=>view.select_category(ui_nav::Category::Models,_cx),
+                            1=>{
+                                assert_eq!(view.display_ids(),[42,45,46,47]);
+                                view.search_query="world".into();
+                                view.apply_filter(_cx);
+                            }
+                            2=>{
+                                assert_eq!(view.display_ids(),[45]);
+                                view.select_category(ui_nav::Category::Textures,_cx);
+                            }
+                            _=>{
+                                assert_eq!(view.display_ids(),[44]);
+                                view.select_raw_section(_cx);
+                                assert_eq!(view.display_ids().len(),6);
+                                println!("NAVIGATION SMOKE PASS: category filters, search intersection and raw restoration");
+                            }
+                        }
+                        navigation_step+=1;
+                        return false;
                     }
                     if view.listfile.is_some() && !attempted_search {
                         attempted_search = true;
