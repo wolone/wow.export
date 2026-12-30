@@ -15,6 +15,7 @@ const MAX_PIXEL_TESTS: usize = 8_000_000;
 pub struct ModelPreview {
     pub mesh: Arc<Mesh>,
     pub textures: Arc<BTreeMap<u32, RgbaImage>>,
+    pub hidden: Arc<BTreeSet<usize>>,
     pub image: Arc<RenderImage>,
     pub yaw: i32,
     pub zoom: f32,
@@ -45,7 +46,14 @@ impl ModelPreview {
     }
 
     pub fn new(mesh: Arc<Mesh>, yaw: i32, zoom: f32) -> Self {
-        Self::at_pose(mesh, Arc::new(BTreeMap::new()), yaw, zoom, None)
+        Self::at_pose(
+            mesh,
+            Arc::new(BTreeMap::new()),
+            Arc::new(BTreeSet::new()),
+            yaw,
+            zoom,
+            None,
+        )
     }
 
     pub fn with_textures(
@@ -77,21 +85,31 @@ impl ModelPreview {
             };
             textures.insert(id, image);
         }
-        Self::at_pose(mesh, Arc::new(textures), 0, 1., None)
+        Self::at_pose(
+            mesh,
+            Arc::new(textures),
+            Arc::new(BTreeSet::new()),
+            0,
+            1.,
+            None,
+        )
     }
     pub fn at_pose(
         mesh: Arc<Mesh>,
         textures: Arc<BTreeMap<u32, RgbaImage>>,
+        hidden: Arc<BTreeSet<usize>>,
         yaw: i32,
         zoom: f32,
         pose: Option<(usize, u32)>,
     ) -> Self {
         let zoom = zoom.clamp(0.5, 2.5);
         let positions = pose.and_then(|(clip, time)| crate::pose::positions(&mesh, clip, time));
-        let (frame, limited) = rasterize(&mesh, &textures, yaw, zoom, positions.as_deref());
+        let (frame, limited) =
+            rasterize(&mesh, &textures, &hidden, yaw, zoom, positions.as_deref());
         Self {
             mesh,
             textures,
+            hidden,
             image: Arc::new(RenderImage::new([Frame::new(frame)])),
             yaw,
             zoom,
@@ -99,6 +117,23 @@ impl ModelPreview {
             pose,
         }
     }
+}
+
+pub(crate) fn selected_mesh(mesh: Arc<Mesh>, hidden: &BTreeSet<usize>) -> Arc<Mesh> {
+    if hidden.is_empty() {
+        return mesh;
+    }
+    Arc::new(Mesh {
+        vertices: mesh.vertices.clone(),
+        rig: mesh.rig.clone(),
+        primitives: mesh
+            .primitives
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !hidden.contains(i))
+            .map(|(_, p)| p.clone())
+            .collect(),
+    })
 }
 
 fn load_skeleton(
@@ -137,6 +172,7 @@ fn texture_id(primitive: &wow_export_core::model::Primitive) -> Option<u32> {
 fn rasterize(
     mesh: &Mesh,
     textures: &BTreeMap<u32, RgbaImage>,
+    hidden: &BTreeSet<usize>,
     yaw: i32,
     zoom: f32,
     positions: Option<&[[f32; 3]]>,
@@ -178,7 +214,13 @@ fn rasterize(
             ]
         })
         .collect();
-    let triangles = mesh.triangle_count();
+    let triangles: usize = mesh
+        .primitives
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !hidden.contains(i))
+        .map(|(_, p)| p.indices.len() / 3)
+        .sum();
     let stride = triangles.div_ceil(MAX_TRIANGLES).max(1);
     let mut z_buffer = vec![f64::NEG_INFINITY; SIDE as usize * SIDE as usize];
     let mut tests = 0usize;
@@ -187,6 +229,9 @@ fn rasterize(
         (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])
     };
     for (group, primitive) in mesh.primitives.iter().enumerate() {
+        if hidden.contains(&group) {
+            continue;
+        }
         let palette = [
             [95, 180, 245],
             [180, 205, 95],
@@ -312,10 +357,13 @@ mod tests {
                 materials: vec![],
             }],
         };
-        let (front, limited) = rasterize(&mesh, &BTreeMap::new(), 0, 1.0, None);
+        let (front, limited) = rasterize(&mesh, &BTreeMap::new(), &BTreeSet::new(), 0, 1.0, None);
         assert!(!limited);
         assert!(front.pixels().any(|pixel| pixel.0 != [34, 28, 23, 255]));
-        assert_ne!(front, rasterize(&mesh, &BTreeMap::new(), 45, 1.0, None).0);
+        assert_ne!(
+            front,
+            rasterize(&mesh, &BTreeMap::new(), &BTreeSet::new(), 45, 1.0, None).0
+        );
         mesh.primitives[0]
             .materials
             .push(wow_export_core::model::MaterialLayer {
@@ -325,15 +373,26 @@ mod tests {
                 texture_ids: vec![7],
             });
         let textures = BTreeMap::from([(7, RgbaImage::from_pixel(1, 1, Rgba([255, 0, 0, 255])))]);
-        let textured = rasterize(&mesh, &textures, 0, 1., None).0;
+        let textured = rasterize(&mesh, &textures, &BTreeSet::new(), 0, 1., None).0;
         assert!(
             textured
                 .pixels()
                 .any(|p| p[0] == 0 && p[1] == 0 && p[2] > 180)
         );
+        assert!(
+            rasterize(&mesh, &textures, &BTreeSet::from([0]), 0, 1., None)
+                .0
+                .pixels()
+                .all(|p| p.0 == [34, 28, 23, 255])
+        );
+        assert!(
+            selected_mesh(Arc::new(mesh.clone()), &BTreeSet::from([0]))
+                .primitives
+                .is_empty()
+        );
         let masked = BTreeMap::from([(7, RgbaImage::from_pixel(1, 1, Rgba([255, 0, 0, 0])))]);
         assert!(
-            rasterize(&mesh, &masked, 0, 1., None)
+            rasterize(&mesh, &masked, &BTreeSet::new(), 0, 1., None)
                 .0
                 .pixels()
                 .all(|p| p.0 == [34, 28, 23, 255])

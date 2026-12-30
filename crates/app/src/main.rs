@@ -1,6 +1,7 @@
 mod assets;
 mod catalog_ui;
 mod data_ui;
+mod group_ui;
 mod install_ui;
 mod map_export;
 mod map_ui;
@@ -89,6 +90,7 @@ struct SourceView {
     animation_task: Option<gpui::Task<()>>,
     overwrite: bool,
     map_page: usize,
+    group_page: usize,
     catalog: Option<wow_export_core::catalog::Catalog>,
     catalog_page: usize,
     install_catalog: Option<Arc<install_ui::Catalog>>,
@@ -135,6 +137,7 @@ impl SourceView {
             animation_task: None,
             overwrite: false,
             map_page: 0,
+            group_page: 0,
             catalog: None,
             catalog_page: 0,
             install_catalog: None,
@@ -538,6 +541,7 @@ impl SourceView {
     fn clear_inspection(&mut self) {
         self.stop_animation();
         self.map_page = 0;
+        self.group_page = 0;
         self.map_selected.clear();
         if let Some(asset) = self.inspected.take() {
             if let Some((_, image)) = asset.map {
@@ -659,6 +663,7 @@ impl SourceView {
         let (id, locale, yaw, zoom) = (asset.id, self.locale, model.yaw, model.zoom);
         let mesh = model.mesh.clone();
         let textures = model.textures.clone();
+        let hidden = model.hidden.clone();
         self.stop_animation();
         self.loading = true;
         let token = Arc::new(AtomicBool::new(false));
@@ -679,7 +684,7 @@ impl SourceView {
                         .position(|clip| !clip.channels.is_empty())
                         .map(|index| (index, 0));
                     (
-                        ModelPreview::at_pose(Arc::new(mesh), textures, yaw, zoom, pose),
+                        ModelPreview::at_pose(Arc::new(mesh), textures, hidden, yaw, zoom, pose),
                         missing,
                     )
                 })
@@ -731,6 +736,7 @@ impl SourceView {
         let duration = model.mesh.rig.clips[clip].duration_ms.max(1);
         let (yaw, zoom, id, mesh) = (model.yaw, model.zoom, asset.id, model.mesh.clone());
         let textures = model.textures.clone();
+        let hidden = model.hidden.clone();
         self.animation_playing = true;
         cx.notify();
         self.animation_task = Some(cx.spawn(async move |this, cx| {
@@ -740,9 +746,10 @@ impl SourceView {
                     % u64::from(duration)) as u32;
                 let mesh = mesh.clone();
                 let textures = textures.clone();
+                let hidden = hidden.clone();
                 let model = cx
                     .background_spawn(async move {
-                        ModelPreview::at_pose(mesh, textures, yaw, zoom, Some((clip, time)))
+                        ModelPreview::at_pose(mesh, textures, hidden, yaw, zoom, Some((clip, time)))
                     })
                     .await;
                 let active = this
@@ -792,15 +799,16 @@ impl SourceView {
         };
         let mesh = model.mesh.clone();
         let textures = model.textures.clone();
+        let hidden = model.hidden.clone();
         let id = asset.id;
         self.stop_animation();
         self.loading = true;
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
             let model = cx
-                .background_spawn(
-                    async move { ModelPreview::at_pose(mesh, textures, yaw, zoom, pose) },
-                )
+                .background_spawn(async move {
+                    ModelPreview::at_pose(mesh, textures, hidden, yaw, zoom, pose)
+                })
                 .await;
             this.update(cx, |view, cx| {
                 view.loading = false;
@@ -834,6 +842,12 @@ impl SourceView {
             return;
         };
         let mesh = model.mesh.clone();
+        let hidden = model.hidden.clone();
+        if hidden.len() == mesh.primitives.len() {
+            self.error = Some("Select at least one model group to export".into());
+            cx.notify();
+            return;
+        }
         let id = asset.id;
         let locale = self.locale;
         let overwrite = self.overwrite;
@@ -864,6 +878,7 @@ impl SourceView {
             let result = match picked {
                 Ok(Some(path)) => {
                     cx.background_spawn(async move {
+                        let mesh = model_preview::selected_mesh(mesh, &hidden);
                         model_export::export_model(
                             &path,
                             id,
@@ -907,6 +922,9 @@ impl SourceView {
             .flex()
             .flex_col()
             .gap_1()
+            .when(model.mesh.primitives.len() > 1, |panel| {
+                panel.child(self.group_controls(model, cx))
+            })
             .child(div().text_sm().child(format!(
                 "{} joints | {} clips{}",
                 model.mesh.rig.bones.len(),
@@ -2696,14 +2714,31 @@ fn verify_source(
                                 assert_eq!((model.mesh.vertices.len(),model.mesh.triangle_count()),(6,2));
                                 view.export_model(ModelFormat::Glb,Some(path.clone()),_cx);
                             }
-                            _ => {
+                            7 => {
                                 assert_eq!(&std::fs::read(path.join("file_45.glb")).unwrap()[..4],b"glTF");
                                 assert!(view.export_status.as_deref().unwrap().contains("Missing textures: 0"));
-                                println!("MODEL SMOKE PASS: M2 and WMO preview, rotate/zoom, OBJ/MTL, glTF, GLB, STL and texture output");
+                                assert_eq!(model.mesh.primitives.len(),2);
+                                view.toggle_group(1,_cx);
+                            }
+                            8 => {
+                                assert!(model.hidden.contains(&1));
+                                view.change_model(45,1.25,_cx);
+                            }
+                            9 => {
+                                assert!(model.hidden.contains(&1));
+                                view.export_model(ModelFormat::Stl,Some(path.clone()),_cx);
+                            }
+                            10 => {
+                                assert_eq!(std::fs::read(path.join("file_45.stl")).unwrap().len(),134);
+                                view.toggle_group(1,_cx);
+                            }
+                            _ => {
+                                assert!(model.hidden.is_empty());
+                                println!("MODEL SMOKE PASS: M2/WMO textured preview, group visibility, selected STL, OBJ, glTF and GLB");
                             }
                         }
                         model_step += 1;
-                        if model_step <= 7 { return false; }
+                        if model_step <= 11 { return false; }
                     }
 
                     if verify_animation {
