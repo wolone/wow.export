@@ -3,6 +3,7 @@ mod catalog_ui;
 mod character_ui;
 mod data_grid;
 mod data_ui;
+mod font_ui;
 mod group_ui;
 mod i18n;
 mod install_ui;
@@ -79,6 +80,8 @@ struct SourceView {
     brand_logo: Option<Arc<RenderImage>>,
     search_focus: FocusHandle,
     data_focus: FocusHandle,
+    font_focus: FocusHandle,
+    registered_fonts: Vec<(String, Arc<Vec<u8>>)>,
     installation: Option<PathBuf>,
     builds: Vec<BuildInfo>,
     error: Option<String>,
@@ -157,6 +160,8 @@ impl SourceView {
             brand_logo: ui_source::brand_logo(),
             search_focus: cx.focus_handle(),
             data_focus: cx.focus_handle(),
+            font_focus: cx.focus_handle(),
+            registered_fonts: Vec::new(),
             installation: None,
             builds: Vec::new(),
             error: None,
@@ -643,6 +648,7 @@ impl SourceView {
         };
         let locale = self.locale;
         let auto_data = self.category == Some(ui_nav::Category::Data);
+        let auto_font = self.category == Some(ui_nav::Category::Fonts);
         let schema_dir = self.schema_directory();
         let schema_cache = self.prefs.schema_cache();
         let version = if self.builds.len() == 1 && self.builds[0].product != "legacy-mpq" {
@@ -678,6 +684,12 @@ impl SourceView {
                         asset.map_tile = tile;
                         asset.character_model = character_model;
                         asset.npc_display = npc_display;
+                        if auto_font {
+                            match font_ui::inspect(&asset.bytes) {
+                                Ok(font) => asset.font = Some(font),
+                                Err(error) => asset.preview_error = Some(error.to_string()),
+                            }
+                        }
                         if auto_data {
                             data_ui::automatic_preview(
                                 &mut asset,
@@ -701,8 +713,11 @@ impl SourceView {
                 view.loading = false;
                 view.cancel_token = None;
                 match result {
-                    Ok(asset) => {
+                    Ok(mut asset) => {
                         view.clear_inspection();
+                        if auto_font {
+                            view.register_font(&mut asset, cx);
+                        }
                         view.inspected = Some(asset);
                         view.compact_preview = true;
                     }
@@ -2600,7 +2615,7 @@ impl SourceView {
                                         .flex_col()
                                         .gap_2()
                                         .when_some(self.inspected.as_ref(), |panel, asset| {
-                                            if self.category==Some(ui_nav::Category::Textures) && let Some(texture)=asset.texture.as_ref(){panel.child(self.texture_panel(asset,texture,window,cx))}else if self.category==Some(ui_nav::Category::Text){panel.child(self.text_panel(asset,window,cx))}else{panel.child(self.asset_panel(asset,cx)).when(asset.map.is_some()||asset.terrain.is_some(),|panel|panel.child(self.map_controls(asset,cx)))}
+                                            if self.category==Some(ui_nav::Category::Textures) && let Some(texture)=asset.texture.as_ref(){panel.child(self.texture_panel(asset,texture,window,cx))}else if self.category==Some(ui_nav::Category::Text){panel.child(self.text_panel(asset,window,cx))}else if self.category==Some(ui_nav::Category::Fonts){panel.child(self.font_panel(asset,window,cx))}else{panel.child(self.asset_panel(asset,cx)).when(asset.map.is_some()||asset.terrain.is_some(),|panel|panel.child(self.map_controls(asset,cx)))}
                                         })
                                         .when(self.inspected.is_none(), |panel| {
                                             panel.child(
@@ -2814,7 +2829,7 @@ fn verify_source(
     cx: &mut Context<SourceView>,
     verify_build: bool,
     verify_texture: bool,
-    verify_text: bool,
+    preview_smoke: Option<ui_nav::Category>,
     verify_animation: bool,
     output_mode: Option<(SmokeOutput, PathBuf)>,
 ) {
@@ -2839,6 +2854,10 @@ fn verify_source(
         let mut attempted_search = false;
         let mut texture_step = 0;
         let mut atlas_step = 0;
+        let verify_text=preview_smoke==Some(ui_nav::Category::Text);
+        let verify_font=preview_smoke==Some(ui_nav::Category::Fonts);
+        let mut font_step=0;
+        let font_output=verify_font.then(|| tempfile::tempdir().expect("font smoke output"));
         let mut text_step = 0;
         let text_output=verify_text.then(|| tempfile::tempdir().expect("text smoke output"));
         let mut model_step = 0;
@@ -2913,6 +2932,7 @@ fn verify_source(
                             println!("AUTO LISTFILE SMOKE PASS: local fixture names loaded with source");
                         }
                     }
+                    if verify_font && view.category!=Some(ui_nav::Category::Fonts){view.select_category(ui_nav::Category::Fonts,_cx);return false;}
                     if verify_text && view.category!=Some(ui_nav::Category::Text){view.select_category(ui_nav::Category::Text,_cx);return false;}
                     if verify_texture && view.category!=Some(ui_nav::Category::Textures){view.select_category(ui_nav::Category::Textures,_cx);return false;}
                     if model_output.is_some() && navigation_step < 4 && !matches!(view.active_build,Some(ActiveBuild::Mpq(_))) {
@@ -2980,6 +3000,17 @@ fn verify_source(
                         }
                         layout_step+=1;
                         return false;
+                    }
+                    if let Some(output)=font_output.as_ref(){
+                        let asset=view.inspected.as_ref().unwrap();
+                        let font=asset.font.as_ref().unwrap_or_else(||panic!("Font preview failed: {:?}",asset.preview_error));
+                        assert!(!font.glyphs.is_empty());
+                        match font_step {
+                            0=>{assert!(!font.family.is_empty()); let ch=font.glyphs[0];view.append_font_text(&ch.to_string(),_cx);},
+                            1=>{assert_eq!(font.text, font.glyphs[0].to_string());view.export_asset(ExportFormat::Raw,Some(output.path().join("font.ttf")),_cx);},
+                            _=>{assert_eq!(std::fs::read(output.path().join("font.ttf")).unwrap(),*asset.bytes);println!("FONT SMOKE PASS: private native registration, actual glyphs, sample input and raw export");}
+                        }
+                        font_step+=1;if font_step<3{return false;}
                     }
                     if let Some(output)=text_output.as_ref(){
                         let asset=view.inspected.as_ref().unwrap();
@@ -3470,6 +3501,7 @@ fn verify_source(
 fn main() {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
+    let font_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-font"));
     let text_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-text"));
     let texture_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-texture"));
     let model_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-model"));
@@ -3486,6 +3518,7 @@ fn main() {
         || model_smoke
         || texture_smoke
         || text_smoke
+        || font_smoke
         || first.as_deref() == Some(std::ffi::OsStr::new("--smoke-build"));
     let smoke = build_smoke || first.as_deref() == Some(std::ffi::OsStr::new("--smoke-source"));
     let installation = if smoke { args.next() } else { first }.map(PathBuf::from);
@@ -3545,7 +3578,13 @@ fn main() {
                                 cx,
                                 build_smoke,
                                 texture_smoke,
-                                text_smoke,
+                                if text_smoke {
+                                    Some(ui_nav::Category::Text)
+                                } else if font_smoke {
+                                    Some(ui_nav::Category::Fonts)
+                                } else {
+                                    None
+                                },
                                 animation_smoke,
                                 output_mode,
                             );

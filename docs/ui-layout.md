@@ -32,3 +32,5 @@
 - Textures 图集：按需自动读取 UiTextureAtlas 和 UiTextureAtlasMember（复用自动 DBD），仅匹配纹理 FDID 及原图尺寸，拒绝越界/无效区域。使用原版粉色区域轮廓（GPUI 实线）和名称 tooltip 随预览比例缩放；支持隐藏和独立导出。
 
 - Text 专用页恢复原版深色、15px 内边距、等宽预格式化滚动区及底部 Copy to Clipboard / Export Selected。使用 16 KiB UTF-8 边界分页避免卡顿，完整文本（不超过 1 MiB）可复制，不执行 XML/Lua/HTML；无效或超限文件保留原始导出。
+
+- Fonts 保留原版 32px 字符格、20px 字形、深灰滚动网格与 120px 输入区。实际 cmap 过滤（Latin、Greek、Cyrillic 及 CJK/私用区），GPUI 进程内注册，点击字形、键入/退格/粘贴、清空和 RAW 导出。默认限制单文件 8 MiB、16 个字体/32 MiB 注册，重名或验证失败使用原始导出；未改变系统字体。开源字体合成 GPUI 验收通过，完整 IME 和截图对比仍待完成。

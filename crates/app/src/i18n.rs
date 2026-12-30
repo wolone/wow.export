@@ -85,6 +85,16 @@ impl Language {
             "Export RAW" => "导出 RAW",
             "Open with Windows viewer" => "使用 Windows 查看器打开",
             "Import DBD" => "导入 DBD",
+            "Glyphs" => "字形",
+            "Clear preview text" => "清空预览文字",
+            "Native font preview unavailable; raw export remains available." => {
+                "无法原生预览该字体；仍可导出原始文件。"
+            }
+            "Font exceeds preview size limit" => "字体超过预览大小限制",
+            "Font preview registration limit reached" => "字体预览注册已达上限",
+            "Font family already registered; use raw export or the system viewer" => {
+                "字体名称已被注册；请导出原始文件或使用系统查看器"
+            }
             "Copy to Clipboard" => "复制到剪贴板",
             "Export Selected" => "导出选中项",
             "Page {0} / {1}" => "第 {0} / {1} 页",
