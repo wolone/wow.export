@@ -2,6 +2,7 @@
 use crate::SourceView;
 use gpui::{AppContext, Context, IntoElement, Render, Role, Window, div, prelude::*, px, rgb, svg};
 use std::{
+    collections::BTreeMap,
     io,
     sync::{
         Arc,
@@ -156,6 +157,34 @@ fn category_ids(
     }
     Ok(selected)
 }
+fn data_directory(
+    ids: &[u32],
+    list: Option<&Listfile>,
+    manifest: &BTreeMap<u32, String>,
+    cancel: &AtomicBool,
+) -> io::Result<(Vec<u32>, BTreeMap<u32, String>)> {
+    let mut names = BTreeMap::new();
+    for &id in ids {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "data directory cancelled",
+            ));
+        }
+        if let Some(name) = manifest.get(&id) {
+            names.insert(id, format!("DBFilesClient/{name}.db2"));
+        } else if let Some(name) = list
+            .and_then(|list| list.name(id))
+            .filter(|name| Category::Data.matches(name))
+        {
+            names.insert(id, name.to_owned());
+        }
+    }
+    let mut ids = names.keys().copied().collect::<Vec<_>>();
+    ids.sort_by_cached_key(|id| names[id].to_ascii_lowercase());
+    Ok((ids, names))
+}
+
 struct NavTooltip(&'static str);
 impl Render for NavTooltip {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
@@ -183,6 +212,7 @@ impl SourceView {
     pub(super) fn reset_category(&mut self) {
         self.category = None;
         self.category_ids = None;
+        self.data_names = None;
     }
     pub(super) fn select_raw_section(&mut self, cx: &mut Context<Self>) {
         if self.loading {
@@ -202,11 +232,16 @@ impl SourceView {
         if self.loading {
             return;
         }
-        let Some(list) = self.listfile.clone() else {
+        let data = category == Category::Data
+            && !matches!(self.active_build, Some(crate::sources::ActiveBuild::Mpq(_)));
+        let list = self.listfile.clone();
+        if !data && list.is_none() {
             self.error = Some("Load Listfile before selecting a resource category".into());
             cx.notify();
             return;
-        };
+        }
+        let schema_dir = self.schema_directory();
+        let schema_cache = self.prefs.schema_cache();
         let ids = self.resource_ids.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancel_token = Some(cancel.clone());
@@ -215,14 +250,34 @@ impl SourceView {
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move { category_ids(&ids, &list, category, &cancel) })
+                .background_spawn(async move {
+                    if data {
+                        let manifest = crate::schema_source::manifest(
+                            schema_dir.as_deref(),
+                            schema_cache.as_deref(),
+                            &cancel,
+                        )
+                        .unwrap_or_default();
+                        data_directory(&ids, list.as_deref(), &manifest, &cancel)
+                            .map(|(ids, names)| (ids, Some(Arc::new(names))))
+                    } else {
+                        category_ids(
+                            &ids,
+                            list.as_deref().expect("checked listfile"),
+                            category,
+                            &cancel,
+                        )
+                        .map(|ids| (ids, None))
+                    }
+                })
                 .await;
             this.update(cx, |view, cx| {
                 view.loading = false;
                 view.cancel_token = None;
                 match result {
-                    Ok(ids) => {
+                    Ok((ids, names)) => {
                         view.select_raw_section(cx);
+                        view.data_names = names;
                         view.category = Some(category);
                         view.category_ids = Some(Arc::new(ids));
                     }
@@ -367,6 +422,25 @@ impl SourceView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn data_names_use_manifest_and_current_ids_with_listfile_fallback() {
+        let list = Listfile::from_names([(12, "dbfilesclient/Legacy.dbc"), (13, "x.m2")]);
+        let manifest = BTreeMap::from([
+            (9, "Zebra".to_string()),
+            (10, "Alpha".to_string()),
+            (14, "Unavailable".to_string()),
+        ]);
+        let token = AtomicBool::new(false);
+        let (ids, names) =
+            data_directory(&[9, 10, 12, 13], Some(&list), &manifest, &token).unwrap();
+        assert_eq!(ids, [10, 12, 9]);
+        assert_eq!(names[&10], "DBFilesClient/Alpha.db2");
+        assert!(!names.contains_key(&14));
+        assert_eq!(
+            data_directory(&[9, 10], None, &manifest, &token).unwrap().0,
+            [10, 9]
+        );
+    }
     #[test]
     fn category_filters_only_current_ids_and_keeps_raw_unnamed_available() {
         let names=Listfile::parse("42;Creature/Test.M2\n43;Texture/test.blp\n44;World/group_001.wmo\n45;World/testlod1.wmo\n46;World/Test.wmo\n47;Zones/test.wdt\n", 16).unwrap();

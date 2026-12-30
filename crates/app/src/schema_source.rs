@@ -84,28 +84,27 @@ fn save_cache(path: &Path, bytes: &[u8], cancel: &AtomicBool) -> io::Result<()> 
 }
 
 fn manifest_with(
-    id: u32,
     dir: Option<&Path>,
     cache: Option<&Path>,
     cancel: &AtomicBool,
     fetch: impl FnOnce() -> io::Result<Vec<u8>>,
-) -> io::Result<Option<String>> {
+) -> io::Result<BTreeMap<u32, String>> {
     checked(cancel)?;
     if let Some(dir) = dir {
         for path in [
             dir.join("manifest.json"),
             dir.join("definitions/manifest.json"),
         ] {
-            if let Ok(mut names) = read_manifest(&path)
-                && let Some(name) = names.remove(&id)
-            {
-                return Ok(Some(name));
+            if let Ok(names) = read_manifest(&path) {
+                return Ok(names);
             }
         }
     }
-    let Some(cache) = cache else { return Ok(None) };
+    let Some(cache) = cache else {
+        return Ok(BTreeMap::new());
+    };
     let path = cache.join("manifest.json");
-    let mut cached = read_manifest(&path).ok();
+    let cached = read_manifest(&path).ok();
     let fresh = fs::metadata(&path)
         .and_then(|m| m.modified())
         .is_ok_and(|t| {
@@ -113,8 +112,8 @@ fn manifest_with(
                 .duration_since(t)
                 .is_ok_and(|age| age < Duration::from_secs(3 * 24 * 60 * 60))
         });
-    if fresh && let Some(names) = cached.as_mut() {
-        return Ok(names.remove(&id));
+    if fresh && let Some(names) = cached {
+        return Ok(names);
     }
     checked(cancel)?;
     let downloaded = fetch().and_then(|bytes| {
@@ -123,15 +122,25 @@ fn manifest_with(
         Ok((bytes, names))
     });
     checked(cancel)?;
-    let (bytes, mut names) = match downloaded {
+    let (bytes, names) = match downloaded {
         Ok(data) => data,
-        Err(error) => return cached.map(|mut names| names.remove(&id)).ok_or(error),
+        Err(error) => return cached.ok_or(error),
     };
     if let Err(e) = save_cache(&path, &bytes, cancel) {
         eprintln!("Unable to save DBD manifest: {e}");
     }
     checked(cancel)?;
-    Ok(names.remove(&id))
+    Ok(names)
+}
+
+pub(super) fn manifest(
+    dir: Option<&Path>,
+    cache: Option<&Path>,
+    cancel: &AtomicBool,
+) -> io::Result<BTreeMap<u32, String>> {
+    manifest_with(dir, cache, cancel, || {
+        wow_export_storage::remote::download_dbd_manifest(cancel, MAX_MANIFEST)
+    })
 }
 
 pub(super) fn load_for_asset(
@@ -154,10 +163,9 @@ pub(super) fn load_for_asset(
     }
     checked(cancel)?;
     let canonical = if layout.is_some() {
-        manifest_with(id, dir, cache, cancel, || {
-            wow_export_storage::remote::download_dbd_manifest(cancel, MAX_MANIFEST)
-        })
-        .unwrap_or(None)
+        manifest(dir, cache, cancel)
+            .ok()
+            .and_then(|mut names| names.remove(&id))
     } else {
         None
     };
@@ -272,17 +280,16 @@ mod tests {
         );
         assert_eq!(table_name("bad?.dbc"), None);
         assert_eq!(
-            manifest_with(45, None, Some(dir), &cancel, || Ok(manifest.to_vec()))
+            manifest_with(None, Some(dir), &cancel, || Ok(manifest.to_vec()))
                 .unwrap()
-                .as_deref(),
+                .get(&45)
+                .map(String::as_str),
             Some("HouseDecor")
         );
         assert!(
-            manifest_with(46, None, Some(dir), &cancel, || panic!(
-                "cache must be reused"
-            ))
-            .unwrap()
-            .is_none()
+            !manifest_with(None, Some(dir), &cancel, || panic!("cache must be reused"))
+                .unwrap()
+                .contains_key(&46)
         );
         assert!(
             parse_manifest(
@@ -298,11 +305,12 @@ mod tests {
             .set_modified(SystemTime::now() - Duration::from_secs(4 * 24 * 60 * 60))
             .unwrap();
         assert_eq!(
-            manifest_with(45, None, Some(dir), &cancel, || Err(io::Error::other(
+            manifest_with(None, Some(dir), &cancel, || Err(io::Error::other(
                 "offline"
             )))
             .unwrap()
-            .as_deref(),
+            .get(&45)
+            .map(String::as_str),
             Some("HouseDecor")
         );
         assert_eq!(fs::read(&path).unwrap(), manifest);

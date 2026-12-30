@@ -23,9 +23,11 @@
 ### 自动 DBD（目录与角色/NPC）
 
 - 目录、角色自定义和 NPC 装备使用与游戏版本或 DB2 layout 匹配的 WoWDBDefs。先读取用户选择的目录（或安装目录 definitions），再读取独立缓存，缺失时后台请求原版项目配置的公开元数据源；最大 4 MiB，安全表名、取消请求、验证后原子写入缓存。
-- 无需首次手工选择目录；保留资源设置中的本地 DBD 目录选项，以及目录的更换操作。Data 页选中 DB2/DBC 时自动匹配 DBD（含 manifest FDID 与 canonical 表名映射）；保留手工导入和原始预览/CSV 回退。原版 manifest 独立表名列表、行表格、筛选、SQL 导出仍待迁移。
+- 无需首次手工选择目录；保留资源设置中的本地 DBD 目录选项，以及目录的更换操作。Data 页选中 DB2/DBC 时自动匹配 DBD（含 manifest FDID 与 canonical 表名映射）；保留手工导入和原始预览/CSV 回退。原版 manifest 表名列表与名称搜索已恢复；行表格、行筛选、选中行及 SQL 导出仍待迁移。
 - 62 项离线测试通过，Clippy 无警告；模拟下载与缓存匹配已测试，未验证真实在线服务与游戏数据。
 
 - 本机 GPUI 合成 NPC、角色、ItemSet 与 HouseDecor 四项验收通过，均取消显式设置 DBD 目录，仍完成模型预览、筛选与导出。
 
 - Data 页自动匹配：manifest 最大 8 MiB，验证表名与 ID、三日缓存与离线回退；63 项测试、Clippy、CASC HouseDecor 表自动匹配并导出 CSV（ID;Name_lang;ModelFileDataID），MPQ 手工 DBD/原始/typed/sparse CSV 验收均通过。实际网络与游戏数据未验收。
+
+- 原版 Data 专用目录：manifest 规范表名与当前资源 ID 交集，按名称排序，未映射的 DB2/DBC 名称回退；不依赖 Listfile，原始列表不受影响。宽窗左侧约 23%，保留窄窗切换。64 项测试、Clippy、GPUI 无 Listfile 的 HouseDecor manifest 搜索/自动解析/CSV 验收通过。

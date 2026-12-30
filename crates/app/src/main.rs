@@ -91,6 +91,7 @@ struct SourceView {
     resource_ids: Arc<Vec<u32>>,
     category: Option<ui_nav::Category>,
     category_ids: Option<Arc<Vec<u32>>>,
+    data_names: Option<Arc<std::collections::BTreeMap<u32, String>>>,
     nav_extra_open: bool,
     listfile: Option<Arc<Listfile>>,
     search_query: String,
@@ -164,6 +165,7 @@ impl SourceView {
             resource_ids: Arc::new(Vec::new()),
             category: None,
             category_ids: None,
+            data_names: None,
             nav_extra_open: false,
             listfile: None,
             search_query: String::new(),
@@ -594,6 +596,7 @@ impl SourceView {
             None
         };
         let listfile = self.listfile.clone();
+        let data_names = self.data_names.clone();
         let token = Arc::new(AtomicBool::new(false));
         self.cancel_token = Some(token.clone());
         self.loading = true;
@@ -603,7 +606,11 @@ impl SourceView {
             let result = cx
                 .background_spawn(async move {
                     build.read_file(id, locale, &token).and_then(|bytes| {
-                        let name = listfile.as_ref().and_then(|list| list.name(id));
+                        let name = data_names
+                            .as_ref()
+                            .and_then(|names| names.get(&id))
+                            .map(String::as_str)
+                            .or_else(|| listfile.as_ref().and_then(|list| list.name(id)));
                         let mut asset = Asset::inspect(
                             id,
                             bytes,
@@ -1304,7 +1311,7 @@ impl SourceView {
             .selected
             .iter()
             .map(|&id| {
-                let name = self.listfile.as_ref().and_then(|list| list.name(id));
+                let name = self.resource_name(id);
                 (id, format.filename(id, name))
             })
             .collect();
@@ -1527,6 +1534,26 @@ impl SourceView {
         cx.notify();
     }
 
+    fn resource_name(&self, id: u32) -> Option<&str> {
+        self.data_names
+            .as_ref()
+            .and_then(|names| names.get(&id))
+            .map(String::as_str)
+            .or_else(|| self.listfile.as_ref().and_then(|list| list.name(id)))
+    }
+
+    fn resource_label(&self, id: u32) -> &str {
+        let name = self.resource_name(id).unwrap_or(self.t("Unnamed"));
+        if self.data_names.is_some() {
+            name.rsplit('/')
+                .next()
+                .and_then(|n| n.rsplit_once('.').map(|(stem, _)| stem))
+                .unwrap_or(name)
+        } else {
+            name
+        }
+    }
+
     fn display_ids(&self) -> &[u32] {
         self.filtered_ids
             .as_deref()
@@ -1665,13 +1692,19 @@ impl SourceView {
             .clone()
             .unwrap_or_else(|| self.resource_ids.clone());
         let listfile = self.listfile.clone();
+        let data_names = self.data_names.clone();
         let query = self.search_query.clone();
         self.loading = true;
         self.error = None;
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
             let filtered = cx
-                .background_spawn(async move { filter_ids(&ids, listfile.as_deref(), &query) })
+                .background_spawn(async move {
+                    let mapped = data_names.as_ref().map(|names| {
+                        Listfile::from_names(names.iter().map(|(&id, name)| (id, name.as_str())))
+                    });
+                    filter_ids(&ids, mapped.as_ref().or(listfile.as_deref()), &query)
+                })
                 .await;
             this.update(cx, |view, cx| {
                 view.loading = false;
@@ -2288,6 +2321,7 @@ impl SourceView {
                         row.child(
                             div()
                                 .flex_1()
+                                .when(wide && self.data_names.is_some(), |p|p.flex_none().w(window.viewport_size().width*0.23))
                                 .min_h_0()
                                 .min_w_0()
                                 .flex()
@@ -2445,15 +2479,7 @@ impl SourceView {
                                                                     .min_w_0()
                                                                     .truncate()
                                                                     .child(
-                                                                        self.listfile
-                                                                            .as_ref()
-                                                                            .and_then(|list| {
-                                                                                list.name(id)
-                                                                            })
-                                                                            .unwrap_or(
-                                                                                self.t("Unnamed"),
-                                                                            )
-                                                                            .to_owned(),
+                                                                        self.resource_label(id).to_owned(),
                                                                     ),
                                                             )
                                                             .child(
@@ -2874,7 +2900,7 @@ fn verify_source(
                         view.inspect_resource(view.display_ids()[0], _cx);
                         return false;
                     }
-                    if view.inspected.is_none() && !(catalog_output.is_some() && catalog_step==4 && view.category==Some(ui_nav::Category::Data)) {
+                    if view.inspected.is_none() && !(catalog_output.is_some() && (4..=5).contains(&catalog_step) && view.category==Some(ui_nav::Category::Data)) {
                         eprintln!("BUILD SMOKE FAIL: {:?}", view.error);
                         std::process::exit(1);
                     }
@@ -3063,14 +3089,16 @@ fn verify_source(
                             3=>{
                                 assert_eq!(&std::fs::read(path.join("file_42.glb")).unwrap()[..4],b"glTF");
                                 println!("CATALOG SMOKE PASS: typed HouseDecor DB2 -> local DBD -> named model -> GLB");
+                                if view.installation.as_ref().unwrap().join("definitions/manifest.json").is_file(){view.listfile=None;}
                                 view.select_category(ui_nav::Category::Data,_cx);
                             }
-                            4=>{assert_eq!(view.display_ids(),[45]);view.inspect_resource(45,_cx);}
-                            5=>{let asset=view.inspected.as_ref().unwrap();assert!(asset.schema.is_some());assert!(asset.data.as_ref().unwrap().csv);view.export_asset(ExportFormat::Csv,Some(path.join("auto-data.csv")),_cx);}
+                            4=>{assert_eq!(view.display_ids(),[45]);assert!(view.resource_label(45).eq_ignore_ascii_case("HouseDecor"));view.search_query="housedecor".into();view.apply_filter(_cx);}
+                            5=>{assert_eq!(view.display_ids(),[45]);view.inspect_resource(45,_cx);}
+                            6=>{let asset=view.inspected.as_ref().unwrap();assert!(asset.schema.is_some());assert!(asset.data.as_ref().unwrap().csv);view.export_asset(ExportFormat::Csv,Some(path.join("auto-data.csv")),_cx);}
                             _=>{assert!(std::fs::read_to_string(path.join("auto-data.csv")).unwrap().contains("ID;"));println!("DATA AUTO DBD SMOKE PASS: category, typed preview, CSV");}
                         }
                         catalog_step+=1;
-                        if catalog_step<=6{return false} }
+                        if catalog_step<=7{return false} }
                     }
                     if let Some(path) = map_output.as_ref() {
                         use wow_export_core::terrain::HeightFormat;
