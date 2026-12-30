@@ -217,6 +217,7 @@ impl SourceView {
                             CatalogKind::Characters,
                             CatalogKind::Creatures,
                             CatalogKind::Items,
+                            CatalogKind::ItemSets,
                             CatalogKind::Decor,
                         ]
                         .into_iter()
@@ -245,6 +246,7 @@ impl SourceView {
                     || entry.name.to_lowercase().contains(&query)
                     || entry.id.to_string() == query
                     || entry.models.iter().any(|id| id.to_string() == query)
+                    || entry.item_members.iter().any(|id| id.to_string() == query)
             };
             let count = catalog.entries.iter().filter(matches).count();
             let pages = count.div_ceil(5).max(1);
@@ -332,6 +334,13 @@ impl SourceView {
                             entry.models.len(),
                             entry.textures.iter().filter(|&&id| id != 0).count()
                         ));
+                        if !entry.item_members.is_empty() {
+                            row = row.child(format!(
+                                "{} member items: {:?}",
+                                entry.item_members.len(),
+                                entry.item_members
+                            ));
+                        }
                         for (j, &id) in entry.models.iter().take(8).enumerate() {
                             let character = entry.character_model;
                             let variants = if entry.creature_variants {

@@ -1,11 +1,15 @@
 //! Schema-projected DB2 joins for model-oriented resource catalogs.
-use std::{collections::BTreeMap, io};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+};
 pub type Table = BTreeMap<u32, Vec<String>>;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CatalogKind {
     Characters,
     Creatures,
     Items,
+    ItemSets,
     Decor,
 }
 impl CatalogKind {
@@ -14,6 +18,7 @@ impl CatalogKind {
             Self::Characters => "Characters",
             Self::Creatures => "Creatures / NPCs",
             Self::Items => "Items",
+            Self::ItemSets => "Item sets",
             Self::Decor => "Decor",
         }
     }
@@ -28,6 +33,7 @@ pub struct Entry {
     /// Creature texture variation slots 11, 12, 13. Zeros retain their slot.
     pub creature_variants: bool,
     pub character_model: Option<u32>,
+    pub item_members: Vec<u32>,
 }
 pub struct Catalog {
     pub kind: CatalogKind,
@@ -100,6 +106,7 @@ pub fn build_catalog(
                     textures: list(display, 1),
                     creature_variants: true,
                     character_model,
+                    item_members: Vec::new(),
                 });
                 Ok(())
             };
@@ -130,7 +137,7 @@ pub fn build_catalog(
                 }
             }
         }
-        CatalogKind::Items => {
+        CatalogKind::Items | CatalogKind::ItemSets => {
             let names = match load("ItemSparse", &["Display_lang"]) {
                 Ok(table) => table,
                 Err(e) => {
@@ -204,6 +211,7 @@ pub fn build_catalog(
                     textures: unique(textures.get(&display_id).into_iter().flatten().copied()),
                     creature_variants: false,
                     character_model: None,
+                    item_members: Vec::new(),
                 });
             }
         }
@@ -222,9 +230,50 @@ pub fn build_catalog(
                     textures: Vec::new(),
                     creature_variants: false,
                     character_model: None,
+                    item_members: Vec::new(),
                 });
             }
         }
+    }
+    if kind == CatalogKind::ItemSets {
+        let mut by_item: BTreeMap<u32, (BTreeSet<u32>, BTreeSet<u32>)> = BTreeMap::new();
+        for entry in entries.drain(..) {
+            let pair = by_item.entry(entry.id).or_default();
+            pair.0.extend(entry.models);
+            pair.1.extend(entry.textures);
+        }
+        for (id, row) in load("ItemSet", &["Name_lang", "ItemID"])? {
+            let members = unique(list(&row, 1));
+            if members.is_empty() {
+                continue;
+            }
+            let models = unique(members.iter().flat_map(|id| {
+                by_item
+                    .get(id)
+                    .into_iter()
+                    .flat_map(|p| p.0.iter().copied())
+            }));
+            let textures = unique(members.iter().flat_map(|id| {
+                by_item
+                    .get(id)
+                    .into_iter()
+                    .flat_map(|p| p.1.iter().copied())
+            }));
+            entries.push(Entry {
+                id,
+                name: label(&row, 0, "Item set", id),
+                display_id: 0,
+                models,
+                textures,
+                creature_variants: false,
+                character_model: None,
+                item_members: members,
+            });
+        }
+        warnings.push(
+            "Item set browsing only: equipment attachment and texture composition are not applied"
+                .into(),
+        );
     }
     entries.sort_by(|a, b| {
         a.name
@@ -250,7 +299,7 @@ mod tests {
         BTreeMap::from([(id, fields.map(str::to_owned).to_vec())])
     }
     #[test]
-    fn all_four_catalogs_follow_model_and_texture_links() {
+    fn catalogs_follow_model_texture_and_set_membership_links() {
         let load = |name: &str, _: &[&str]| {
             Ok(match name {
                 "CreatureModelData" => table(10, ["42"]),
@@ -267,6 +316,7 @@ mod tests {
                 "ItemDisplayInfoModelMatRes" => table(21, ["18", "20"]),
                 "ItemModifiedAppearance" => table(22, ["16", "17", "0"]),
                 "HouseDecor" => table(23, ["Decor", "42"]),
+                "ItemSet" => table(24, ["Set", "16,0,16,99"]),
                 _ => panic!("unexpected table"),
             })
         };
@@ -274,6 +324,7 @@ mod tests {
             CatalogKind::Characters,
             CatalogKind::Creatures,
             CatalogKind::Items,
+            CatalogKind::ItemSets,
             CatalogKind::Decor,
         ] {
             let result = build_catalog(kind, load).unwrap();
@@ -283,8 +334,11 @@ mod tests {
             if entry.creature_variants {
                 assert_eq!(entry.textures, [0, 43, 44]);
             }
-            if kind == CatalogKind::Items {
+            if matches!(kind, CatalogKind::Items | CatalogKind::ItemSets) {
                 assert_eq!(entry.textures, [43]);
+            }
+            if kind == CatalogKind::ItemSets {
+                assert_eq!(entry.item_members, [16, 99]);
             }
             assert_eq!(result.missing_links, 0);
         }

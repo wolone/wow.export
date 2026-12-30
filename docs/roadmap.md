@@ -108,3 +108,5 @@ M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立
 ## M7 后续：功能等价补齐
 
 - 角色按 ChrModel ID 读取本地匹配 DBD 的 ChrCustomizationOption、Choice、Element、Geoset；支持可选择的基础模型 geoset，保留来源 ID 和顺序，选中同组目标后同步 GPUI 预览/导出，循环到 Unchanged 恢复。依赖选项、材质、条件及外部 collection model、装备不自动猜测。56 项 workspace tests、Clippy 和 12 个合成 CASC 资源真实 GPUI 角色验收通过（两个不同选择、单三角形 STL、恢复）。真实版本尚未验证。
+
+- 物品套装目录：复用物品外观／模型／材质 DB2 关联，通过 ItemSet 的成员 ID 聚合已知模型与纹理；搜索支持成员 ID，保留未知成员，提示仅浏览及独立模型导出，不声称装备附着或材质合成。56 项 workspace tests、Clippy 和实际 GPUI 11 个合成 CASC 资源 smoke 通过（成员、模型、纹理关联及 GLB）。真实版本仍待验收。

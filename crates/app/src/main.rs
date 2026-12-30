@@ -2538,7 +2538,26 @@ fn verify_source(
                     if let Some(path)=catalog_output.as_ref(){
                         use wow_export_core::catalog::CatalogKind;
                         let character_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/ChrModel.dbd").is_file());
-                        if character_fixture {
+                        let itemset_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/ItemSet.dbd").is_file());
+                        if itemset_fixture {
+                            match catalog_step {
+                                0=>{view.schema_dir=view.installation.as_ref().map(|p|p.join("definitions"));view.load_catalog(CatalogKind::ItemSets,false,_cx);}
+                                1=>{
+                                    let catalog=view.catalog.as_ref().expect("DB2 item set catalog");
+                                    assert_eq!(catalog.entries.len(),1);
+                                    let entry=&catalog.entries[0];
+                                    assert_eq!(entry.name,"Test Set");
+                                    assert_eq!(entry.item_members,[16]);
+                                    assert_eq!(entry.models,[42]);
+                                    assert_eq!(entry.textures,[44]);
+                                    view.inspect_variant(42,None,entry.textures.clone(),None,_cx);
+                                }
+                                2=>{assert_eq!(view.inspected.as_ref().unwrap().model.as_ref().unwrap().mesh.primitives.len(),2);view.export_model(ModelFormat::Glb,Some(path.clone()),_cx);}
+                                _=>{assert_eq!(&std::fs::read(path.join("file_42.glb")).unwrap()[..4],b"glTF");println!("ITEM SET SMOKE PASS: DB2 member, model and texture links, GLB");}
+                            }
+                            catalog_step+=1;
+                            if catalog_step<=3{return false;}
+                        } else if character_fixture {
                             match catalog_step{
                                 0=>{view.schema_dir=view.installation.as_ref().map(|p|p.join("definitions"));view.load_catalog(CatalogKind::Characters,false,_cx);}
                                 1=>{
