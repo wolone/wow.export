@@ -1,4 +1,4 @@
-//! BLP2 and legacy BLP1 paletted textures.
+//! BLP2 and legacy BLP1 paletted/JPEG textures.
 
 use image::{
     ImageEncoder, RgbaImage,
@@ -22,6 +22,7 @@ pub struct Blp<'a> {
     alpha_depth: u8,
     alpha_encoding: u8,
     palette_offset: usize,
+    jpeg_header: &'a [u8],
     mips: Vec<(usize, usize)>,
 }
 
@@ -33,21 +34,24 @@ impl<'a> Blp<'a> {
             if bytes.len() < LEGACY_HEADER {
                 return Err(invalid("truncated BLP1 header"));
             }
-            match number(bytes, 4) {
-                0 => return Err(invalid("BLP1 JPEG is not yet supported")),
-                1 => {}
+            let content = match number(bytes, 4) {
+                0 => 0,
+                1 => 1,
                 _ => return Err(invalid("unsupported BLP1 content")),
-            }
+            };
             let depth = u8::try_from(number(bytes, 8))
                 .map_err(|_| invalid("unsupported BLP1 alpha depth"))?;
-            (LEGACY_HEADER, 28, 92, 1, depth, 0)
+            (LEGACY_HEADER, 28, 92, content, depth, 0)
         } else {
             if bytes.len() < HEADER || !bytes.starts_with(b"BLP2") || number(bytes, 4) != 1 {
                 return Err(invalid("expected BLP1 or type-1 BLP2 header"));
             }
             (HEADER, 20, 84, bytes[8], bytes[9], bytes[10])
         };
-        if !matches!(encoding, 1..=3) || !matches!(alpha_depth, 0 | 1 | 4 | 8) {
+        if (!legacy && !matches!(encoding, 1..=3))
+            || !matches!(alpha_depth, 0 | 1 | 4 | 8)
+            || (encoding == 0 && !matches!(alpha_depth, 0 | 8))
+        {
             return Err(invalid("unsupported BLP encoding or alpha depth"));
         }
         let width = number(bytes, 12);
@@ -55,7 +59,28 @@ impl<'a> Blp<'a> {
         if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_PIXELS {
             return Err(invalid("BLP dimensions exceed pixel budget"));
         }
-        let minimum = header + if encoding == 1 { PALETTE } else { 0 };
+        let jpeg_header = if encoding == 0 {
+            let size = bytes
+                .get(header..header + 4)
+                .ok_or_else(|| invalid("truncated BLP1 JPEG header size"))?;
+            let size = u32::from_le_bytes(size.try_into().unwrap()) as usize;
+            if size > 1024 * 1024 {
+                return Err(invalid("BLP1 JPEG shared header exceeds budget"));
+            }
+            bytes
+                .get(header + 4..header + 4 + size)
+                .ok_or_else(|| invalid("truncated BLP1 JPEG shared header"))?
+        } else {
+            &[]
+        };
+        let minimum = header
+            + if encoding == 1 {
+                PALETTE
+            } else if encoding == 0 {
+                4 + jpeg_header.len()
+            } else {
+                0
+            };
         if bytes.len() < minimum {
             return Err(invalid("truncated BLP palette"));
         }
@@ -90,12 +115,14 @@ impl<'a> Blp<'a> {
             alpha_depth,
             alpha_encoding,
             palette_offset: header,
+            jpeg_header,
             mips,
         })
     }
 
     pub fn encoding_name(&self) -> &'static str {
         match self.encoding {
+            0 => "JPEG",
             1 => "Palette",
             2 if self.alpha_depth <= 1 => "DXT1",
             2 if self.alpha_encoding == 7 => "DXT5",
@@ -120,6 +147,14 @@ impl<'a> Blp<'a> {
         let raw = &self.bytes[offset..offset + length];
         let mut rgba = vec![0; count * 4];
         match self.encoding {
+            0 => decode_legacy_jpeg(
+                self.jpeg_header,
+                raw,
+                width,
+                height,
+                self.alpha_depth,
+                &mut rgba,
+            )?,
             1 => {
                 let alpha_bytes = (count * self.alpha_depth as usize).div_ceil(8);
                 if raw.len() != count + alpha_bytes {
@@ -189,6 +224,75 @@ impl<'a> Blp<'a> {
         }
         RgbaImage::from_raw(width, height, rgba).ok_or_else(|| invalid("invalid RGBA image size"))
     }
+}
+
+// BLP1 JPEG stores a shared JPEG prefix followed by each level's stream.
+// Four-component streams contain literal B,G,R,A planes rather than CMYK
+// colors. Request the decoder's input color space to preserve those samples.
+fn decode_legacy_jpeg(
+    header: &[u8],
+    raw: &[u8],
+    width: u32,
+    height: u32,
+    alpha: u8,
+    rgba: &mut [u8],
+) -> io::Result<()> {
+    use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
+    use zune_jpeg::JpegDecoder;
+    if header
+        .len()
+        .checked_add(raw.len())
+        .is_none_or(|n| n > 64 * 1024 * 1024)
+    {
+        return Err(invalid("BLP1 JPEG mip exceeds byte budget"));
+    }
+    let mut jpeg = Vec::with_capacity(header.len() + raw.len());
+    jpeg.extend_from_slice(header);
+    jpeg.extend_from_slice(raw);
+    let options = DecoderOptions::default()
+        .set_max_width(width as usize)
+        .set_max_height(height as usize);
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(jpeg.as_slice()), options);
+    decoder
+        .decode_headers()
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("BLP1 JPEG: {e:?}")))?;
+    let info = decoder
+        .info()
+        .ok_or_else(|| invalid("missing BLP1 JPEG dimensions"))?;
+    let (w, h) = (usize::from(info.width), usize::from(info.height));
+    if w == 0 || h == 0 || w > width as usize || h > height as usize {
+        return Err(invalid("BLP1 JPEG frame exceeds mip dimensions"));
+    }
+    let input = decoder
+        .input_colorspace()
+        .ok_or_else(|| invalid("BLP1 JPEG color space unavailable"))?;
+    let four = input.num_components() == 4;
+    decoder.set_options(options.jpeg_set_out_colorspace(if four {
+        input
+    } else {
+        ColorSpace::RGB
+    }));
+    let pixels = decoder
+        .decode()
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("BLP1 JPEG: {e:?}")))?;
+    let channels = if four { 4 } else { 3 };
+    if pixels.len() != w * h * channels {
+        return Err(invalid("BLP1 JPEG decoded pixel count mismatch"));
+    }
+    for (index, pixel) in pixels.chunks_exact(channels).enumerate() {
+        let at = ((index / w) * width as usize + index % w) * 4;
+        if four {
+            rgba[at..at + 4].copy_from_slice(&[
+                pixel[2],
+                pixel[1],
+                pixel[0],
+                if alpha == 0 { 255 } else { pixel[3] },
+            ]);
+        } else {
+            rgba[at..at + 4].copy_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+        }
+    }
+    Ok(())
 }
 
 pub fn write_png(image: &RgbaImage, output: impl Write) -> image::ImageResult<()> {
@@ -270,6 +374,80 @@ mod tests {
         assert!(blp.decode(2, 15).is_err());
     }
 
+    #[test]
+    fn legacy_blp1_jpeg_preserves_four_raw_components_and_bounds() {
+        // Synthetic baseline 8x8 JPEG with four independently constant
+        // components. Unit quantizer, one DC category and an EOB code.
+        fn marker(data: &mut Vec<u8>, tag: u8, payload: &[u8]) {
+            data.extend([0xff, tag]);
+            data.extend(((payload.len() + 2) as u16).to_be_bytes());
+            data.extend(payload);
+        }
+        let mut jpeg = vec![0xff, 0xd8];
+        let mut quant = vec![0];
+        quant.extend([1; 64]);
+        marker(&mut jpeg, 0xdb, &quant);
+        let mut sof = vec![8, 0, 8, 0, 8, 4];
+        for i in 1..=4 {
+            sof.extend([i, 0x11, 0]);
+        }
+        marker(&mut jpeg, 0xc0, &sof);
+        let mut dc = vec![0, 1];
+        dc.extend([0; 15]);
+        dc.push(10);
+        let mut ac = vec![0x10, 1];
+        ac.extend([0; 15]);
+        ac.push(0);
+        marker(&mut jpeg, 0xc4, &dc);
+        marker(&mut jpeg, 0xc4, &ac);
+        let shared = jpeg.len();
+        let mut sos = vec![4];
+        for i in 1..=4 {
+            sos.extend([i, 0]);
+        }
+        sos.extend([0, 63, 0]);
+        marker(&mut jpeg, 0xda, &sos);
+        let mut entropy = 0u64;
+        for v in [-896i32, -512, 512, 768] {
+            let n = if v < 0 { v + 1023 } else { v };
+            entropy = (entropy << 12) | ((n as u64) << 1);
+        }
+        for byte in &entropy.to_be_bytes()[2..] {
+            jpeg.push(*byte);
+            if *byte == 255 {
+                jpeg.push(0);
+            }
+        }
+        jpeg.extend([0xff, 0xd9]);
+        let mut blp = vec![0; LEGACY_HEADER + 4];
+        blp[..4].copy_from_slice(b"BLP1");
+        let offset = blp.len() + shared;
+        for (pos, value) in [
+            (8, 8u32),
+            (12, 8),
+            (16, 8),
+            (28, offset as u32),
+            (92, (jpeg.len() - shared) as u32),
+            (156, shared as u32),
+        ] {
+            blp[pos..pos + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        blp.extend(jpeg);
+        let img = Blp::parse(&blp).unwrap().decode(0, 15).unwrap();
+        assert_eq!((img.width(), img.height()), (8, 8));
+        assert!(img.pixels().all(|p| p.0 == [192, 64, 16, 224]));
+        blp[8..12].copy_from_slice(&0u32.to_le_bytes());
+        assert!(
+            Blp::parse(&blp)
+                .unwrap()
+                .decode(0, 15)
+                .unwrap()
+                .pixels()
+                .all(|p| p.0 == [192, 64, 16, 255])
+        );
+        blp[12..16].copy_from_slice(&4u32.to_le_bytes());
+        assert!(Blp::parse(&blp).unwrap().decode(0, 15).is_err());
+    }
     #[test]
     fn legacy_blp1_palette_alpha_mips_and_malformed_ranges() {
         for (depth, alpha, expected) in [

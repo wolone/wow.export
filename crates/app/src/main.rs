@@ -3396,6 +3396,17 @@ fn verify_source(
                             }
                             atlas_step+=1;return false;
                         }
+                        if asset.bytes.starts_with(b"BLP1") && asset.bytes.get(4..8)==Some(&0u32.to_le_bytes()){
+                            match texture_step {
+                                0=>{assert_eq!((texture.width,texture.height,texture.mips),(8,8,1));view.export_asset(ExportFormat::Png,Some(path.join("jpeg.png")),_cx);}
+                                1=>{let image=image::open(path.join("jpeg.png")).unwrap().into_rgba8();assert!(image.pixels().all(|p|p.0==[192,64,16,224]));view.change_texture(0,1,_cx);}
+                                2=>{assert_eq!(texture.mask,1);view.export_asset(ExportFormat::Webp,Some(path.join("jpeg.webp")),_cx);}
+                                3=>{let image=image::open(path.join("jpeg.webp")).unwrap().into_rgba8();assert!(image.pixels().all(|p|p.0==[192,0,0,255]));view.export_asset(ExportFormat::Raw,Some(path.join("jpeg.blp")),_cx);}
+                                _=>{assert_eq!(std::fs::read(path.join("jpeg.blp")).unwrap(),*asset.bytes);println!("BLP1 JPEG SMOKE PASS: four raw channels, exact RGBA and masked WebP, RAW");}
+                            }
+                            texture_step+=1;
+                            if texture_step<=4{return false;}
+                        }else{
                         match texture_step {
                             0 => {
                                 assert_eq!((texture.width, texture.height, texture.mips), (2, 1, 2));
@@ -3442,6 +3453,7 @@ fn verify_source(
                         }
                         texture_step += 1;
                         if texture_step <= 7 { return false; }
+                        }
                     }
                     if let Some(path)=install_output.as_ref(){
                         match install_step {

@@ -6245,6 +6245,8 @@ dependencies = [
  "bcdec_rs",
  "image",
  "serde_json",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
