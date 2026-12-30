@@ -251,6 +251,7 @@ pub struct Texture {
     pub level: usize,
     pub mips: usize,
     pub mask: u8,
+    pub encoding: &'static str,
 }
 
 impl Texture {
@@ -275,6 +276,7 @@ impl Texture {
             level,
             mips: blp.mip_count(),
             mask,
+            encoding: blp.encoding_name(),
         })
     }
 }

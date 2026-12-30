@@ -17,6 +17,7 @@ mod preferences;
 mod schema_source;
 mod sources;
 mod tact_source;
+mod texture_ui;
 mod ui_nav;
 mod ui_source;
 
@@ -99,6 +100,8 @@ struct SourceView {
     listfile: Option<Arc<Listfile>>,
     search_query: String,
     data_query: String,
+    texture_export_format: ExportFormat,
+    texture_menu_open: bool,
     filtered_ids: Option<Vec<u32>>,
     page: usize,
     inspected: Option<Asset>,
@@ -175,6 +178,8 @@ impl SourceView {
             listfile: None,
             search_query: String::new(),
             data_query: String::new(),
+            texture_export_format: ExportFormat::Png,
+            texture_menu_open: false,
             filtered_ids: None,
             page: 0,
             inspected: None,
@@ -709,6 +714,7 @@ impl SourceView {
 
     fn clear_inspection(&mut self) {
         self.data_query.clear();
+        self.texture_menu_open = false;
         self.compact_preview = false;
         self.stop_animation();
         self.map_page = 0;
@@ -2592,10 +2598,7 @@ impl SourceView {
                                         .flex_col()
                                         .gap_2()
                                         .when_some(self.inspected.as_ref(), |panel, asset| {
-                                            panel.child(self.asset_panel(asset, cx)).when(
-                                                asset.map.is_some() || asset.terrain.is_some(),
-                                                |panel| panel.child(self.map_controls(asset, cx)),
-                                            )
+                                            if self.category==Some(ui_nav::Category::Textures) && let Some(texture)=asset.texture.as_ref(){panel.child(self.texture_panel(asset,texture,window,cx))}else{panel.child(self.asset_panel(asset,cx)).when(asset.map.is_some()||asset.terrain.is_some(),|panel|panel.child(self.map_controls(asset,cx)))}
                                         })
                                         .when(self.inspected.is_none(), |panel| {
                                             panel.child(
@@ -2904,6 +2907,7 @@ fn verify_source(
                             println!("AUTO LISTFILE SMOKE PASS: local fixture names loaded with source");
                         }
                     }
+                    if verify_texture && view.category!=Some(ui_nav::Category::Textures){view.select_category(ui_nav::Category::Textures,_cx);return false;}
                     if model_output.is_some() && navigation_step < 4 && !matches!(view.active_build,Some(ActiveBuild::Mpq(_))) {
                         match navigation_step {
                             0=>view.select_category(ui_nav::Category::Models,_cx),
@@ -2971,6 +2975,7 @@ fn verify_source(
                         return false;
                     }
                     if let Some(output) = output.as_ref() {
+                        assert_eq!(view.category,Some(ui_nav::Category::Textures));
                         let asset = view.inspected.as_ref().expect("inspected texture");
                         let texture = asset.texture.as_ref().expect("decoded texture preview");
                         let path = output.path();

@@ -298,6 +298,9 @@ impl Language {
             "{0} TACT keys" => "{0} 个 TACT 密钥",
             "Use automatic TACT keys" => "使用自动 TACT 密钥",
             "TACT keys are loaded automatically with CASC." => "TACT 密钥随 CASC 自动加载。",
+            "Mip {0} / {1}" => "Mip {0} / {1}",
+            "BLP (RAW)" => "BLP（原始）",
+            "Palette" => "调色板",
             _ => english,
         }
     }

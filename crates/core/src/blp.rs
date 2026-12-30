@@ -77,6 +77,16 @@ impl<'a> Blp<'a> {
         })
     }
 
+    pub fn encoding_name(&self) -> &'static str {
+        match self.encoding {
+            1 => "Palette",
+            2 if self.alpha_depth <= 1 => "DXT1",
+            2 if self.alpha_encoding == 7 => "DXT5",
+            2 => "DXT3",
+            3 => "ARGB",
+            _ => "Unsupported",
+        }
+    }
     pub fn mip_count(&self) -> usize {
         self.mips.len()
     }
