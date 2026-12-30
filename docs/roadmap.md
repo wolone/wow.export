@@ -84,3 +84,5 @@ M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立
 
 - CASC build config install CKey/EKey、BLTE 内容校验和非 Root 文件按 CKey 读取；GPUI 安装清单按名称/标签筛选、分页、CSV、单文件及批量 RAW 导出（安全文件名、取消、失败重试），不会将安装列表索引误认为 FileDataID。52 项 workspace 测试通过；实际客户端安装文件可用性仍待验证。
 - GPUI --smoke-install 使用 4 个 Root 资源及额外安装清单/非 Root 文件，实际窗口验证安装标签 CSV、按内容键提取、单文件 RAW 和批量 RAW 字节一致。
+
+- 音视频/字体签名识别（WAV、Ogg、MP3、AVI、MP4、WebM、TTF/OTF），本地 CASC/MPQ 用户点击后以固定扩展名的临时文件请求 Windows 默认查看器；保持 RAW 导出，不运行任意资源，不自动获取或播放远程音乐。合成签名/临时文件 53 项 workspace 测试与 Clippy 通过。内嵌播放器、VP9 AVI 专用解包及字体渲染尚未迁移；真实媒体解码未验收。

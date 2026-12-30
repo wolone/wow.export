@@ -4,6 +4,7 @@ mod data_ui;
 mod install_ui;
 mod map_export;
 mod map_ui;
+mod media;
 mod model_export;
 mod model_preview;
 mod pose;
@@ -79,6 +80,7 @@ struct SourceView {
     page: usize,
     inspected: Option<Asset>,
     retired_images: Vec<Arc<RenderImage>>,
+    media_temp: Vec<tempfile::TempPath>,
     export_status: Option<String>,
     selected: BTreeSet<u32>,
     batch_status: Option<String>,
@@ -124,6 +126,7 @@ impl SourceView {
             page: 0,
             inspected: None,
             retired_images: Vec::new(),
+            media_temp: Vec::new(),
             export_status: None,
             selected: BTreeSet::new(),
             batch_status: None,
@@ -1591,6 +1594,30 @@ impl SourceView {
                             .flex_wrap()
                             .gap_2()
                             .child(button("export-raw", "Export RAW", ExportFormat::Raw, cx))
+                            .when_some(media::kind(&asset.bytes), |row, (kind, _)| {
+                                row.child(div().text_sm().child(kind)).when(
+                                    matches!(
+                                        self.active_build,
+                                        Some(ActiveBuild::Local(_) | ActiveBuild::Mpq(_))
+                                    ),
+                                    |row| {
+                                        row.child(
+                                            div()
+                                                .id("open-media")
+                                                .role(Role::Button)
+                                                .px_2()
+                                                .py_1()
+                                                .rounded_md()
+                                                .bg(rgb(0x315e86))
+                                                .cursor_pointer()
+                                                .child("Open with Windows viewer")
+                                                .on_click(cx.listener(|view, _, _, cx| {
+                                                    view.open_media(cx)
+                                                })),
+                                        )
+                                    },
+                                )
+                            })
                             .when(
                                 asset.bytes.starts_with(b"WDBC")
                                     || matches!(
