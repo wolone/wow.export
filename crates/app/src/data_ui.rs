@@ -31,7 +31,7 @@ impl SourceView {
                 files: true,
                 directories: false,
                 multiple: false,
-                prompt: Some("Select matching local DBD schema".into()),
+                prompt: Some(self.t("Select matching local DBD schema").into()),
             })
         });
         self.loading = true;

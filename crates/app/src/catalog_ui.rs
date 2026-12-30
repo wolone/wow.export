@@ -132,7 +132,7 @@ impl SourceView {
                 files: false,
                 directories: true,
                 multiple: false,
-                prompt: Some("Select local WoWDBDefs directory".into()),
+                prompt: Some(self.t("Select local WoWDBDefs directory").into()),
             })
         });
         let version = if self.builds.len() == 1 {
@@ -231,7 +231,7 @@ impl SourceView {
                                 .rounded_md()
                                 .bg(rgb(0x315e86))
                                 .cursor_pointer()
-                                .child(kind.title())
+                                .child(self.t(kind.title()))
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     view.load_catalog(kind, false, cx)
                                 }))
@@ -259,7 +259,7 @@ impl SourceView {
                         .gap_2()
                         .child(format!(
                             "{}: {count}/{} entries | {} missing links | {}/{}",
-                            kind.title(),
+                            self.t(kind.title()),
                             catalog.entries.len(),
                             catalog.missing_links,
                             page + 1,
@@ -270,7 +270,7 @@ impl SourceView {
                                 .id("catalog-prev")
                                 .role(Role::Button)
                                 .cursor_pointer()
-                                .child("Previous")
+                                .child(self.t("Previous"))
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     view.catalog_page = page.saturating_sub(1);
                                     cx.notify();
@@ -281,7 +281,7 @@ impl SourceView {
                                 .id("catalog-next")
                                 .role(Role::Button)
                                 .cursor_pointer()
-                                .child("Next")
+                                .child(self.t("Next"))
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     view.catalog_page = (page + 1).min(pages - 1);
                                     cx.notify();
@@ -292,7 +292,7 @@ impl SourceView {
                                 .id("catalog-schema")
                                 .role(Role::Button)
                                 .cursor_pointer()
-                                .child("Change DBD folder")
+                                .child(self.t("Change DBD folder"))
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     view.load_catalog(kind, true, cx)
                                 })),
@@ -302,7 +302,7 @@ impl SourceView {
                                 .id("catalog-close")
                                 .role(Role::Button)
                                 .cursor_pointer()
-                                .child("Close catalog")
+                                .child(self.t("Close catalog"))
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     view.catalog = None;
                                     cx.notify();

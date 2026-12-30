@@ -110,3 +110,5 @@ M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立
 - 角色按 ChrModel ID 读取本地匹配 DBD 的 ChrCustomizationOption、Choice、Element、Geoset；支持可选择的基础模型 geoset，保留来源 ID 和顺序，选中同组目标后同步 GPUI 预览/导出，循环到 Unchanged 恢复。依赖选项、材质、条件及外部 collection model、装备不自动猜测。56 项 workspace tests、Clippy 和 12 个合成 CASC 资源真实 GPUI 角色验收通过（两个不同选择、单三角形 STL、恢复）。真实版本尚未验证。
 
 - 物品套装目录：复用物品外观／模型／材质 DB2 关联，通过 ItemSet 的成员 ID 聚合已知模型与纹理；搜索支持成员 ID，保留未知成员，提示仅浏览及独立模型导出，不声称装备附着或材质合成。56 项 workspace tests、Clippy 和实际 GPUI 11 个合成 CASC 资源 smoke 通过（成员、模型、纹理关联及 GLB）。真实版本仍待验收。
+
+- 多语言第一阶段：Rust GPUI 内置英文和简体中文，界面语言独立于 CASC locale，使用现有偏好文件持久化，固定文案英文回退。来源／搜索／导航、目录、预览、主要导出与路径选择文本已接入；动态状态和具体错误仍需继续迁移。57 项 workspace tests、Clippy、实际 GPUI --smoke-source 两种语言实时切换和资源 locale 不变均通过。维护规则见 localization.md。

@@ -50,7 +50,7 @@ impl SourceView {
                             .id("group-prev")
                             .role(Role::Button)
                             .cursor_pointer()
-                            .child("Previous")
+                            .child(self.t("Previous"))
                             .on_click(cx.listener(move |v, _, _, cx| {
                                 v.group_page = page.saturating_sub(1);
                                 cx.notify();
@@ -61,7 +61,7 @@ impl SourceView {
                             .id("group-next")
                             .role(Role::Button)
                             .cursor_pointer()
-                            .child("Next")
+                            .child(self.t("Next"))
                             .on_click(cx.listener(move |v, _, _, cx| {
                                 v.group_page = (page + 1).min(pages - 1);
                                 cx.notify();

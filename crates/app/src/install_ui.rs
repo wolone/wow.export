@@ -189,7 +189,7 @@ impl SourceView {
                 files: false,
                 directories: true,
                 multiple: false,
-                prompt: Some("Export install files to directory".into()),
+                prompt: Some(self.t("Export install files to directory").into()),
             })
         });
         let token = Arc::new(AtomicBool::new(false));
@@ -258,7 +258,7 @@ impl SourceView {
                     .id("load-install")
                     .role(Role::Button)
                     .cursor_pointer()
-                    .child("Load CASC install manifest")
+                    .child(self.t("Load CASC install manifest"))
                     .on_click(cx.listener(|view, _, _, cx| view.load_install(cx))),
             );
         if let Some(catalog) = &self.install_catalog {
@@ -306,7 +306,7 @@ impl SourceView {
                             .id("install-prev")
                             .role(Role::Button)
                             .cursor_pointer()
-                            .child("Previous")
+                            .child(self.t("Previous"))
                             .on_click(cx.listener(move |v, _, _, cx| {
                                 v.install_page = page.saturating_sub(1);
                                 cx.notify();
@@ -317,7 +317,7 @@ impl SourceView {
                             .id("install-next")
                             .role(Role::Button)
                             .cursor_pointer()
-                            .child("Next")
+                            .child(self.t("Next"))
                             .on_click(cx.listener(move |v, _, _, cx| {
                                 v.install_page = (page + 1).min(pages - 1);
                                 cx.notify();
@@ -328,7 +328,7 @@ impl SourceView {
                             .id("install-export")
                             .role(Role::Button)
                             .cursor_pointer()
-                            .child("Export selected RAW")
+                            .child(self.t("Export selected RAW"))
                             .on_click(cx.listener(|v, _, _, cx| v.export_install(None, cx))),
                     )
                     .child(
@@ -336,7 +336,7 @@ impl SourceView {
                             .id("install-close")
                             .role(Role::Button)
                             .cursor_pointer()
-                            .child("Close")
+                            .child(self.t("Close"))
                             .on_click(cx.listener(|v, _, _, cx| {
                                 v.clear_install();
                                 cx.notify();

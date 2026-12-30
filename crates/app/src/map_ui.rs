@@ -23,7 +23,7 @@ impl SourceView {
                     .bg(rgb(0x315e86))
                     .cursor_pointer()
                     .on_click(cx.listener(move |view, _, _, cx| view.export_map(format, None, cx)))
-                    .child(label)
+                    .child(self.t(label))
             };
         let mut panel = div()
             .flex()
@@ -65,7 +65,7 @@ impl SourceView {
                                             .id("map-prev")
                                             .role(Role::Button)
                                             .cursor_pointer()
-                                            .child("Previous")
+                                            .child(self.t("Previous"))
                                             .on_click(cx.listener(|view, _, _, cx| {
                                                 view.map_page = view.map_page.saturating_sub(1);
                                                 cx.notify();
@@ -76,7 +76,7 @@ impl SourceView {
                                             .id("map-next")
                                             .role(Role::Button)
                                             .cursor_pointer()
-                                            .child("Next")
+                                            .child(self.t("Next"))
                                             .on_click(cx.listener(move |view, _, _, cx| {
                                                 view.map_page = (view.map_page + 1).min(pages - 1);
                                                 cx.notify();
@@ -87,7 +87,7 @@ impl SourceView {
                                             .id("map-clear")
                                             .role(Role::Button)
                                             .cursor_pointer()
-                                            .child("Clear selection")
+                                            .child(self.t("Clear selection"))
                                             .on_click(cx.listener(|view, _, _, cx| {
                                                 view.map_selected.clear();
                                                 cx.notify();
@@ -168,7 +168,7 @@ impl SourceView {
                         .id("map-back")
                         .role(Role::Button)
                         .cursor_pointer()
-                        .child("Back to WDT")
+                        .child(self.t("Back to WDT"))
                         .on_click(cx.listener(move |view, _, _, cx| {
                             view.inspect_resource(entry.map_id, cx)
                         })),
@@ -265,7 +265,7 @@ impl SourceView {
                 files: false,
                 directories: true,
                 multiple: false,
-                prompt: Some("Select terrain export directory".into()),
+                prompt: Some(self.t("Select terrain export directory").into()),
             })
         });
         self.loading = true;

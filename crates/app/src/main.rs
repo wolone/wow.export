@@ -3,6 +3,7 @@ mod catalog_ui;
 mod character_ui;
 mod data_ui;
 mod group_ui;
+mod i18n;
 mod install_ui;
 mod map_export;
 mod map_ui;
@@ -108,6 +109,15 @@ struct SourceView {
 }
 
 impl SourceView {
+    fn t<'a>(&self, text: &'a str) -> &'a str {
+        self.prefs.language.text(text)
+    }
+
+    fn set_ui_language(&mut self, language: i18n::Language, cx: &mut Context<Self>) {
+        self.prefs.remember_language(language);
+        cx.notify();
+    }
+
     fn new(window: &mut Window, cx: &mut Context<Self>, smoke: bool) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -174,7 +184,7 @@ impl SourceView {
                 files: false,
                 directories: true,
                 multiple: false,
-                prompt: Some("Select World of Warcraft installation".into()),
+                prompt: Some(self.t("Select World of Warcraft installation").into()),
             })
         });
         self.loading = true;
@@ -253,7 +263,7 @@ impl SourceView {
                 files: true,
                 directories: false,
                 multiple: false,
-                prompt: Some("Import local TACT keys".into()),
+                prompt: Some(self.t("Import local TACT keys").into()),
             })
         });
         self.loading = true;
@@ -426,7 +436,7 @@ impl SourceView {
             .child(div().id("remote-toggle").role(Role::Button).px_3().py_2().rounded_md()
                 .bg(rgb(0x343c46)).cursor_pointer()
                 .on_click(cx.listener(|view, _, _, cx| {view.remote_visible = !view.remote_visible; cx.notify();}))
-                .child(if self.remote_visible {"Hide CDN options"} else {"Remote Battle.net CDN"}))
+                .child(self.t(if self.remote_visible {"Hide CDN options"} else {"Remote Battle.net CDN"})))
             .when(self.remote_visible, |panel| panel
                 .child(div().flex().flex_wrap().gap_1().children(REGIONS.into_iter().map(|region| {
                     div().id(region).role(Role::Button).px_2().py_1().rounded_md()
@@ -438,13 +448,12 @@ impl SourceView {
                     div().id(product).role(Role::Button).px_2().py_1().rounded_md()
                         .bg(rgb(if self.remote_product == product {0x315e86} else {0x343c46}))
                         .cursor_pointer().on_click(cx.listener(move |view, _, _, cx| {view.remote_product=product; cx.notify();}))
-                        .child(label)
+                        .child(self.t(label))
                 })))
                 .child(div().id("load-remote").role(Role::Button).px_3().py_2().rounded_md().bg(rgb(0x315e86))
                     .cursor_pointer().on_click(cx.listener(|view, _, _, cx| view.load_remote(cx)))
-                    .child("Load selected CDN build"))
-                .child(div().text_sm().text_color(rgb(0x9caab8)).child(
-                    "Downloads build metadata; game resources are requested only on inspection.")))
+                    .child(self.t("Load selected CDN build")))
+                .child(div().text_sm().text_color(rgb(0x9caab8)).child(self.t("Downloads build metadata; game resources are requested only on inspection."))))
     }
 
     fn select_locale(&mut self, locale: u32, cx: &mut Context<Self>) {
@@ -876,7 +885,7 @@ impl SourceView {
                 files: false,
                 directories: true,
                 multiple: false,
-                prompt: Some("Select model export directory".into()),
+                prompt: Some(self.t("Select model export directory").into()),
             })
         });
         self.loading = true;
@@ -968,7 +977,7 @@ impl SourceView {
                                 .bg(rgb(0x343c46))
                                 .cursor_pointer()
                                 .on_click(cx.listener(|view, _, _, cx| view.next_clip(cx)))
-                                .child("Next clip"),
+                                .child(self.t("Next clip")),
                         )
                         .child(
                             div()
@@ -980,11 +989,11 @@ impl SourceView {
                                 .bg(rgb(0x315e86))
                                 .cursor_pointer()
                                 .on_click(cx.listener(|view, _, _, cx| view.toggle_animation(cx)))
-                                .child(if self.animation_playing {
+                                .child(self.t(if self.animation_playing {
                                     "Pause"
                                 } else {
                                     "Play"
-                                }),
+                                })),
                         )
                         .child(
                             div()
@@ -996,7 +1005,7 @@ impl SourceView {
                                 .bg(rgb(0x343c46))
                                 .cursor_pointer()
                                 .on_click(cx.listener(|view, _, _, cx| view.preview_pose(None, cx)))
-                                .child("Bind pose"),
+                                .child(self.t("Bind pose")),
                         )
                         .when(model.mesh.rig.pending_count() > 0, |row| {
                             row.child(
@@ -1011,7 +1020,7 @@ impl SourceView {
                                     .on_click(
                                         cx.listener(|view, _, _, cx| view.load_preview_tracks(cx)),
                                     )
-                                    .child("Load AFID tracks"),
+                                    .child(self.t("Load AFID tracks")),
                             )
                         }),
                 )
@@ -1050,7 +1059,7 @@ impl SourceView {
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 view.change_model(yaw.rem_euclid(360), zoom, cx)
                             }))
-                            .child(label)
+                            .child(self.t(label))
                     }),
                 ),
             )
@@ -1076,7 +1085,7 @@ impl SourceView {
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 view.export_model(format, None, cx)
                             }))
-                            .child(label)
+                            .child(self.t(label))
                     }),
                 ),
             )
@@ -1215,7 +1224,7 @@ impl SourceView {
                 files: false,
                 directories: true,
                 multiple: false,
-                prompt: Some("Select export directory".into()),
+                prompt: Some(self.t("Select export directory").into()),
             })
         });
         let locale = self.locale;
@@ -1290,11 +1299,11 @@ impl SourceView {
                     .flex_wrap()
                     .items_center()
                     .gap_1()
-                    .child(
-                        div()
-                            .text_sm()
-                            .child(format!("{} selected", self.selected.len())),
-                    )
+                    .child(div().text_sm().child(format!(
+                        "{}: {}",
+                        self.t("Selected"),
+                        self.selected.len()
+                    )))
                     .child(
                         div()
                             .id("select-page")
@@ -1318,7 +1327,7 @@ impl SourceView {
                                 view.selected.extend(page);
                                 cx.notify();
                             }))
-                            .child("Select page"),
+                            .child(self.t("Select page")),
                     )
                     .child(
                         div()
@@ -1338,7 +1347,7 @@ impl SourceView {
                                     cx.notify();
                                 }
                             }))
-                            .child("Clear selection"),
+                            .child(self.t("Clear selection")),
                     )
                     .children(
                         [
@@ -1364,7 +1373,7 @@ impl SourceView {
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     view.export_batch(format, None, cx)
                                 }))
-                                .child(label)
+                                .child(self.t(label))
                         }),
                     )
                     .child(
@@ -1382,11 +1391,11 @@ impl SourceView {
                                     cx.notify();
                                 }
                             }))
-                            .child(if self.overwrite {
+                            .child(self.t(if self.overwrite {
                                 "Overwrite ON"
                             } else {
                                 "No overwrite"
-                            }),
+                            })),
                     ),
             )
             .when_some(self.batch_status.as_ref(), |panel, status| {
@@ -1572,7 +1581,7 @@ impl SourceView {
                 .bg(rgb(0x315e86))
                 .cursor_pointer()
                 .on_click(cx.listener(move |view, _, _, cx| view.export_asset(format, None, cx)))
-                .child(label)
+                .child(self.t(label))
         };
         div()
             .flex()
@@ -1652,7 +1661,7 @@ impl SourceView {
                                                 .rounded_md()
                                                 .bg(rgb(0x315e86))
                                                 .cursor_pointer()
-                                                .child("Open with Windows viewer")
+                                                .child(self.t("Open with Windows viewer"))
                                                 .on_click(cx.listener(|view, _, _, cx| {
                                                     view.open_media(cx)
                                                 })),
@@ -1676,7 +1685,7 @@ impl SourceView {
                                             .rounded_md()
                                             .bg(rgb(0x315e86))
                                             .cursor_pointer()
-                                            .child("Import DBD")
+                                            .child(self.t("Import DBD"))
                                             .on_click(cx.listener(|view, _, _, cx| {
                                                 view.import_dbd(None, cx)
                                             })),
@@ -1696,7 +1705,7 @@ impl SourceView {
                                         .rounded_md()
                                         .bg(rgb(0x315e86))
                                         .cursor_pointer()
-                                        .child("Copy text")
+                                        .child(self.t("Copy text"))
                                         .on_click(cx.listener(|view, _, _, cx| {
                                             if let Some(asset) = view.inspected.as_ref()
                                                 && let Ok(text) = std::str::from_utf8(&asset.bytes)
@@ -1765,7 +1774,7 @@ impl SourceView {
                                                     view.change_texture(level - 1, mask, cx);
                                                 }
                                             }))
-                                            .child("Mip -"),
+                                            .child(self.t("Mip -")),
                                     )
                                     .child(
                                         div()
@@ -1781,7 +1790,7 @@ impl SourceView {
                                                     view.change_texture(level + 1, mask, cx);
                                                 }
                                             }))
-                                            .child("Mip +"),
+                                            .child(self.t("Mip +")),
                                     )
                                     .children(
                                         [(1u8, "R"), (2, "G"), (4, "B"), (8, "A")].into_iter().map(
@@ -1841,7 +1850,7 @@ impl SourceView {
                             .bg(rgb(0x343c46))
                             .cursor_pointer()
                             .on_click(cx.listener(|view, _, _, cx| view.return_to_builds(cx)))
-                            .child("Back to sources"),
+                            .child(self.t("Back to sources")),
                     )
                     .child(format!(
                         "{} / {} {}",
@@ -1859,6 +1868,7 @@ impl SourceView {
                     .flex()
                     .flex_wrap()
                     .gap_1()
+                    .child(self.t("Game data locale"))
                     .children(LOCALES.into_iter().map(|(mask, name)| {
                         div()
                             .id(("locale", mask as usize))
@@ -1895,7 +1905,7 @@ impl SourceView {
                             .on_click(
                                 cx.listener(|view, _, _, cx| view.load_listfile(None, false, cx)),
                             )
-                            .child("Text listfile"),
+                            .child(self.t("Text listfile")),
                     )
                     .child(
                         div()
@@ -1909,11 +1919,11 @@ impl SourceView {
                             .on_click(
                                 cx.listener(|view, _, _, cx| view.load_listfile(None, true, cx)),
                             )
-                            .child("Binary folder"),
+                            .child(self.t("Binary folder")),
                     )
                     .child(div().text_sm().text_color(rgb(0x9caab8)).child(
                         self.listfile.as_ref().map_or_else(
-                            || "No names loaded".to_owned(),
+                            || self.t("No names loaded").to_owned(),
                             |listfile| {
                                 format!(
                                     "{} names · {} skipped",
@@ -1941,7 +1951,7 @@ impl SourceView {
                         div()
                             .id("resource-search")
                             .role(Role::TextInput)
-                            .aria_label("Filter by FileDataID or path")
+                            .aria_label(self.t("Filter by FileDataID or path"))
                             .track_focus(&self.search_focus)
                             .flex_1()
                             .min_w_0()
@@ -1962,7 +1972,7 @@ impl SourceView {
                                 view.search_key(event, window, cx)
                             }))
                             .child(if self.search_query.is_empty() {
-                                "Type/paste ID or path, press Enter".to_owned()
+                                self.t("Type/paste ID or path, press Enter").to_owned()
                             } else {
                                 self.search_query.clone()
                             }),
@@ -1977,7 +1987,7 @@ impl SourceView {
                             .bg(rgb(0x315e86))
                             .cursor_pointer()
                             .on_click(cx.listener(|view, _, _, cx| view.apply_filter(cx)))
-                            .child("Search"),
+                            .child(self.t("Search")),
                     )
                     .child(
                         div()
@@ -1992,7 +2002,7 @@ impl SourceView {
                                 view.clear_filter();
                                 cx.notify();
                             }))
-                            .child("Clear"),
+                            .child(self.t("Clear")),
                     ),
             )
             .child(self.batch_panel(cx))
@@ -2021,9 +2031,9 @@ impl SourceView {
                                 view.page = view.page.saturating_sub(1);
                                 cx.notify();
                             }))
-                            .child("Previous"),
+                            .child(self.t("Previous")),
                     )
-                    .child(format!("Page {} / {pages}", self.page + 1))
+                    .child(format!("{} {} / {pages}", self.t("Page"), self.page + 1))
                     .child(
                         div()
                             .id("next-page")
@@ -2039,7 +2049,7 @@ impl SourceView {
                                 }
                                 cx.notify();
                             }))
-                            .child("Next"),
+                            .child(self.t("Next")),
                     ),
             )
             .child(
@@ -2144,7 +2154,7 @@ impl Render for SourceView {
         } else if self.active_build.is_some() {
             "CASC resource catalog loaded"
         } else if self.installation.is_some() {
-            "Build metadata loaded · Choose a build to read archives"
+            "Build metadata loaded — Choose a build to read archives"
         } else {
             "Select an installation to begin"
         };
@@ -2169,6 +2179,33 @@ impl Render for SourceView {
                     .flex_col()
                     .gap_4()
                     .child(div().text_xl().child("wow.export"))
+                    .child(div().text_sm().child(self.t("Language")))
+                    .child(
+                        div().flex().flex_wrap().gap_1().children(
+                            i18n::Language::ALL
+                                .into_iter()
+                                .enumerate()
+                                .map(|(index, language)| {
+                                    div()
+                                        .id(("ui-language", index))
+                                        .role(Role::Button)
+                                        .aria_label(language.name())
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_md()
+                                        .bg(rgb(if self.prefs.language == language {
+                                            0x315e86
+                                        } else {
+                                            0x343c46
+                                        }))
+                                        .cursor_pointer()
+                                        .child(language.name())
+                                        .on_click(cx.listener(move |view, _, _, cx| {
+                                            view.set_ui_language(language, cx);
+                                        }))
+                                }),
+                        ),
+                    )
                     .child(
                         div()
                             .text_sm()
@@ -2180,19 +2217,19 @@ impl Render for SourceView {
                             .p_3()
                             .rounded_md()
                             .bg(rgb(0x24384a))
-                            .child("Source / 数据源"),
+                            .child(self.t("Source")),
                     )
                     .child(
                         div()
                             .text_sm()
                             .text_color(rgb(0x8796a5))
-                            .child("Models · Maps · Textures"),
+                            .child(self.t("Models · Maps · Textures")),
                     )
                     .child(
                         div()
                             .text_sm()
                             .text_color(rgb(0x8796a5))
-                            .child("Unavailable until migrated"),
+                            .child(self.t("Unavailable until migrated")),
                     ),
             )
             .child(
@@ -2203,12 +2240,12 @@ impl Render for SourceView {
                     .flex_col()
                     .p_6()
                     .gap_4()
-                    .child(div().text_2xl().child("Choose a source / 选择数据源"))
+                    .child(div().text_2xl().child(self.t("Choose a source")))
                     .child(
                         div()
                             .text_sm()
                             .text_color(rgb(0x9caab8))
-                            .child("Browse local installations or public Battle.net CDN."),
+                            .child(self.t("Browse local installations or public Battle.net CDN.")),
                     )
                     .child(
                         div()
@@ -2218,7 +2255,7 @@ impl Render for SourceView {
                                 div()
                                     .id("open-installation")
                                     .role(Role::Button)
-                                    .aria_label("Open local installation")
+                                    .aria_label(self.t("Open local installation"))
                                     .px_4()
                                     .py_3()
                                     .rounded_md()
@@ -2228,21 +2265,21 @@ impl Render for SourceView {
                                     .on_click(
                                         cx.listener(|view, _, _, cx| view.open_installation(cx)),
                                     )
-                                    .child("Open local installation (Ctrl+O)"),
+                                    .child(self.t("Open local installation (Ctrl+O)")),
                             )
                             .when(self.loading, |row| {
                                 row.child(
                                     div()
                                         .id("cancel")
                                         .role(Role::Button)
-                                        .aria_label("Cancel loading")
+                                        .aria_label(self.t("Cancel loading"))
                                         .px_3()
                                         .py_3()
                                         .rounded_md()
                                         .bg(rgb(0x343c46))
                                         .cursor_pointer()
                                         .on_click(cx.listener(|view, _, _, cx| view.cancel(cx)))
-                                        .child("Cancel"),
+                                        .child(self.t("Cancel")),
                                 )
                             }),
                     )
@@ -2255,13 +2292,22 @@ impl Render for SourceView {
                                 .cursor_pointer()
                                 .text_sm()
                                 .text_color(rgb(0x7dc9a2))
-                                .child(format!("Recent installation: {}", recent.display()))
+                                .child(format!(
+                                    "{} {}",
+                                    self.t("Recent installation:"),
+                                    recent.display()
+                                ))
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     view.load_installation(Some(path.clone()), cx)
                                 })),
                         )
                     })
-                    .child(div().text_sm().text_color(rgb(0x9caab8)).child(status))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(0x9caab8))
+                            .child(self.t(status)),
+                    )
                     .when_some(self.remote_summary.as_ref(), |panel, summary| {
                         panel.child(div().text_sm().child(summary.clone()))
                     })
@@ -2284,11 +2330,11 @@ impl Render for SourceView {
                                             .on_click(cx.listener(|view, _, _, cx| {
                                                 view.load_tact_keys(None, cx)
                                             }))
-                                            .child("Import TACT keys"),
+                                            .child(self.t("Import TACT keys")),
                                     )
                                     .child(div().text_sm().child(
                                         self.tact_keys.as_ref().map_or_else(
-                                            || "No local keys".to_owned(),
+                                            || self.t("No local keys").to_owned(),
                                             |keys| format!("{} local keys", keys.count()),
                                         ),
                                     )),
@@ -2364,6 +2410,7 @@ fn verify_source(
             Some((SmokeOutput::Install,p))=>(None,None,None,Some(p)),
             None=>(None,None,None,None),
         };
+        let mut language_step=0;
         let mut catalog_step=0;
         let mut install_step=0;
         let mut started_build = false;
@@ -2388,6 +2435,20 @@ fn verify_source(
                 if view.error.is_some() || view.builds.is_empty() || view.installation.is_none() {
                     eprintln!("SOURCE SMOKE FAIL: {:?}", view.error);
                     std::process::exit(1);
+                }
+                if language_step < 2 {
+                    let locale = view.locale;
+                    if language_step == 0 {
+                        view.set_ui_language(i18n::Language::Chinese, _cx);
+                        assert_eq!(view.t("Language"), "界面语言");
+                    } else {
+                        view.set_ui_language(i18n::Language::English, _cx);
+                        assert_eq!(view.t("Language"), "Language");
+                        println!("I18N SMOKE PASS: live language switch and unchanged game locale");
+                    }
+                    assert_eq!(view.locale, locale);
+                    language_step += 1;
+                    return false;
                 }
                 if verify_build {
                     if !attempted_keys {

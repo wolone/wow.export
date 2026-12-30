@@ -108,13 +108,13 @@ impl SourceView {
         let pages = count.div_ceil(5).max(1);
         let page = self.character_page.min(pages - 1);
         div().flex().flex_col().gap_1().p_1().bg(rgb(0x222a34))
-            .child(div().id("character-options").role(Role::Button).cursor_pointer().child("Load character geoset options")
+            .child(div().id("character-options").role(Role::Button).cursor_pointer().child(self.t("Load character geoset options"))
                 .on_click(cx.listener(|v,_,_,cx|v.load_character_options(cx))))
             .when(count>0,|panel|panel
-                .child(div().text_sm().child("Geometry only; choices reset manual group visibility. Materials, dependent choices and equipment are not applied."))
+                .child(div().text_sm().child(self.t("Geometry only; choices reset manual group visibility. Materials, dependent choices and equipment are not applied.")))
                 .child(div().flex().gap_2().child(format!("Options {}/{}",page+1,pages))
-                    .child(div().id("character-prev").role(Role::Button).cursor_pointer().child("Previous").on_click(cx.listener(move|v,_,_,cx|{v.character_page=page.saturating_sub(1);cx.notify();})))
-                    .child(div().id("character-next").role(Role::Button).cursor_pointer().child("Next").on_click(cx.listener(move|v,_,_,cx|{v.character_page=(page+1).min(pages-1);cx.notify();}))))
+                    .child(div().id("character-prev").role(Role::Button).cursor_pointer().child(self.t("Previous")).on_click(cx.listener(move|v,_,_,cx|{v.character_page=page.saturating_sub(1);cx.notify();})))
+                    .child(div().id("character-next").role(Role::Button).cursor_pointer().child(self.t("Next")).on_click(cx.listener(move|v,_,_,cx|{v.character_page=(page+1).min(pages-1);cx.notify();}))))
                 .children(self.character_options.iter().enumerate().skip(page*5).take(5).map(|(i,option)|{
                     let label=self.character_choices.get(&i).map_or("Unchanged",|&j|option.choices[j].name.as_str());
                     let supported=option.choices.iter().filter(|c|!c.geosets.is_empty()).count();
