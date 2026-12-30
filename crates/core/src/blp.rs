@@ -1,4 +1,4 @@
-//! BLP2 textures used by the original retail exporter.
+//! BLP2 and legacy BLP1 paletted textures.
 
 use image::{
     ImageEncoder, RgbaImage,
@@ -9,10 +9,11 @@ use std::io::{self, Write};
 type BlockDecoder = fn(&[u8], &mut [u8], usize);
 
 const HEADER: usize = 148;
+const LEGACY_HEADER: usize = 156;
 const PALETTE: usize = 1024;
 const MAX_PIXELS: u64 = 16 * 1024 * 1024;
 
-/// Validated BLP2 header and borrowed mipmap data.
+/// Validated BLP header and borrowed mipmap data.
 pub struct Blp<'a> {
     bytes: &'a [u8],
     pub width: u32,
@@ -20,34 +21,49 @@ pub struct Blp<'a> {
     encoding: u8,
     alpha_depth: u8,
     alpha_encoding: u8,
+    palette_offset: usize,
     mips: Vec<(usize, usize)>,
 }
 
 impl<'a> Blp<'a> {
     pub fn parse(bytes: &'a [u8]) -> io::Result<Self> {
-        if bytes.len() < HEADER || &bytes[..4] != b"BLP2" || number(bytes, 4) != 1 {
-            return Err(invalid("expected a type-1 BLP2 header"));
-        }
-        let encoding = bytes[8];
-        let alpha_depth = bytes[9];
-        let alpha_encoding = bytes[10];
+        let legacy = bytes.starts_with(b"BLP1");
+        let (header, offset_table, length_table, encoding, alpha_depth, alpha_encoding) = if legacy
+        {
+            if bytes.len() < LEGACY_HEADER {
+                return Err(invalid("truncated BLP1 header"));
+            }
+            match number(bytes, 4) {
+                0 => return Err(invalid("BLP1 JPEG is not yet supported")),
+                1 => {}
+                _ => return Err(invalid("unsupported BLP1 content")),
+            }
+            let depth = u8::try_from(number(bytes, 8))
+                .map_err(|_| invalid("unsupported BLP1 alpha depth"))?;
+            (LEGACY_HEADER, 28, 92, 1, depth, 0)
+        } else {
+            if bytes.len() < HEADER || !bytes.starts_with(b"BLP2") || number(bytes, 4) != 1 {
+                return Err(invalid("expected BLP1 or type-1 BLP2 header"));
+            }
+            (HEADER, 20, 84, bytes[8], bytes[9], bytes[10])
+        };
         if !matches!(encoding, 1..=3) || !matches!(alpha_depth, 0 | 1 | 4 | 8) {
-            return Err(invalid("unsupported BLP2 encoding or alpha depth"));
+            return Err(invalid("unsupported BLP encoding or alpha depth"));
         }
         let width = number(bytes, 12);
         let height = number(bytes, 16);
         if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_PIXELS {
-            return Err(invalid("BLP2 dimensions exceed pixel budget"));
+            return Err(invalid("BLP dimensions exceed pixel budget"));
         }
-        let minimum = HEADER + if encoding == 1 { PALETTE } else { 0 };
+        let minimum = header + if encoding == 1 { PALETTE } else { 0 };
         if bytes.len() < minimum {
-            return Err(invalid("truncated BLP2 palette"));
+            return Err(invalid("truncated BLP palette"));
         }
         let mut mips = Vec::new();
         let mut ended = false;
         for level in 0..16 {
-            let offset = number(bytes, 20 + 4 * level) as usize;
-            let length = number(bytes, 84 + 4 * level) as usize;
+            let offset = number(bytes, offset_table + 4 * level) as usize;
+            let length = number(bytes, length_table + 4 * level) as usize;
             if offset == 0 && length == 0 {
                 ended = true;
                 continue;
@@ -59,12 +75,12 @@ impl<'a> Blp<'a> {
                     .checked_add(length)
                     .is_none_or(|end| end > bytes.len())
             {
-                return Err(invalid("invalid BLP2 mipmap range"));
+                return Err(invalid("invalid BLP mipmap range"));
             }
             mips.push((offset, length));
         }
         if mips.is_empty() {
-            return Err(invalid("BLP2 contains no mipmaps"));
+            return Err(invalid("BLP contains no mipmaps"));
         }
         Ok(Self {
             bytes,
@@ -73,6 +89,7 @@ impl<'a> Blp<'a> {
             encoding,
             alpha_depth,
             alpha_encoding,
+            palette_offset: header,
             mips,
         })
     }
@@ -96,7 +113,7 @@ impl<'a> Blp<'a> {
         let &(offset, length) = self
             .mips
             .get(level)
-            .ok_or_else(|| invalid("BLP2 mipmap does not exist"))?;
+            .ok_or_else(|| invalid("BLP mipmap does not exist"))?;
         let width = (self.width >> level).max(1);
         let height = (self.height >> level).max(1);
         let count = width as usize * height as usize;
@@ -106,9 +123,9 @@ impl<'a> Blp<'a> {
             1 => {
                 let alpha_bytes = (count * self.alpha_depth as usize).div_ceil(8);
                 if raw.len() != count + alpha_bytes {
-                    return Err(invalid("invalid paletted BLP2 mip size"));
+                    return Err(invalid("invalid paletted BLP mip size"));
                 }
-                let palette = &self.bytes[HEADER..HEADER + PALETTE];
+                let palette = &self.bytes[self.palette_offset..self.palette_offset + PALETTE];
                 let alpha = &raw[count..];
                 for (i, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                     let p = raw[i] as usize * 4;
@@ -253,6 +270,44 @@ mod tests {
         assert!(blp.decode(2, 15).is_err());
     }
 
+    #[test]
+    fn legacy_blp1_palette_alpha_mips_and_malformed_ranges() {
+        for (depth, alpha, expected) in [
+            (0, vec![], [255, 255, 255]),
+            (1, vec![5], [255, 0, 255]),
+            (4, vec![0xf1, 7], [17, 255, 119]),
+            (8, vec![1, 2, 3], [1, 2, 3]),
+        ] {
+            let mut mip = vec![1, 1, 1];
+            mip.extend(alpha);
+            let offset = LEGACY_HEADER + PALETTE;
+            let mut bytes = vec![0; offset];
+            bytes[..4].copy_from_slice(b"BLP1");
+            for (pos, value) in [
+                (4, 1u32),
+                (8, depth),
+                (12, 3),
+                (16, 1),
+                (20, 5),
+                (24, 1),
+                (28, offset as u32),
+                (92, mip.len() as u32),
+            ] {
+                bytes[pos..pos + 4].copy_from_slice(&value.to_le_bytes());
+            }
+            bytes[LEGACY_HEADER + 4..LEGACY_HEADER + 8].copy_from_slice(&[4, 5, 6, 0]);
+            bytes.extend(mip);
+            let decoded = Blp::parse(&bytes).unwrap().decode(0, 15).unwrap();
+            for (pixel, alpha) in decoded.pixels().zip(expected) {
+                assert_eq!(pixel.0, [6, 5, 4, alpha]);
+            }
+            let mut truncated = bytes.clone();
+            truncated.pop();
+            assert!(Blp::parse(&truncated).is_err());
+            bytes[28..32].copy_from_slice(&0u32.to_le_bytes());
+            assert!(Blp::parse(&bytes).is_err());
+        }
+    }
     #[test]
     fn palette_alpha_depths_and_odd_pixel_count() {
         for (depth, alpha, expected) in [

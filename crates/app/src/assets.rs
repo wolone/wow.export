@@ -162,7 +162,7 @@ impl Asset {
         resolve: impl FnMut(&str) -> Option<u32>,
         mut read: impl FnMut(u32) -> io::Result<Vec<u8>>,
     ) -> Self {
-        let (texture, preview_error) = if bytes.starts_with(b"BLP2") {
+        let (texture, preview_error) = if bytes.starts_with(b"BLP2") || bytes.starts_with(b"BLP1") {
             match Texture::decode(&bytes, 0, 15) {
                 Ok(texture) => (Some(texture), None),
                 Err(error) => (None, Some(error.to_string())),
