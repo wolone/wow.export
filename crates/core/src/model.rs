@@ -146,6 +146,13 @@ impl M2 {
     pub fn has_texture_type(&self, kind: u32) -> bool {
         self.texture_types.contains(&kind)
     }
+    pub fn texture_for_type(&self, kind: u32) -> Option<u32> {
+        self.texture_types
+            .iter()
+            .zip(&self.texture_ids)
+            .find(|(index, id)| **index == kind && **id != 0)
+            .map(|(_, id)| *id)
+    }
     /// Bind generated skin textures only to the two composite skin types.
     pub fn set_skin_textures(&mut self, textures: &std::collections::BTreeMap<u32, u32>) {
         for (&kind, id) in self.texture_types.iter().zip(&mut self.texture_ids) {

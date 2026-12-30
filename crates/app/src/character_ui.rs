@@ -14,7 +14,7 @@ use wow_export_core::{
     customization::{
         NpcBinding, NpcEquipmentPlan, active_direct_materials, active_skin_layers, hidden_groups,
         hidden_groups_on_base, load_options, npc_appearance, npc_equipment_models_from,
-        npc_equipment_plan, npc_equipment_rules_from,
+        npc_equipment_plan, npc_equipment_rules_from, npc_equipment_skin_layers,
     },
     model::{M2, Mesh, Rig, attachment_points},
 };
@@ -144,6 +144,7 @@ pub(super) fn apply_npc_appearance(
     asset.ribbon = crate::model_ui::texture_ribbon(&preview);
     asset.model = Some(preview);
     asset.npc_fixed_hidden = hidden;
+    asset.npc_fixed_generated = generated.clone();
     asset.generated_textures = generated;
     asset.character_direct = appearance.direct_textures;
     asset.character_skin_layers = appearance.skin_layers;
@@ -234,10 +235,24 @@ fn attached_equipment(
             skipped += 1;
         }
     }
-    Ok((
-        (added > 0).then(|| crate::ModelPreview::with_textures(Arc::new(combined), read)),
-        skipped,
-    ))
+    let preview = if added > 0 {
+        let mut preview = crate::ModelPreview::with_textures(Arc::new(combined), read);
+        for (&id, texture) in generated {
+            if !preview.textures.contains_key(&id) {
+                let image = wow_export_core::blp::Blp::parse(&texture.bytes)?.decode(0, 15)?;
+                let image = if image.width().max(image.height()) > 256 {
+                    image::imageops::thumbnail(&image, 256, 256)
+                } else {
+                    image
+                };
+                Arc::make_mut(&mut preview.textures).insert(id, image);
+            }
+        }
+        Some(preview)
+    } else {
+        None
+    };
+    Ok((preview, skipped))
 }
 impl SourceView {
     pub(super) fn toggle_npc_equipment(&mut self, cx: &mut Context<Self>) {
@@ -288,6 +303,7 @@ impl SourceView {
                     self.retired_images.push(texture.image);
                 }
             }
+            asset.generated_textures = asset.npc_fixed_generated.clone();
             model.hidden = asset.npc_fixed_hidden.clone();
             let (yaw, zoom, pose) = (model.yaw, model.zoom, model.pose);
             self.render_model(yaw, zoom, pose, cx);
@@ -319,7 +335,11 @@ impl SourceView {
         }
         let creature = asset.npc_creature_id;
         let asset_id = asset.id;
-        let generated = asset.generated_textures.clone();
+        let fixed_generated = asset.npc_fixed_generated.clone();
+        let base_direct = asset.character_direct.clone();
+        let mut base_layers = asset.character_skin_layers.clone();
+        let character_model = asset.character_model;
+        let resource_ids = self.resource_ids.clone();
         let dir = self.schema_directory();
         let cache = self.prefs.schema_cache();
         let version = if self.builds.len() == 1 {
@@ -357,16 +377,68 @@ impl SourceView {
                     let rules = npc_equipment_rules_from(&plan, |table, fields| {
                         read_table(&context, table, fields)
                     })?;
+                    let mut generated = fixed_generated;
+                    let mut appearance = None;
+                    let equipment_layers = character_model
+                        .map(|model| {
+                            npc_equipment_skin_layers(&plan, model, |table, fields| {
+                                read_table(&context, table, fields)
+                            })
+                        })
+                        .transpose()
+                        .unwrap_or_default()
+                        .unwrap_or_default();
+                    if !equipment_layers.is_empty() {
+                        // Use the verified original base texture if there were
+                        // no selected or baked skin layers for this type.
+                        let raw = M2::parse(&bytes)?;
+                        for layer in &equipment_layers {
+                            if !base_layers
+                                .iter()
+                                .any(|base| base.texture_type == layer.texture_type)
+                                && let Some(file_id) = raw.texture_for_type(layer.texture_type)
+                            {
+                                base_layers.push(SkinLayer {
+                                    related_choice: 0,
+                                    target: 0,
+                                    texture_type: layer.texture_type,
+                                    file_id,
+                                    canvas: layer.canvas,
+                                    rect: [0, 0, layer.canvas[0], layer.canvas[1]],
+                                    blend: 0,
+                                });
+                            }
+                        }
+                        base_layers.extend(equipment_layers);
+                        let (preview, textures) = build_appearance_preview(
+                            &bytes,
+                            base_mesh.rig.clone(),
+                            &base_direct,
+                            &base_layers,
+                            &resource_ids,
+                            |id| build.read_file(id, locale, &token),
+                        )?;
+                        base_mesh = preview.mesh.clone();
+                        generated = textures;
+                        appearance = Some(preview);
+                    }
                     let attachments =
                         attached_equipment(&context, &plan, &bytes, base_mesh, &generated);
-                    Ok::<_, io::Error>((available, enabled, rules, attachments))
+                    Ok::<_, io::Error>((
+                        available,
+                        enabled,
+                        rules,
+                        attachments,
+                        appearance,
+                        generated,
+                    ))
                 })
                 .await;
             this.update(cx, |view, cx| {
                 view.loading = false;
                 view.cancel_token = None;
                 match result {
-                    Ok((available, enabled, rules, attachments)) => {
+                    Ok((available, enabled, rules, attachments, appearance, generated)) => {
                         let (attached, skipped) = match attachments {
                             Ok(result) => result,
                             Err(error) => {
@@ -375,6 +447,7 @@ impl SourceView {
                                 (None, 0)
                             }
                         };
+                        let attached = attached.or(appearance);
                         if !enabled.is_empty()
                             && rules.targets.is_empty()
                             && rules.hide_groups.is_empty()
@@ -392,14 +465,7 @@ impl SourceView {
                             let (yaw, zoom, pose, options) =
                                 (model.yaw, model.zoom, model.pose, model.options);
                             let update_ribbon = attached.is_some() || asset.npc_base.is_some();
-                            if let Some(mut combined) = attached {
-                                Arc::make_mut(&mut combined.textures).extend(
-                                    model
-                                        .textures
-                                        .iter()
-                                        .filter(|(id, _)| asset.generated_textures.contains_key(id))
-                                        .map(|(&id, image)| (id, image.clone())),
-                                );
+                            if let Some(combined) = attached {
                                 view.retired_images.push(model.image.clone());
                                 if asset.npc_base.is_none() {
                                     asset.npc_base = Some(model);
@@ -431,6 +497,7 @@ impl SourceView {
                             ));
                             model.options = options;
                             asset.model = Some(model);
+                            asset.generated_textures = generated;
                             view.npc_equipment_applied = !enabled.is_empty();
                             view.npc_slot_displays = available;
                             view.npc_slot_enabled = enabled;
@@ -476,7 +543,7 @@ impl SourceView {
                     .child(format!("{} {} ({display})",if checked {"☑"}else{"☐"},self.t(name)))
                     .on_click(cx.listener(move|view,_,_,cx|view.toggle_npc_slot(slot,cx))))
             }))
-            .child(div().text_sm().child(self.t("Geosets, supported rigid attachments, collection models and helmet visibility. Equipment texture layering is not applied.")))
+            .child(div().text_sm().child(self.t("Geosets, supported rigid attachments, collection models, helmet visibility and equipment skin layers.")))
     }
     pub(super) fn load_character_options(&mut self, cx: &mut Context<Self>) {
         if self.loading || !self.character_options.is_empty() {

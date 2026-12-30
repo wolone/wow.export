@@ -569,6 +569,210 @@ pub fn npc_equipment_plan(
     })
 }
 
+fn texture_for_identity(
+    ids: &[u32],
+    components: &Table,
+    race: u32,
+    sex: u32,
+    class: u32,
+) -> Option<u32> {
+    if ids.len() == 1 {
+        return ids.first().copied();
+    }
+    let tagged = ids
+        .iter()
+        .filter_map(|&id| {
+            let row = components.get(&id)?;
+            let gender = row.get(1)?.parse::<u32>().ok()?;
+            let candidate_class = row.get(2)?.parse::<u32>().ok()?;
+            if !matches!(gender, 3) && gender != sex
+                || candidate_class != 0 && candidate_class != class
+            {
+                return None;
+            }
+            Some((
+                u8::from(gender != sex),
+                u8::from(class == 0 || candidate_class != class),
+                u8::from(number(row, 0) != race),
+                id,
+            ))
+        })
+        .min();
+    tagged
+        .map(|(_, _, _, id)| id)
+        .or_else(|| ids.iter().copied().find(|id| !components.contains_key(id)))
+}
+
+/// Resolve selected armor body-part textures and use the original character
+/// section and slot layer ordering. Copy/blit is alpha-composited for equipment
+/// so transparent sleeves and other sections do not erase the underlying skin.
+pub fn npc_equipment_skin_layers(
+    plan: &NpcEquipmentPlan,
+    model: u32,
+    mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
+) -> io::Result<Vec<SkinLayer>> {
+    if plan.extra == 0 || plan.slots.is_empty() {
+        return Ok(Vec::new());
+    }
+    let components = load(
+        "ItemDisplayInfoMaterialRes",
+        &[
+            "ItemDisplayInfoID",
+            "ComponentSection",
+            "MaterialResourcesID",
+        ],
+    )?;
+    if !components.values().any(|row| {
+        plan.slots
+            .values()
+            .any(|&display| display == number(row, 0))
+    }) {
+        return Ok(Vec::new());
+    }
+    let extras = load(
+        "CreatureDisplayInfoExtra",
+        &["DisplayRaceID", "DisplaySexID", "DisplayClassID"],
+    )?;
+    let Some(identity) = extras.get(&plan.extra) else {
+        return Ok(Vec::new());
+    };
+    let (race, sex, class) = (
+        number(identity, 0),
+        number(identity, 1),
+        number(identity, 2),
+    );
+    let models = load("ChrModel", &["CharComponentTextureLayoutID"])?;
+    let Some(layout) = models
+        .get(&model)
+        .map(|row| number(row, 0))
+        .filter(|&id| id != 0)
+    else {
+        return Ok(Vec::new());
+    };
+    let layers = load(
+        "ChrModelTextureLayer",
+        &[
+            "CharComponentTextureLayoutsID",
+            "TextureType",
+            "BlendMode",
+            "TextureSectionTypeBitMask",
+        ],
+    )?;
+    let canvases = load(
+        "ChrModelMaterial",
+        &[
+            "CharComponentTextureLayoutsID",
+            "TextureType",
+            "Width",
+            "Height",
+        ],
+    )?;
+    let sections = load(
+        "CharComponentTextureSections",
+        &[
+            "CharComponentTextureLayoutID",
+            "SectionType",
+            "X",
+            "Y",
+            "Width",
+            "Height",
+        ],
+    )?;
+    let textures = load("TextureFileData", &["MaterialResourcesID", "UsageType"])?;
+    let tags = load(
+        "ComponentTextureFileData",
+        &["RaceID", "GenderIndex", "ClassID"],
+    )
+    .unwrap_or_default();
+    let mask = |row: &[String]| {
+        row.get(3).and_then(|value| {
+            value
+                .parse::<u32>()
+                .ok()
+                .or_else(|| value.parse::<i32>().ok().map(|n| n as u32))
+        })
+    };
+    let base_layer = layers
+        .values()
+        .find(|row| number(row, 0) == layout && number(row, 1) == 1 && mask(row) == Some(u32::MAX));
+    let mut result = Vec::new();
+    for (&slot, &display) in &plan.slots {
+        let priority = match slot {
+            0 => 11,
+            1 => 13,
+            2 | 5 => 10,
+            3 => 13,
+            4 => 18,
+            6 => 11,
+            7 => 19,
+            8 => 20,
+            9 => 17,
+            10 => 23,
+            100 => 21,
+            101 => 22,
+            _ => continue,
+        };
+        for row in components.values().filter(|row| number(row, 0) == display) {
+            let section_type = number(row, 1);
+            if section_type >= 9 {
+                continue;
+            }
+            let ids: Vec<_> = textures
+                .iter()
+                .filter(|(_, texture)| {
+                    number(texture, 0) == number(row, 2) && number(texture, 1) == 0
+                })
+                .map(|(&id, _)| id)
+                .filter(|&id| id != 0)
+                .collect();
+            let Some(file_id) = texture_for_identity(&ids, &tags, race, sex, class) else {
+                continue;
+            };
+            let Some(section) = sections
+                .values()
+                .find(|section| number(section, 0) == layout && number(section, 1) == section_type)
+            else {
+                continue;
+            };
+            let Some(layer) = layers
+                .values()
+                .find(|row| {
+                    number(row, 0) == layout
+                        && mask(row).is_some_and(|m| m != u32::MAX && m & (1 << section_type) != 0)
+                })
+                .or(base_layer)
+            else {
+                continue;
+            };
+            let texture_type = number(layer, 1);
+            if !matches!(texture_type, 1 | 8) {
+                continue;
+            }
+            let Some(canvas) = canvases
+                .values()
+                .find(|row| number(row, 0) == layout && number(row, 1) == texture_type)
+            else {
+                continue;
+            };
+            let blend = number(layer, 2);
+            result.push(SkinLayer {
+                related_choice: 0,
+                target: priority * 100 + section_type,
+                texture_type,
+                file_id,
+                canvas: [number(canvas, 2), number(canvas, 3)],
+                rect: [
+                    number(section, 2),
+                    number(section, 3),
+                    number(section, 4),
+                    number(section, 5),
+                ],
+                blend: if matches!(blend, 0 | 1) { 15 } else { blend },
+            });
+        }
+    }
+    Ok(result)
+}
 /// Resolve actual equipment source models using NPC slot and race/gender metadata.
 pub fn npc_equipment_models(
     display: u32,
@@ -954,6 +1158,58 @@ pub fn hidden_groups_on_base(
 mod tests {
     use super::*;
 
+    #[test]
+    fn npc_equipment_skin_layers_select_identity_section_and_slot_priority() {
+        let plan = NpcEquipmentPlan {
+            extra: 77,
+            slots: BTreeMap::from([(2, 21), (3, 22)]),
+            held_points: BTreeMap::new(),
+        };
+        let load = |table: &str, _: &[&str]| {
+            Ok(match table {
+                "ItemDisplayInfoMaterialRes" => {
+                    Table::from([row(1, &["21", "3", "92"]), row(2, &["22", "3", "91"])])
+                }
+                "CreatureDisplayInfoExtra" => Table::from([row(77, &["3", "1", "12"])]),
+                "ChrModel" => Table::from([row(7, &["71"])]),
+                "ChrModelTextureLayer" => Table::from([
+                    row(1, &["71", "1", "0", "-1"]),
+                    row(2, &["71", "1", "1", "8"]),
+                ]),
+                "ChrModelMaterial" => Table::from([row(1, &["71", "1", "2", "1"])]),
+                "CharComponentTextureSections" => {
+                    Table::from([row(1, &["71", "3", "1", "0", "1", "1"])])
+                }
+                "TextureFileData" => Table::from([
+                    row(42, &["91", "0"]),
+                    row(43, &["91", "0"]),
+                    row(44, &["91", "0"]),
+                    row(45, &["92", "0"]),
+                    row(46, &["91", "0"]),
+                ]),
+                "ComponentTextureFileData" => Table::from([
+                    row(42, &["3", "0", "12"]),
+                    row(43, &["3", "3", "0"]),
+                    row(44, &["3", "1", "12"]),
+                    row(46, &["3", "1", "7"]),
+                ]),
+                _ => unreachable!(),
+            })
+        };
+        let layers = npc_equipment_skin_layers(&plan, 7, load).unwrap();
+        assert_eq!(
+            layers
+                .iter()
+                .map(|layer| (layer.target, layer.file_id, layer.blend, layer.rect))
+                .collect::<Vec<_>>(),
+            [(1003, 45, 15, [1, 0, 1, 1]), (1303, 44, 15, [1, 0, 1, 1])]
+        );
+        let disabled = plan.enabled(&BTreeSet::from([2]));
+        assert_eq!(
+            npc_equipment_skin_layers(&disabled, 7, load).unwrap().len(),
+            1
+        );
+    }
     #[test]
     fn npc_equipment_plan_filters_armor_and_held_slots_independently() {
         let plan = NpcEquipmentPlan {

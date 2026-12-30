@@ -299,8 +299,8 @@ impl Language {
             "Off-hand" => "副手",
             "Apply NPC equipment" => "应用 NPC 装备",
             "Apply NPC equipment geometry" => "应用 NPC 装备几何组件",
-            "Geosets, supported rigid attachments, collection models and helmet visibility. Equipment texture layering is not applied." => {
-                "支持几何组、刚性附件、集合模型和头盔可见性，尚未应用装备纹理分层。"
+            "Geosets, supported rigid attachments, collection models, helmet visibility and equipment skin layers." => {
+                "支持几何组、刚性附件、集合模型、头盔可见性与装备皮肤叠层。"
             }
             "Geometry only; equipment resets manual group visibility. Attachments, textures and helmet rules are not applied." => {
                 "仅调整几何组件；装备会重置手动分组可见性。不应用附着模型、纹理和头盔规则。"
