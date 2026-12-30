@@ -133,6 +133,17 @@ impl M2 {
         }
     }
 
+    /// Apply one verified equipment texture to the first replaceable slot
+    /// as the original attachment renderer does with a single texture ID.
+    pub fn set_equipment_texture(&mut self, texture: u32) {
+        if texture != 0 {
+            for (&kind, id) in self.texture_types.iter().zip(&mut self.texture_ids) {
+                if matches!(kind, 2 | 11) {
+                    *id = texture;
+                }
+            }
+        }
+    }
     /// Resolve the two-level SKIN index mapping and preserve each submesh and texture layer.
     pub fn mesh(&self, skin: &[u8]) -> io::Result<Mesh> {
         if skin.len() < 48 || !skin.starts_with(b"SKIN") {

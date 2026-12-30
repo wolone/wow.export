@@ -3,9 +3,75 @@ use crate::{
     catalog_ui::{TableContext, read_table},
 };
 use gpui::{AppContext, Context, IntoElement, Role, div, prelude::*, rgb};
-use std::sync::{Arc, atomic::AtomicBool};
-use wow_export_core::customization::{hidden_groups, load_options, npc_equipment_targets};
+use std::{
+    io,
+    sync::{Arc, atomic::AtomicBool},
+};
+use wow_export_core::{
+    customization::{hidden_groups, load_options, npc_attachment_models, npc_equipment_targets},
+    model::{M2, Mesh, Rig, attachment_points},
+};
 
+/// Load the original attachment lookup, preferring M2 and then its SKEL chain.
+fn attached_equipment(
+    context: &TableContext<'_>,
+    display: u32,
+    bytes: &[u8],
+    base: Arc<Mesh>,
+) -> io::Result<(Option<crate::ModelPreview>, usize)> {
+    if !bytes.starts_with(b"MD21") {
+        return Ok((None, 0));
+    }
+    let mut points = attachment_points(bytes)?;
+    let model = M2::parse(bytes)?;
+    let read = |id| context.build.read_file(id, context.locale, context.cancel);
+    let mut skeleton = model.skeleton_id;
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(id) = skeleton {
+        if !seen.insert(id) || seen.len() > 8 {
+            return Err(io::Error::other(
+                "cyclic or excessive skeleton attachment chain",
+            ));
+        }
+        let data = read(id)?;
+        for (id, point) in attachment_points(&data)? {
+            points.entry(id).or_insert(point);
+        }
+        skeleton = Rig::from_skel(&data)?.parent_skeleton;
+    }
+    if points.is_empty() {
+        return Ok((None, 0));
+    }
+    let attachments =
+        npc_attachment_models(display, |table, fields| read_table(context, table, fields))?;
+    let mut combined = (*base).clone();
+    let mut added = 0;
+    let mut skipped = 0;
+    for attachment in attachments {
+        let Some(&point) = points.get(&attachment.point) else {
+            skipped += 1;
+            continue;
+        };
+        let result = (|| {
+            let bytes = read(attachment.model)?;
+            let mut child = M2::parse(&bytes)?;
+            if let Some(id) = attachment.texture {
+                child.set_equipment_texture(id);
+            }
+            let mesh = child.mesh(&read(child.skin_ids[0])?)?;
+            combined.attach(mesh, point, &attachment.model.to_string())
+        })();
+        if result.is_ok() {
+            added += 1;
+        } else {
+            skipped += 1;
+        }
+    }
+    Ok((
+        (added > 0).then(|| crate::ModelPreview::with_textures(Arc::new(combined), read)),
+        skipped,
+    ))
+}
 impl SourceView {
     pub(super) fn toggle_npc_equipment(&mut self, cx: &mut Context<Self>) {
         if self.loading {
@@ -13,7 +79,25 @@ impl SourceView {
         }
         if self.npc_equipment_applied {
             self.npc_equipment_applied = false;
-            if let Some(model) = self.inspected.as_mut().and_then(|a| a.model.as_mut()) {
+            if let Some(asset) = self.inspected.as_mut()
+                && let Some(model) = asset.model.as_mut()
+            {
+                if let Some(mut base) = asset.npc_base.take() {
+                    Arc::make_mut(&mut base.mesh).rig = model.mesh.rig.clone();
+                    model.mesh = base.mesh;
+                    model.textures = base.textures;
+                    self.retired_images.extend(
+                        std::mem::replace(
+                            &mut asset.ribbon,
+                            crate::model_ui::texture_ribbon(model),
+                        )
+                        .into_iter()
+                        .map(|(_, image)| image),
+                    );
+                    if let Some((_, texture)) = asset.ribbon_texture.take() {
+                        self.retired_images.push(texture.image);
+                    }
+                }
                 model.hidden = Arc::new(Default::default());
                 let (yaw, zoom, pose) = (model.yaw, model.zoom, model.pose);
                 self.render_model(yaw, zoom, pose, cx);
@@ -28,6 +112,14 @@ impl SourceView {
             cx.notify();
             return;
         };
+        let Some(asset) = self.inspected.as_ref() else {
+            return;
+        };
+        let Some(model) = asset.model.as_ref() else {
+            return;
+        };
+        let bytes = asset.bytes.clone();
+        let base_mesh = model.mesh.clone();
         let dir = self.schema_directory();
         let cache = self.prefs.schema_cache();
         let version = if self.builds.len() == 1 {
@@ -54,27 +146,68 @@ impl SourceView {
                         locale,
                         cancel: &token,
                     };
-                    npc_equipment_targets(display, |table, fields| {
+                    let targets = npc_equipment_targets(display, |table, fields| {
                         read_table(&context, table, fields)
-                    })
+                    });
+                    let attachments = attached_equipment(&context, display, &bytes, base_mesh);
+                    (targets, attachments)
                 })
                 .await;
             this.update(cx, |view, cx| {
                 view.loading = false;
                 view.cancel_token = None;
-                match result {
-                    Ok(targets) if targets.is_empty() => {
-                        view.error = Some("No supported NPC equipment geometry found".into())
+                let (targets, attachments) = result;
+                let (attached, skipped) = match attachments {
+                    Ok(result) => result,
+                    Err(error) => {
+                        view.error = Some(format!("NPC attachment metadata unavailable: {error}"));
+                        (None, 0)
+                    }
+                };
+                match targets {
+                    Ok(targets) if targets.is_empty() && attached.is_none() => {
+                        if view.error.is_none() {
+                            view.error = Some("No supported NPC equipment geometry found".into());
+                        }
                     }
                     Ok(targets) => {
-                        if let Some(model) = view.inspected.as_mut().and_then(|a| a.model.as_mut())
+                        if let Some(asset) = view.inspected.as_mut()
+                            && let Some(mut model) = asset.model.take()
                         {
-                            model.hidden = Arc::new(hidden_groups(
-                                model.mesh.primitives.iter().map(|p| &p.name),
-                                targets,
-                            ));
+                            let (yaw, zoom, pose, options) =
+                                (model.yaw, model.zoom, model.pose, model.options);
+                            if let Some(mut combined) = attached {
+                                combined.hidden = Arc::new(hidden_groups(
+                                    combined.mesh.primitives.iter().map(|p| &p.name),
+                                    targets,
+                                ));
+                                combined.options = options;
+                                view.retired_images.push(model.image.clone());
+                                asset.npc_base = Some(model);
+                                model = combined;
+                                view.retired_images.extend(
+                                    std::mem::replace(
+                                        &mut asset.ribbon,
+                                        crate::model_ui::texture_ribbon(&model),
+                                    )
+                                    .into_iter()
+                                    .map(|(_, image)| image),
+                                );
+                                if let Some((_, texture)) = asset.ribbon_texture.take() {
+                                    view.retired_images.push(texture.image);
+                                }
+                            } else {
+                                model.hidden = Arc::new(hidden_groups(
+                                    model.mesh.primitives.iter().map(|p| &p.name),
+                                    targets,
+                                ));
+                            }
+                            asset.model = Some(model);
                             view.npc_equipment_applied = true;
-                            let (yaw, zoom, pose) = (model.yaw, model.zoom, model.pose);
+                            if skipped > 0 {
+                                view.error =
+                                    Some(format!("{skipped} NPC attachment models unavailable"));
+                            }
                             view.render_model(yaw, zoom, pose, cx);
                         }
                     }
@@ -89,9 +222,9 @@ impl SourceView {
     pub(super) fn npc_equipment_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div().flex().flex_col().gap_1().p_1()
             .child(div().id("npc-equipment").role(Role::Button).cursor_pointer()
-                .child(self.t(if self.npc_equipment_applied {"Reset NPC equipment geometry"} else {"Apply NPC equipment geometry"}))
+                .child(self.t(if self.npc_equipment_applied {"Reset NPC equipment"} else {"Apply NPC equipment"}))
                 .on_click(cx.listener(|view,_,_,cx| view.toggle_npc_equipment(cx))))
-            .child(div().text_sm().child(self.t("Geometry only; equipment resets manual group visibility. Attachments, textures and helmet rules are not applied.")))
+            .child(div().text_sm().child(self.t("Geosets and supported rigid head/back attachments. Collection models, skin composition and helmet visibility rules are not applied.")))
     }
 
     pub(super) fn load_character_options(&mut self, cx: &mut Context<Self>) {

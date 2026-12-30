@@ -96,30 +96,113 @@ pub fn load_options(
     Ok(result.into_iter().map(|(_, _, o)| o).collect())
 }
 
-/** Read armor geoset choices for an NPC display; attachment models, texture
- * composition, and helmet/race visibility rules are handled separately. */
-pub fn npc_equipment_targets(
+fn npc_equipment_slots(
     display: u32,
-    mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
-) -> io::Result<Vec<u32>> {
+    load: &mut impl FnMut(&str, &[&str]) -> io::Result<Table>,
+) -> io::Result<BTreeMap<u32, u32>> {
     let displays = load("CreatureDisplayInfo", &["ExtendedDisplayInfoID"])?;
     let Some(extra) = displays
         .get(&display)
         .map(|row| number(row, 0))
         .filter(|&id| id != 0)
     else {
-        return Ok(Vec::new());
+        return Ok(BTreeMap::new());
     };
     let armor = load(
         "NPCModelItemSlotDisplayInfo",
         &["NpcModelID", "ItemSlot", "ItemDisplayInfoID"],
     )?;
-    let groups = load("ItemDisplayInfo", &["GeosetGroup"])?;
-    let slots: BTreeMap<_, _> = armor
+    Ok(armor
         .values()
         .filter(|row| number(row, 0) == extra && number(row, 2) != 0)
         .filter_map(|row| Some((row.get(1)?.parse::<u32>().ok()?, number(row, 2))))
-        .collect();
+        .collect())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NpcAttachment {
+    pub point: u32,
+    pub model: u32,
+    pub texture: Option<u32>,
+}
+
+/// Resolve unambiguous head/back models from original NPC slot and item DB2 tables.
+/// Race/gender-dependent alternatives, shoulders and collection models are not guessed.
+pub fn npc_attachment_models(
+    display: u32,
+    mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
+) -> io::Result<Vec<NpcAttachment>> {
+    let slots = npc_equipment_slots(display, &mut load)?;
+    if !slots.contains_key(&0) && !slots.contains_key(&10) {
+        return Ok(Vec::new());
+    }
+    let displays = load("ItemDisplayInfo", &["ModelResourcesID"])?;
+    let models = load("ModelFileData", &["ModelResourcesID"])?;
+    let textures =
+        load("TextureFileData", &["MaterialResourcesID", "UsageType"]).unwrap_or_default();
+    let mats = load(
+        "ItemDisplayInfoModelMatRes",
+        &["ItemDisplayInfoID", "MaterialResourcesID"],
+    )
+    .unwrap_or_default();
+    let mut result = Vec::new();
+    for (slot, point) in [(0, 11), (10, 12)] {
+        let Some(&display) = slots.get(&slot) else {
+            continue;
+        };
+        let Some(resources) = displays.get(&display).and_then(|row| row.first()) else {
+            continue;
+        };
+        let resources: Vec<_> = resources
+            .split(',')
+            .filter_map(|v| v.parse::<u32>().ok())
+            .filter(|&id| id != 0)
+            .collect();
+        let Some(&resource) = resources.first() else {
+            continue;
+        };
+        let mut candidates = models
+            .iter()
+            .filter(|(_, row)| number(row, 0) == resource)
+            .map(|(&id, _)| id);
+        let Some(model) = candidates.next().filter(|&id| id != 0) else {
+            continue;
+        };
+        if candidates.next().is_some() {
+            continue;
+        }
+        let material_ids: BTreeSet<_> = mats
+            .values()
+            .filter(|row| number(row, 0) == display)
+            .map(|row| number(row, 1))
+            .filter(|&id| id != 0)
+            .collect();
+        let mut texture_candidates = textures
+            .iter()
+            .filter(|(_, row)| number(row, 1) == 0 && material_ids.contains(&number(row, 0)))
+            .map(|(&id, _)| id);
+        let texture = texture_candidates
+            .next()
+            .filter(|&id| id != 0 && texture_candidates.next().is_none());
+        result.push(NpcAttachment {
+            point,
+            model,
+            texture,
+        });
+    }
+    Ok(result)
+}
+/** Read armor geoset choices for an NPC display; attachment models, texture
+ * composition, and helmet/race visibility rules are handled separately. */
+pub fn npc_equipment_targets(
+    display: u32,
+    mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
+) -> io::Result<Vec<u32>> {
+    let slots = npc_equipment_slots(display, &mut load)?;
+    if slots.is_empty() {
+        return Ok(Vec::new());
+    }
+    let groups = load("ItemDisplayInfo", &["GeosetGroup"])?;
     // Original NPC slot order, with shirt and legs before chest to resolve
     // conflicts in favor of chest. Glove, shoe, cloak and other groups are distinct.
     let mut targets = BTreeMap::new();
@@ -201,6 +284,35 @@ pub fn hidden_groups(
 mod tests {
     use super::*;
 
+    #[test]
+    fn npc_attachments_resolve_unique_models_and_preserve_ambiguity() {
+        let attachments = npc_attachment_models(12, |table, _| {
+            Ok(match table {
+                "CreatureDisplayInfo" => Table::from([row(12, &["77"])]),
+                "NPCModelItemSlotDisplayInfo" => Table::from([
+                    row(1, &["77", "0", "21"]),
+                    row(2, &["77", "10", "22"]),
+                    row(3, &["88", "0", "23"]),
+                ]),
+                "ItemDisplayInfo" => Table::from([row(21, &["91,0"]), row(22, &["92,0"])]),
+                "ModelFileData" => {
+                    Table::from([row(42, &["91"]), row(43, &["92"]), row(44, &["92"])])
+                }
+                "TextureFileData" => Table::from([row(50, &["95", "0"]), row(51, &["95", "1"])]),
+                "ItemDisplayInfoModelMatRes" => Table::from([row(1, &["21", "95"])]),
+                _ => unreachable!(),
+            })
+        })
+        .unwrap();
+        assert_eq!(
+            attachments,
+            [NpcAttachment {
+                point: 11,
+                model: 42,
+                texture: Some(50)
+            }]
+        );
+    }
     #[test]
     fn npc_equipment_resolves_display_slots_priorities_and_boots() {
         let targets = npc_equipment_targets(12, |table, _| {

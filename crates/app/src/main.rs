@@ -3307,6 +3307,7 @@ fn verify_source(
                         let itemset_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/ItemSet.dbd").is_file());
                         let npc_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/NPCModelItemSlotDisplayInfo.dbd").is_file());
                         if npc_fixture {
+                            let attachment_fixture=view.installation.as_ref().is_some_and(|p|p.join("definitions/ModelFileData.dbd").is_file());
                             match catalog_step {
                                 0=>{view.load_catalog(CatalogKind::Creatures,false,_cx);}
                                 1=>{
@@ -3318,9 +3319,9 @@ fn verify_source(
                                     view.inspect_variant(42,None,entry.textures.clone(),None,Some(entry.display_id),_cx);
                                 }
                                 2=>{assert_eq!(view.inspected.as_ref().unwrap().model.as_ref().unwrap().mesh.primitives.len(),2);view.toggle_npc_equipment(_cx);}
-                                3=>{assert!(view.npc_equipment_applied);assert_eq!(*view.inspected.as_ref().unwrap().model.as_ref().unwrap().hidden,BTreeSet::from([0]));view.export_model(ModelFormat::Stl,Some(path.clone()),_cx);}
-                                4=>{assert_eq!(std::fs::read(path.join("file_42.stl")).unwrap().len(),134);view.toggle_npc_equipment(_cx);}
-                                _=>{assert!(!view.npc_equipment_applied);assert!(view.inspected.as_ref().unwrap().model.as_ref().unwrap().hidden.is_empty());println!("NPC EQUIPMENT SMOKE PASS: display slots, selected geoset, filtered STL and reset");}
+                                3=>{assert!(view.npc_equipment_applied);let asset=view.inspected.as_ref().unwrap();let model=asset.model.as_ref().unwrap();assert_eq!(*model.hidden,BTreeSet::from([0]));if attachment_fixture {assert_eq!(model.mesh.primitives.len(),3);assert_eq!(model.mesh.vertices.len(),6);assert_eq!(model.mesh.vertices[3].position, [2.,4.,-3.]);assert_eq!(model.mesh.vertices[3].weights,[255,0,0,0]);assert_eq!(model.mesh.primitives[2].materials[0].texture_ids,[47]);assert!(asset.ribbon.iter().any(|(id,_)|*id==47));assert!(asset.npc_base.is_some());}view.export_model(ModelFormat::Stl,Some(path.clone()),_cx);}
+                                4=>{assert_eq!(std::fs::read(path.join("file_42.stl")).unwrap().len(),if attachment_fixture {184} else {134});view.toggle_npc_equipment(_cx);}
+                                _=>{assert!(!view.npc_equipment_applied);let asset=view.inspected.as_ref().unwrap();let model=asset.model.as_ref().unwrap();assert!(model.hidden.is_empty());assert_eq!(model.mesh.primitives.len(),2);assert!(asset.npc_base.is_none());assert!(asset.ribbon.iter().all(|(id,_)|*id!=47));if attachment_fixture {println!("NPC ATTACHMENT SMOKE PASS: actual equipment DB2, bind coordinates, weights, replaceable texture, STL and reset");}println!("NPC EQUIPMENT SMOKE PASS: display slots, selected geoset, filtered STL and reset");}
                             }
                             catalog_step+=1;
                             if catalog_step<=5{return false;}
