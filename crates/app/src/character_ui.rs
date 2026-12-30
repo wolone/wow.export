@@ -12,9 +12,9 @@ use std::{
 use wow_export_core::{
     character_skin::SkinLayer,
     customization::{
-        NpcBinding, active_direct_materials, active_skin_layers, hidden_groups,
-        hidden_groups_on_base, load_options, npc_appearance, npc_equipment_models,
-        npc_equipment_rules,
+        NpcBinding, NpcEquipmentPlan, active_direct_materials, active_skin_layers, hidden_groups,
+        hidden_groups_on_base, load_options, npc_appearance, npc_equipment_models_from,
+        npc_equipment_plan, npc_equipment_rules_from,
     },
     model::{M2, Mesh, Rig, attachment_points},
 };
@@ -152,8 +152,7 @@ pub(super) fn apply_npc_appearance(
 /// Load the original attachment lookup, preferring M2 and then its SKEL chain.
 fn attached_equipment(
     context: &TableContext<'_>,
-    display: u32,
-    creature: Option<u32>,
+    plan: &NpcEquipmentPlan,
     bytes: &[u8],
     base: Arc<Mesh>,
     generated: &GeneratedTextures,
@@ -187,9 +186,8 @@ fn attached_equipment(
     if points.is_empty() && base.rig.bones.is_empty() {
         return Ok((None, 0));
     }
-    let attachments = npc_equipment_models(display, creature, |table, fields| {
-        read_table(context, table, fields)
-    })?;
+    let attachments =
+        npc_equipment_models_from(plan, |table, fields| read_table(context, table, fields))?;
     let mut combined = (*base).clone();
     let mut added = 0;
     let mut skipped = 0;
@@ -247,33 +245,60 @@ impl SourceView {
             return;
         }
         if self.npc_equipment_applied {
-            self.npc_equipment_applied = false;
-            if let Some(asset) = self.inspected.as_mut()
-                && let Some(model) = asset.model.as_mut()
-            {
-                if let Some(mut base) = asset.npc_base.take() {
-                    Arc::make_mut(&mut base.mesh).rig = model.mesh.rig.clone();
-                    model.mesh = base.mesh;
-                    model.textures = base.textures;
-                    self.retired_images.extend(
-                        std::mem::replace(
-                            &mut asset.ribbon,
-                            crate::model_ui::texture_ribbon(model),
-                        )
-                        .into_iter()
-                        .map(|(_, image)| image),
-                    );
-                    if let Some((_, texture)) = asset.ribbon_texture.take() {
-                        self.retired_images.push(texture.image);
-                    }
-                }
-                model.hidden = asset.npc_fixed_hidden.clone();
-                let (yaw, zoom, pose) = (model.yaw, model.zoom, model.pose);
-                self.render_model(yaw, zoom, pose, cx);
-            }
+            self.restore_npc_equipment(cx);
+        } else {
+            self.apply_npc_slots(None, cx);
+        }
+    }
+
+    pub(super) fn toggle_npc_slot(&mut self, slot: u32, cx: &mut Context<Self>) {
+        if self.loading || !self.npc_slot_displays.contains_key(&slot) {
             return;
         }
-        let Some(display) = self.inspected.as_ref().and_then(|a| a.npc_display) else {
+        let mut enabled = self.npc_slot_enabled.clone();
+        if !enabled.remove(&slot) {
+            enabled.insert(slot);
+        }
+        if enabled.is_empty() {
+            self.restore_npc_equipment(cx);
+        } else {
+            self.apply_npc_slots(Some(enabled), cx);
+        }
+    }
+
+    fn restore_npc_equipment(&mut self, cx: &mut Context<Self>) {
+        self.npc_equipment_applied = false;
+        self.npc_slot_enabled.clear();
+        self.error = None;
+        if let Some(asset) = self.inspected.as_mut()
+            && let Some(model) = asset.model.as_mut()
+        {
+            if let Some(mut base) = asset.npc_base.take() {
+                if base.mesh.rig != model.mesh.rig {
+                    Arc::make_mut(&mut base.mesh).rig = model.mesh.rig.clone();
+                }
+                model.mesh = base.mesh;
+                model.textures = base.textures;
+                self.retired_images.extend(
+                    std::mem::replace(&mut asset.ribbon, crate::model_ui::texture_ribbon(model))
+                        .into_iter()
+                        .map(|(_, image)| image),
+                );
+                if let Some((_, texture)) = asset.ribbon_texture.take() {
+                    self.retired_images.push(texture.image);
+                }
+            }
+            model.hidden = asset.npc_fixed_hidden.clone();
+            let (yaw, zoom, pose) = (model.yaw, model.zoom, model.pose);
+            self.render_model(yaw, zoom, pose, cx);
+        }
+    }
+
+    fn apply_npc_slots(&mut self, desired: Option<BTreeSet<u32>>, cx: &mut Context<Self>) {
+        let Some(asset) = self.inspected.as_ref() else {
+            return;
+        };
+        let Some(display) = asset.npc_display else {
             return;
         };
         let (Some(build), Some(list)) = (self.active_build.clone(), self.listfile.clone()) else {
@@ -281,15 +306,19 @@ impl SourceView {
             cx.notify();
             return;
         };
-        let Some(asset) = self.inspected.as_ref() else {
-            return;
-        };
         let Some(model) = asset.model.as_ref() else {
             return;
         };
         let bytes = asset.bytes.clone();
-        let base_mesh = model.mesh.clone();
+        let mut base_mesh = asset
+            .npc_base
+            .as_ref()
+            .map_or_else(|| model.mesh.clone(), |base| base.mesh.clone());
+        if base_mesh.rig != model.mesh.rig {
+            Arc::make_mut(&mut base_mesh).rig = model.mesh.rig.clone();
+        }
         let creature = asset.npc_creature_id;
+        let asset_id = asset.id;
         let generated = asset.generated_textures.clone();
         let dir = self.schema_directory();
         let cache = self.prefs.schema_cache();
@@ -317,47 +346,53 @@ impl SourceView {
                         locale,
                         cancel: &token,
                     };
-                    let rules = npc_equipment_rules(display, |table, fields| {
+                    let plan = npc_equipment_plan(display, creature, &mut |table, fields| {
                         read_table(&context, table, fields)
-                    });
-                    let attachments = attached_equipment(
-                        &context, display, creature, &bytes, base_mesh, &generated,
-                    );
-                    (rules, attachments)
+                    })?;
+                    let available = plan.slots.clone();
+                    let mut enabled =
+                        desired.unwrap_or_else(|| available.keys().copied().collect());
+                    enabled.retain(|id| available.contains_key(id));
+                    let plan = plan.enabled(&enabled);
+                    let rules = npc_equipment_rules_from(&plan, |table, fields| {
+                        read_table(&context, table, fields)
+                    })?;
+                    let attachments =
+                        attached_equipment(&context, &plan, &bytes, base_mesh, &generated);
+                    Ok::<_, io::Error>((available, enabled, rules, attachments))
                 })
                 .await;
             this.update(cx, |view, cx| {
                 view.loading = false;
                 view.cancel_token = None;
-                let (rules, attachments) = result;
-                let (attached, skipped) = match attachments {
-                    Ok(result) => result,
-                    Err(error) => {
-                        view.error = Some(format!("NPC attachment metadata unavailable: {error}"));
-                        (None, 0)
-                    }
-                };
-                match rules {
-                    Ok(rules)
-                        if rules.targets.is_empty()
+                match result {
+                    Ok((available, enabled, rules, attachments)) => {
+                        let (attached, skipped) = match attachments {
+                            Ok(result) => result,
+                            Err(error) => {
+                                view.error =
+                                    Some(format!("NPC attachment metadata unavailable: {error}"));
+                                (None, 0)
+                            }
+                        };
+                        if !enabled.is_empty()
+                            && rules.targets.is_empty()
                             && rules.hide_groups.is_empty()
-                            && attached.is_none() =>
-                    {
-                        if view.error.is_none() {
+                            && attached.is_none()
+                            && view.error.is_none()
+                        {
                             view.error = Some("No supported NPC equipment geometry found".into());
                         }
-                    }
-                    Ok(rules) => {
-                        if let Some(asset) = view.inspected.as_mut()
-                            && let Some(mut model) = asset.model.take()
+                        if let Some(asset) = view.inspected.as_mut().filter(|a| {
+                            a.id == asset_id
+                                && a.npc_display == Some(display)
+                                && a.npc_creature_id == creature
+                        }) && let Some(mut model) = asset.model.take()
                         {
                             let (yaw, zoom, pose, options) =
                                 (model.yaw, model.zoom, model.pose, model.options);
+                            let update_ribbon = attached.is_some() || asset.npc_base.is_some();
                             if let Some(mut combined) = attached {
-                                combined.hidden = Arc::new(rules.hidden(
-                                    combined.mesh.primitives.iter().map(|p| &p.name),
-                                    &asset.npc_fixed_hidden,
-                                ));
                                 Arc::make_mut(&mut combined.textures).extend(
                                     model
                                         .textures
@@ -365,10 +400,19 @@ impl SourceView {
                                         .filter(|(id, _)| asset.generated_textures.contains_key(id))
                                         .map(|(&id, image)| (id, image.clone())),
                                 );
-                                combined.options = options;
                                 view.retired_images.push(model.image.clone());
-                                asset.npc_base = Some(model);
+                                if asset.npc_base.is_none() {
+                                    asset.npc_base = Some(model);
+                                }
                                 model = combined;
+                            } else if let Some(mut base) = asset.npc_base.take() {
+                                if base.mesh.rig != model.mesh.rig {
+                                    Arc::make_mut(&mut base.mesh).rig = model.mesh.rig.clone();
+                                }
+                                model.mesh = base.mesh;
+                                model.textures = base.textures;
+                            }
+                            if update_ribbon {
                                 view.retired_images.extend(
                                     std::mem::replace(
                                         &mut asset.ribbon,
@@ -380,14 +424,16 @@ impl SourceView {
                                 if let Some((_, texture)) = asset.ribbon_texture.take() {
                                     view.retired_images.push(texture.image);
                                 }
-                            } else {
-                                model.hidden = Arc::new(rules.hidden(
-                                    model.mesh.primitives.iter().map(|p| &p.name),
-                                    &asset.npc_fixed_hidden,
-                                ));
                             }
+                            model.hidden = Arc::new(rules.hidden(
+                                model.mesh.primitives.iter().map(|p| &p.name),
+                                &asset.npc_fixed_hidden,
+                            ));
+                            model.options = options;
                             asset.model = Some(model);
-                            view.npc_equipment_applied = true;
+                            view.npc_equipment_applied = !enabled.is_empty();
+                            view.npc_slot_displays = available;
+                            view.npc_slot_enabled = enabled;
                             if skipped > 0 {
                                 view.error =
                                     Some(format!("{skipped} NPC attachment models unavailable"));
@@ -395,7 +441,7 @@ impl SourceView {
                             view.render_model(yaw, zoom, pose, cx);
                         }
                     }
-                    Err(e) => view.error = Some(e.to_string()),
+                    Err(error) => view.error = Some(error.to_string()),
                 }
                 cx.notify();
             })
@@ -404,13 +450,34 @@ impl SourceView {
     }
 
     pub(super) fn npc_equipment_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let slots = [
+            (0, "Head"),
+            (1, "Shoulders"),
+            (10, "Cape"),
+            (3, "Chest"),
+            (2, "Shirt"),
+            (9, "Tabard"),
+            (7, "Wrist"),
+            (8, "Hands"),
+            (4, "Waist"),
+            (5, "Legs"),
+            (6, "Feet"),
+            (100, "Main-hand"),
+            (101, "Off-hand"),
+        ];
         div().flex().flex_col().gap_1().p_1()
             .child(div().id("npc-equipment").role(Role::Button).cursor_pointer()
-                .child(self.t(if self.npc_equipment_applied {"Reset NPC equipment"} else {"Apply NPC equipment"}))
-                .on_click(cx.listener(|view,_,_,cx| view.toggle_npc_equipment(cx))))
+                .child(self.t(if self.npc_equipment_applied {"Reset NPC equipment"}else{"Apply NPC equipment"}))
+                .on_click(cx.listener(|view,_,_,cx|view.toggle_npc_equipment(cx))))
+            .children(slots.into_iter().filter_map(|(slot,name)|{
+                let display=self.npc_slot_displays.get(&slot)?;
+                let checked=self.npc_slot_enabled.contains(&slot);
+                Some(div().id(("npc-slot",slot as usize)).role(Role::Button).cursor_pointer().text_sm()
+                    .child(format!("{} {} ({display})",if checked {"☑"}else{"☐"},self.t(name)))
+                    .on_click(cx.listener(move|view,_,_,cx|view.toggle_npc_slot(slot,cx))))
+            }))
             .child(div().text_sm().child(self.t("Geosets, supported rigid attachments, collection models and helmet visibility. Equipment texture layering is not applied.")))
     }
-
     pub(super) fn load_character_options(&mut self, cx: &mut Context<Self>) {
         if self.loading || !self.character_options.is_empty() {
             return;

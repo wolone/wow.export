@@ -527,17 +527,29 @@ fn held_item_displays(
     }
     Ok(result)
 }
-/// Resolve actual equipment source models using NPC slot and race/gender metadata.
-/// Preserve explicit shoulder position data and original attachment/collection slot mapping.
-pub fn npc_equipment_models(
+#[derive(Clone, Debug, Default)]
+pub struct NpcEquipmentPlan {
+    extra: u32,
+    pub slots: BTreeMap<u32, u32>,
+    held_points: BTreeMap<u32, Vec<u32>>,
+}
+impl NpcEquipmentPlan {
+    pub fn enabled(mut self, slots: &BTreeSet<u32>) -> Self {
+        self.slots.retain(|slot, _| slots.contains(slot));
+        self.held_points.retain(|slot, _| slots.contains(slot));
+        self
+    }
+}
+
+pub fn npc_equipment_plan(
     display: u32,
     creature: Option<u32>,
-    mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
-) -> io::Result<Vec<NpcEquipmentModel>> {
-    let (extra, mut slots) = npc_equipment_slots(display, &mut load)?;
-    let mut held_points = BTreeMap::<u32, Vec<u32>>::new();
+    load: &mut impl FnMut(&str, &[&str]) -> io::Result<Table>,
+) -> io::Result<NpcEquipmentPlan> {
+    let (extra, mut slots) = npc_equipment_slots(display, load)?;
+    let mut held_points = BTreeMap::new();
     if let Some(creature) = creature {
-        for (slot, display, bow) in held_item_displays(creature, &mut load).unwrap_or_default() {
+        for (slot, display, bow) in held_item_displays(creature, load).unwrap_or_default() {
             let key = 100 + slot;
             slots.insert(key, display);
             held_points.insert(
@@ -550,6 +562,30 @@ pub fn npc_equipment_models(
             );
         }
     }
+    Ok(NpcEquipmentPlan {
+        extra,
+        slots,
+        held_points,
+    })
+}
+
+/// Resolve actual equipment source models using NPC slot and race/gender metadata.
+pub fn npc_equipment_models(
+    display: u32,
+    creature: Option<u32>,
+    mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
+) -> io::Result<Vec<NpcEquipmentModel>> {
+    let plan = npc_equipment_plan(display, creature, &mut load)?;
+    npc_equipment_models_from(&plan, load)
+}
+
+pub fn npc_equipment_models_from(
+    plan: &NpcEquipmentPlan,
+    mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
+) -> io::Result<Vec<NpcEquipmentModel>> {
+    let extra = plan.extra;
+    let slots = &plan.slots;
+    let held_points = &plan.held_points;
     if slots.is_empty() {
         return Ok(Vec::new());
     }
@@ -626,7 +662,7 @@ pub fn npc_equipment_models(
     };
     let mut result = Vec::new();
     let mut collection_groups = None;
-    for (&slot, &display) in &slots {
+    for (&slot, &display) in slots {
         let points: &[u32] = match slot {
             0 => &[11],
             1 => &[6, 5],
@@ -781,7 +817,16 @@ pub fn npc_equipment_rules(
     display: u32,
     mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
 ) -> io::Result<NpcGeometryRules> {
-    let (extra, slots) = npc_equipment_slots(display, &mut load)?;
+    let plan = npc_equipment_plan(display, None, &mut load)?;
+    npc_equipment_rules_from(&plan, load)
+}
+
+pub fn npc_equipment_rules_from(
+    plan: &NpcEquipmentPlan,
+    mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
+) -> io::Result<NpcGeometryRules> {
+    let extra = plan.extra;
+    let slots = &plan.slots;
     if slots.is_empty() {
         return Ok(Default::default());
     }
@@ -909,6 +954,24 @@ pub fn hidden_groups_on_base(
 mod tests {
     use super::*;
 
+    #[test]
+    fn npc_equipment_plan_filters_armor_and_held_slots_independently() {
+        let plan = NpcEquipmentPlan {
+            extra: 77,
+            slots: BTreeMap::from([(0, 18), (100, 19), (101, 20)]),
+            held_points: BTreeMap::from([(100, vec![1]), (101, vec![2, 0])]),
+        };
+        let selected = plan.clone().enabled(&BTreeSet::from([101]));
+        assert_eq!(selected.slots, BTreeMap::from([(101, 20)]));
+        assert_eq!(selected.held_points, BTreeMap::from([(101, vec![2, 0])]));
+        let rules = npc_equipment_rules_from(&selected, |name, _| {
+            assert_eq!(name, "ItemDisplayInfo");
+            Ok(Table::new())
+        })
+        .unwrap();
+        assert!(rules.targets.is_empty() && rules.hide_groups.is_empty());
+        assert_eq!(plan.slots.len(), 3);
+    }
     #[test]
     fn npc_helmet_visibility_uses_exact_race_and_gender_and_hides_body_only() {
         let rules = npc_equipment_rules(12, |table, _| {

@@ -146,6 +146,8 @@ struct SourceView {
     character_choices: std::collections::BTreeMap<usize, usize>,
     character_page: usize,
     npc_equipment_applied: bool,
+    npc_slot_displays: std::collections::BTreeMap<u32, u32>,
+    npc_slot_enabled: BTreeSet<u32>,
     catalog: Option<wow_export_core::catalog::Catalog>,
     catalog_page: usize,
     install_catalog: Option<Arc<install_ui::Catalog>>,
@@ -242,6 +244,8 @@ impl SourceView {
             character_choices: Default::default(),
             character_page: 0,
             npc_equipment_applied: false,
+            npc_slot_displays: Default::default(),
+            npc_slot_enabled: Default::default(),
             catalog: None,
             catalog_page: 0,
             install_catalog: None,
@@ -847,6 +851,8 @@ impl SourceView {
         self.character_choices.clear();
         self.character_page = 0;
         self.npc_equipment_applied = false;
+        self.npc_slot_displays.clear();
+        self.npc_slot_enabled.clear();
         self.map_selected.clear();
         if let Some(asset) = self.inspected.take() {
             if let Some((_, image)) = asset.map {
@@ -3359,6 +3365,13 @@ fn verify_source(
                                 if shoulder_fixture {assert!(model.mesh.primitives[3].name.starts_with("attachment_49_"));assert!(model.mesh.primitives[4].name.starts_with("attachment_50_"));assert_eq!(model.mesh.vertices[6].position,[-2.,4.,0.]);assert_eq!(model.mesh.vertices[9].position,[2.,4.,0.]);}
                                 if held_fixture {assert_eq!(asset.npc_creature_id,Some(13));assert!(model.mesh.primitives[3].name.starts_with("attachment_48_"));assert!(model.mesh.primitives[4].name.starts_with("attachment_49_"));assert!(model.mesh.primitives[5].name.starts_with("attachment_50_"));assert_eq!(model.mesh.vertices[6].position,[1.,1.,0.]);assert_eq!(model.mesh.vertices[9].position,[-1.,1.,0.]);assert_eq!(model.mesh.vertices[12].position,[3.,2.,0.]);}
                                 if collection_fixture {assert_eq!(model.mesh.primitives[5].name,"collection_52_geoset_801_0");assert_eq!(model.mesh.vertices[12].position,[0.,0.,0.]);assert_eq!(model.mesh.vertices[12].weights,[128,127,0,0]);assert_eq!(model.mesh.vertices[12].joints,[1,0,0,0]);assert_eq!(model.mesh.primitives[5].materials[0].texture_ids,[47]);}}view.export_model(ModelFormat::Stl,Some(path.clone()),_cx);}
+                                4 if held_fixture=>{assert_eq!(std::fs::read(path.join("file_42.stl")).unwrap().len(),334);assert_eq!(view.npc_slot_displays,std::collections::BTreeMap::from([(0,18),(100,19),(101,20)]));assert_eq!(view.npc_slot_enabled,BTreeSet::from([0,100,101]));view.toggle_npc_slot(0,_cx);}
+                                5 if held_fixture=>{let model=view.inspected.as_ref().unwrap().model.as_ref().unwrap();assert_eq!(view.npc_slot_enabled,BTreeSet::from([100,101]));assert_eq!(model.mesh.primitives.len(),5);assert_eq!(model.mesh.vertices.len(),12);assert!(model.hidden.is_empty());assert!(model.mesh.primitives.iter().all(|p|!p.name.starts_with("attachment_45_")));view.toggle_npc_slot(100,_cx);}
+                                6 if held_fixture=>{let model=view.inspected.as_ref().unwrap().model.as_ref().unwrap();assert_eq!(view.npc_slot_enabled,BTreeSet::from([101]));assert_eq!(model.mesh.primitives.len(),4);assert_eq!(model.mesh.vertices.len(),9);assert!(model.mesh.primitives.iter().all(|p|!p.name.starts_with("attachment_48_")));view.toggle_npc_slot(101,_cx);}
+                                7 if held_fixture=>{let asset=view.inspected.as_ref().unwrap();assert!(!view.npc_equipment_applied);assert!(view.npc_slot_enabled.is_empty());assert_eq!(view.npc_slot_displays.len(),3);assert_eq!(asset.model.as_ref().unwrap().mesh.primitives.len(),2);assert!(asset.npc_base.is_none());assert!(asset.ribbon.iter().all(|(id,_)|*id!=47));view.toggle_npc_slot(100,_cx);}
+                                8 if held_fixture=>{let model=view.inspected.as_ref().unwrap().model.as_ref().unwrap();assert_eq!(view.npc_slot_enabled,BTreeSet::from([100]));assert_eq!(model.mesh.primitives.len(),3);assert_eq!(model.mesh.vertices.len(),6);assert!(model.mesh.primitives[2].name.starts_with("attachment_48_"));view.export_model(ModelFormat::Obj,Some(path.clone()),_cx);}
+                                9 if held_fixture=>{assert!(path.join("file_42.obj").is_file());assert!(std::fs::read_to_string(path.join("file_42.mtl")).unwrap().contains("map_Kd texture_47.png"));view.toggle_npc_equipment(_cx);}
+                                10 if held_fixture=>{let asset=view.inspected.as_ref().unwrap();assert!(!view.npc_equipment_applied);assert!(view.npc_slot_enabled.is_empty());assert_eq!(asset.model.as_ref().unwrap().mesh.primitives.len(),2);assert!(asset.npc_base.is_none());println!("NPC SLOT CHECKLIST SMOKE PASS: actual slot display entries, independent head and held model toggles, no duplicate geometry, OBJ and reset");}
                                 4=>{assert_eq!(std::fs::read(path.join("file_42.stl")).unwrap().len(),if collection_fixture || held_fixture {334} else if shoulder_fixture {284} else if attachment_fixture {184} else {134});view.toggle_npc_equipment(_cx);}
                                 6 if npc_appearance_fixture=>{let asset=view.inspected.as_ref().unwrap();let key=asset.generated_textures.keys().next().unwrap();assert!(std::fs::read_to_string(path.join("file_42.mtl")).unwrap().contains(&format!("map_Kd texture_{key}.png")));assert_eq!(image::open(path.join(format!("texture_{key}.png"))).unwrap().into_rgba8().as_raw(),&[10,20,30,255,40,50,60,255]);if helmet_fixture {println!("NPC HELMET VISIBILITY SMOKE PASS: exact female/race helmet rules hide hair and preserve other groups and fixed reset");}println!("NPC FIXED APPEARANCE SMOKE PASS: actual race/sex body, saved geoset choice, HD baked texture, equipment reset and OBJ PNG");}
                                 _=>{assert!(!view.npc_equipment_applied);let asset=view.inspected.as_ref().unwrap();let model=asset.model.as_ref().unwrap();if npc_appearance_fixture {assert_eq!(*model.hidden,BTreeSet::from([1]));assert_eq!(asset.generated_textures.len(),1);}else{assert!(model.hidden.is_empty());}assert_eq!(model.mesh.primitives.len(),if helmet_fixture {3} else {2});assert!(asset.npc_base.is_none());assert!(asset.ribbon.iter().all(|(id,_)|*id!=47));if held_fixture {println!("NPC HELD ITEM SMOKE PASS: concrete creature AlwaysItem array, default appearance and original hand/shield attachment geometry");}
@@ -3367,7 +3380,7 @@ fn verify_source(
                                 if attachment_fixture {println!("NPC ATTACHMENT SMOKE PASS: actual equipment DB2, bind coordinates, weights, replaceable texture, STL and reset");}println!("NPC EQUIPMENT SMOKE PASS: display slots, selected geoset, filtered STL and reset");if npc_appearance_fixture {view.export_model(ModelFormat::Obj,Some(path.clone()),_cx);}}
                             }
                             catalog_step+=1;
-                            if catalog_step<=if npc_appearance_fixture {6} else {5}{return false;}
+                            if catalog_step<=if held_fixture {10} else if npc_appearance_fixture {6} else {5}{return false;}
                         } else if itemset_fixture {
                             match catalog_step {
                                 0=>{view.load_catalog(CatalogKind::ItemSets,false,_cx);}
