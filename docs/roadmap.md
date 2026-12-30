@@ -9,8 +9,8 @@
 | M2 | 资源读取与列表 | 本地 CASC build/root/encoding/index/BLTE 与 listfile；远程 CDN 和缓存逐项接入；同一 FDID 原始 SHA-256 对照，进度/取消/错误可用 | 基础完成（合成本地/CDN/加密端到端通过；真实客户端 SHA-256 对照待样本） |
 | M3 | BLP/原始/纹理导出闭环 | 搜索 → 预览 → PNG/RAW；像素对照、覆盖/共享/失败机制检查 | 基础完成（合成像素/字节和批量重试通过；真实样本及部分旧选项待补） |
 | M4 | 模型解析及导出 | M2/WMO mesh、贴图、几何、骨骼/动画分任务；OBJ/glTF/GLB/STL；实际 Blender/UE 导入、基本模型预览 | 基础完成（网格、骨骼、动画、四格式合成闭环通过；完整材质/真实导入待补） |
-| M5 | 地图与场景 | WDT/ADT、地形/遮罩/高度图、摆放 CSV、液体等；相邻瓦片和旋转验证；地图预览基本可用 | 进行中 |
-| M6 | 剩余功能与旧版本 | MPQ/legacy 模型、角色/NPC/物品/装饰、DB2、音视频/字体/文本/安装清单等全矩阵；已知不等价差异明确列出 | 未开始 |
+| M5 | 地图与场景 | WDT/ADT、地形/遮罩/高度图、摆放 CSV、液体等；相邻瓦片和旋转验证；地图预览基本可用 | 基础完成（合成地图端到端通过；真实客户端及导入等价待测） |
+| M6 | 剩余功能与旧版本 | MPQ/legacy 模型、角色/NPC/物品/装饰、DB2、音视频/字体/文本/安装清单等全矩阵；已知不等价差异明确列出 | 进行中 |
 | M7 | 打包与迁移 | Windows 可安装/可移植软件、配置导入、发布说明及许可；旧功能清单逐项通过，关键性能基线对比；回滚方案 | 未开始 |
 
 ## M1 开工清单（下一步）
@@ -63,3 +63,7 @@ M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立
 
 - WDT MAIN/MAID、ADT MCNK 高度/法线/洞位、地形网格、8/16 位灰度及 FloatRGBA 高度图；相邻非对称地块共享范围和边缘像素验证通过。
 - TEX0 MDID/MHID、MCAL 4/8 位及 RLE alpha、CPU diffuse atlas；验证 chunk slot 1、alpha 0/128/255 和透明空块。MH2O 液体层及 MDDF/MODF/MWDS 摆放解析、分号 CSV 与旧 Blender 导入合同验证通过。39 项 workspace 测试和 Clippy 通过；仍待 GPUI 地图选择、批量导出和实客户端/导入验证。
+
+
+- GPUI WDT 地图总览、分页地块选择、多选、ADT 预览及返回；批量 Height8/16/FloatRGBA PNG + 统一范围 sidecar，场景 OBJ/MTL、TEX0 atlas、MH2O JSON、已导出 child model 的分号 CSV，单文件原子写入和可取消。实际 GPUI --smoke-map 使用 8 个合成 CASC 资源通过，验证 1024×1024 相邻高度图全部边缘像素、旋转/缩放和场景产物。39 项 workspace 测试、check、Clippy 通过。
+- M5 基础完成；旧命名 ADT/WDT 的路径解析、WMO doodad set 实际子模型与名称、OBJ1/LOD、GPU 高度混合 shader、地图非 1024 可配置分辨率及真实 Blender/UE 导入仍列为等价缺口，不删除 JS。自动进入 M6。

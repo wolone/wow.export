@@ -1,4 +1,6 @@
 mod assets;
+mod map_export;
+mod map_ui;
 mod model_export;
 mod model_preview;
 mod pose;
@@ -80,6 +82,8 @@ struct SourceView {
     animation_playing: bool,
     animation_task: Option<gpui::Task<()>>,
     overwrite: bool,
+    map_page: usize,
+    map_selected: BTreeSet<u32>,
 }
 
 impl SourceView {
@@ -116,6 +120,8 @@ impl SourceView {
             animation_playing: false,
             animation_task: None,
             overwrite: false,
+            map_page: 0,
+            map_selected: BTreeSet::new(),
         }
     }
 
@@ -397,6 +403,15 @@ impl SourceView {
     }
 
     fn inspect_resource(&mut self, id: u32, cx: &mut Context<Self>) {
+        self.inspect_map_tile(id, None, cx);
+    }
+
+    fn inspect_map_tile(
+        &mut self,
+        id: u32,
+        tile: Option<map_export::MapTile>,
+        cx: &mut Context<Self>,
+    ) {
         if self.loading {
             return;
         }
@@ -413,7 +428,11 @@ impl SourceView {
             let result = cx
                 .background_spawn(async move {
                     build.read_file(id, locale, &token).map(|bytes| {
-                        Asset::inspect(id, bytes, |child| build.read_file(child, locale, &token))
+                        let mut asset = Asset::inspect(id, bytes, |child| {
+                            build.read_file(child, locale, &token)
+                        });
+                        asset.map_tile = tile;
+                        asset
                     })
                 })
                 .await;
@@ -435,7 +454,12 @@ impl SourceView {
 
     fn clear_inspection(&mut self) {
         self.stop_animation();
+        self.map_page = 0;
+        self.map_selected.clear();
         if let Some(asset) = self.inspected.take() {
+            if let Some((_, image)) = asset.map {
+                self.retired_images.push(image);
+            }
             if let Some(texture) = asset.texture {
                 self.retired_images.push(texture.image);
             }
@@ -1702,7 +1726,11 @@ impl SourceView {
             )
             .child(self.batch_panel(cx))
             .when_some(self.inspected.as_ref(), |panel, asset| {
-                panel.child(self.asset_panel(asset, cx))
+                panel
+                    .child(self.asset_panel(asset, cx))
+                    .when(asset.map.is_some() || asset.terrain.is_some(), |panel| {
+                        panel.child(self.map_controls(asset, cx))
+                    })
             })
             .child(
                 div()
@@ -2034,6 +2062,7 @@ fn verify_source(
     verify_texture: bool,
     verify_animation: bool,
     model_output: Option<PathBuf>,
+    map_output: Option<PathBuf>,
 ) {
     cx.spawn_in(window, async move |this, cx| {
         let mut started_build = false;
@@ -2043,9 +2072,10 @@ fn verify_source(
         let mut attempted_search = false;
         let mut texture_step = 0;
         let mut model_step = 0;
+        let mut map_step = 0;
         let mut animation_step=0;
         let output = verify_texture.then(|| tempfile::tempdir().expect("smoke output directory"));
-        for _ in 0..30 {
+        for _ in 0..if map_output.is_some() {120} else {30} {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(1))
                 .await;
@@ -2169,6 +2199,48 @@ fn verify_source(
                         texture_step += 1;
                         if texture_step <= 7 { return false; }
                     }
+                    if let Some(path) = map_output.as_ref() {
+                        use wow_export_core::terrain::HeightFormat;
+                        use map_export::{MapExport,MapTile};
+                        let asset=view.inspected.as_ref().expect("map asset");
+                        match map_step {
+                            0 => {
+                                let (wdt,_)=asset.map.as_ref().expect("WDT preview");
+                                assert_eq!(wdt.tiles.len(),2);
+                                view.map_selected.extend(wdt.tiles.iter().map(|t|t.root_adt));
+                                view.export_map(MapExport::Height(HeightFormat::Gray16),Some(path.clone()),_cx);
+                            }
+                            1 => {
+                                let left=image::open(path.join("adt_2_3_height16.png")).unwrap().to_luma16();
+                                let right=image::open(path.join("adt_2_4_height16.png")).unwrap().to_luma16();
+                                assert_eq!(left.dimensions(),(1024,1024));
+                                for y in 0..1024 {assert_eq!(left.get_pixel(1023,y),right.get_pixel(0,y));}
+                                let (wdt,_)=asset.map.as_ref().unwrap();
+                                let entry=MapTile{map_id:asset.id,tile:wdt.tiles[0],flags:wdt.flags};
+                                view.inspect_map_tile(entry.tile.root_adt,Some(entry),_cx);
+                            }
+                            2 => {
+                                assert_eq!(asset.terrain.as_ref().unwrap().chunk_count(),256);
+                                assert!(asset.model.is_some());
+                                view.change_model(45,1.25,_cx);
+                            }
+                            3 => view.export_map(MapExport::Scene,Some(path.clone()),_cx),
+                            _ => {
+                                let dir=path.join("adt_2_3");
+                                assert!(dir.join("adt_2_3.obj").is_file());
+                                assert!(dir.join("adt_2_3_LiquidInformation.json").is_file());
+                                assert!(dir.join("adt_2_3_ModelPlacementInformation.csv").is_file());
+                                assert!(dir.join("models/file_48.obj").is_file());
+                                let atlas=image::open(dir.join("tex_adt_2_3.png")).unwrap().to_rgba8();
+                                assert_eq!(atlas.dimensions(),(1024,1024));
+                                assert_eq!(atlas.get_pixel(66,1).0,[230,20,10,255]);
+                                assert!(view.export_status.as_deref().unwrap().contains("Missing textures/placements: 0"));
+                                println!("MAP SMOKE PASS: WDT overview, adjacent heightmap seams, ADT preview, OBJ, atlas, CSV and liquid JSON");
+                            }
+                        }
+                        map_step+=1;
+                        if map_step<=4 {return false;}
+                    }
                     if let Some(path) = model_output.as_ref() {
                         let asset = view.inspected.as_ref().expect("inspected model");
                         let model = asset.model.as_ref().expect("decoded model preview");
@@ -2280,7 +2352,9 @@ fn main() {
     let texture_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-texture"));
     let model_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-model"));
     let animation_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-animation"));
-    let build_smoke = animation_smoke
+    let map_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-map"));
+    let build_smoke = map_smoke
+        || animation_smoke
         || model_smoke
         || texture_smoke
         || first.as_deref() == Some(std::ffi::OsStr::new("--smoke-build"));
@@ -2291,6 +2365,15 @@ fn main() {
     } else {
         None
     };
+    let map_output = if map_smoke {
+        args.next().map(PathBuf::from)
+    } else {
+        None
+    };
+    if map_smoke && map_output.as_ref().is_none_or(|path| !path.is_dir()) {
+        eprintln!("Usage: wow-export-app --smoke-map <installation> <output-dir>");
+        std::process::exit(2);
+    }
     if model_smoke && model_output.as_ref().is_none_or(|path| !path.is_dir()) {
         eprintln!("Usage: wow-export-app --smoke-model <installation> <existing-empty-output-dir>");
         std::process::exit(2);
@@ -2331,6 +2414,7 @@ fn main() {
                                 texture_smoke,
                                 animation_smoke,
                                 model_output,
+                                map_output,
                             );
                         }
                         view

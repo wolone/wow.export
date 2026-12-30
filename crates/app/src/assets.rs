@@ -17,6 +17,9 @@ pub struct Asset {
     pub bytes: Arc<Vec<u8>>,
     pub texture: Option<Texture>,
     pub model: Option<ModelPreview>,
+    pub map: Option<(wow_export_core::terrain::Wdt, Arc<RenderImage>)>,
+    pub terrain: Option<Arc<wow_export_core::terrain::Terrain>>,
+    pub map_tile: Option<crate::map_export::MapTile>,
     pub preview_error: Option<String>,
 }
 
@@ -30,7 +33,37 @@ impl Asset {
         } else {
             (None, None)
         };
-        let (model, model_error) = if bytes.starts_with(b"MD21") || bytes.starts_with(b"REVM") {
+        let v18 = bytes.starts_with(b"REVM") && bytes.get(8..12) == Some(&18u32.to_le_bytes());
+        let mut map = None;
+        let mut terrain = None;
+        let (model, model_error) = if v18 {
+            match wow_export_core::terrain::Wdt::parse(&bytes) {
+                Ok(wdt) => {
+                    let mut image =
+                        image::RgbaImage::from_pixel(64, 64, image::Rgba([32, 24, 20, 255]));
+                    for tile in &wdt.tiles {
+                        image.put_pixel(
+                            tile.y.into(),
+                            tile.x.into(),
+                            image::Rgba([122, 196, 93, 255]),
+                        );
+                    }
+                    map = Some((wdt, Arc::new(RenderImage::new([Frame::new(image)]))));
+                    (None, None)
+                }
+                Err(_) => match wow_export_core::terrain::Terrain::parse(&bytes) {
+                    Ok(adt) => {
+                        let result = adt.mesh(true);
+                        terrain = Some(Arc::new(adt));
+                        match result {
+                            Ok(mesh) => (Some(ModelPreview::new(Arc::new(mesh), 0, 1.)), None),
+                            Err(error) => (None, Some(error.to_string())),
+                        }
+                    }
+                    Err(error) => (None, Some(error.to_string())),
+                },
+            }
+        } else if bytes.starts_with(b"MD21") || bytes.starts_with(b"REVM") {
             match ModelPreview::load(&bytes, read) {
                 Ok(model) => (Some(model), None),
                 Err(error) => (None, Some(error.to_string())),
@@ -43,6 +76,9 @@ impl Asset {
             bytes: Arc::new(bytes),
             texture,
             model,
+            map,
+            terrain,
+            map_tile: None,
             preview_error: preview_error.or(model_error),
         }
     }

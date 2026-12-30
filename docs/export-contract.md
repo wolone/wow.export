@@ -45,3 +45,9 @@ M2、WMO、game object 的旋转表示不能仅凭列名假定为同一坐标约
 ## 4. 任务与文件安全
 
 保留 overwriteFiles、enableSharedChildren、地图 WMO/M2/集合/植被/液体/game object/洞等开关语义。路径规范化，防御绝对路径、..、Windows 保留名、大小写碰撞、非法字符及符号链接逃逸。配置决定是否替换已有文件；使用同目录临时文件、原子替换及失败清理。记录逐文件的成功、失败、跳过和取消；可重复执行，无重复对象导出；部分失败不得报告全成功。元数据如需修改必须加 schema version，并维护旧版消费者。
+
+### M5 地图基础实现的磁盘合同
+
+- 摆放 CSV 使用分号 **;** 分隔（表头顺序保持旧实现），字段内出现分号、双引号或换行时双引号包裹并重复双引号；WMO set index/name 列内部使用逗号。仅写已成功导出的相对模型路径；暂未解析 WMO set 名称/实际 doodad 内容，已知缺口。
+- adt_x_y_height8.png、adt_x_y_height16.png、adt_x_y_height_float.png 每次批量共用高度范围，配套 JSON 记录 min/max/resolution/orientation，1024 分辨率；FloatRGBA 每像素为 little-endian f32 字节。CPU diffuse atlas 保持 TEX0 的 chunk 顺序，非 GPU shader baking。场景各文件原子提交；取消可能保留已完成的独立文件。
+- --smoke-map <installation> <existing-empty-output-dir> 已用合成 CASC 验证 WDT 选择、共享范围相邻地块边缘、ADT 网格预览、OBJ/MTL/PNG/CSV/液体 JSON；真实 Blender/UE 导入和真实客户端差异未验证。
