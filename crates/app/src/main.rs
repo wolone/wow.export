@@ -1,4 +1,5 @@
 mod assets;
+mod data_ui;
 mod map_export;
 mod map_ui;
 mod model_export;
@@ -30,6 +31,7 @@ use wow_export_storage::{
     build::LocalBuild,
     listfile::{Listfile, filter_ids},
     local::parse_key,
+    mpq::MpqInstall,
     tact::TactKeys,
 };
 
@@ -157,10 +159,22 @@ impl SourceView {
             let result = match picked {
                 Ok(Some(path)) => {
                     let selected = path.clone();
-                    cx.background_spawn(async move { read_build_info(&path) })
-                        .await
-                        .map(|builds| Some((selected, builds)))
-                        .map_err(|error| error.to_string())
+                    cx.background_spawn(async move {
+                        if path.join(".build.info").is_file() {
+                            read_build_info(&path)
+                        } else {
+                            wow_export_storage::mpq::discover(&path)?;
+                            Ok(vec![BuildInfo {
+                                product: "legacy-mpq".into(),
+                                version: "Legacy MPQ (version unverified)".into(),
+                                build_key: None,
+                                cdn_key: None,
+                            }])
+                        }
+                    })
+                    .await
+                    .map(|builds| Some((selected, builds)))
+                    .map_err(|error| error.to_string())
                 }
                 Ok(None) => Ok(None),
                 Err(error) => Err(error),
@@ -249,15 +263,18 @@ impl SourceView {
         let Some(path) = self.installation.clone() else {
             return;
         };
-        let Some(key) = self
-            .builds
-            .get(index)
-            .and_then(|build| build.build_key.clone())
-        else {
+        let Some(info) = self.builds.get(index) else {
+            return;
+        };
+        let legacy = info.product == "legacy-mpq";
+        let key = info.build_key.clone();
+        if !legacy && key.is_none() {
             self.error = Some("Selected build has no Build Key in .build.info".into());
             cx.notify();
             return;
-        };
+        }
+        let token = Arc::new(AtomicBool::new(false));
+        self.cancel_token = Some(token.clone());
         self.loading = true;
         self.error = None;
         let locale = self.locale;
@@ -266,22 +283,39 @@ impl SourceView {
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    let key = parse_key(&key)?;
-                    let build = ActiveBuild::Local(Arc::new(LocalBuild::open_with_keys(
-                        &path,
-                        key,
-                        4_000_000,
-                        256 * 1024 * 1024,
-                        keys,
-                    )?));
+                    let (build, listfile) = if legacy {
+                        let mpq = MpqInstall::open(&path, &token)?;
+                        let listfile = Arc::new(Listfile::from_names(mpq.names()));
+                        (
+                            ActiveBuild::Mpq(Arc::new(std::sync::Mutex::new(mpq))),
+                            Some(listfile),
+                        )
+                    } else {
+                        let key = parse_key(
+                            key.as_deref()
+                                .ok_or_else(|| std::io::Error::other("missing build key"))?,
+                        )?;
+                        (
+                            ActiveBuild::Local(Arc::new(LocalBuild::open_with_keys(
+                                &path,
+                                key,
+                                4_000_000,
+                                256 * 1024 * 1024,
+                                keys,
+                            )?)),
+                            None,
+                        )
+                    };
                     let ids = build.file_ids(locale)?;
-                    Ok::<_, std::io::Error>((build, ids))
+                    Ok::<_, std::io::Error>((build, ids, listfile))
                 })
                 .await;
             this.update(cx, |view, cx| {
                 view.loading = false;
+                view.cancel_token = None;
                 match result {
-                    Ok((build, ids)) => {
+                    Ok((build, ids, listfile)) => {
+                        view.listfile = listfile;
                         view.active_build = Some(build);
                         view.resource_ids = Arc::new(ids);
                         view.clear_filter();
@@ -429,7 +463,13 @@ impl SourceView {
                 .background_spawn(async move {
                     build.read_file(id, locale, &token).map(|bytes| {
                         let mut asset = Asset::inspect(id, bytes, |child| {
-                            build.read_file(child, locale, &token)
+                            if matches!(build, ActiveBuild::Mpq(_)) {
+                                Err(std::io::Error::other(
+                                    "Legacy name-based model dependencies not yet supported",
+                                ))
+                            } else {
+                                build.read_file(child, locale, &token)
+                            }
                         });
                         asset.map_tile = tile;
                         asset
@@ -973,10 +1013,11 @@ impl SourceView {
             .texture
             .as_ref()
             .map_or((0, 15), |texture| (texture.level, texture.mask));
-        if format != ExportFormat::Raw && asset.texture.is_none() {
+        if matches!(format, ExportFormat::Png | ExportFormat::Webp) && asset.texture.is_none() {
             return;
         }
         let bytes = asset.bytes.clone();
+        let schema = asset.schema.clone();
         let name = self.listfile.as_ref().and_then(|list| list.name(asset.id));
         let suggested = format.filename(asset.id, name);
         let options = ExportOptions {
@@ -1011,7 +1052,21 @@ impl SourceView {
             let result = match picked {
                 Ok(Some(path)) => {
                     cx.background_spawn(async move {
-                        assets::export(&path, &bytes, options, &token)
+                        let result = if format == ExportFormat::Csv
+                            && let Some(schema) = schema
+                        {
+                            assets::write_atomic(&path, options.overwrite, &token, |file| {
+                                let mut writer = std::io::BufWriter::new(file);
+                                schema.write_dbc_csv(
+                                    &wow_export_core::table_data::Dbc::parse(&bytes)?,
+                                    &mut writer,
+                                )?;
+                                std::io::Write::flush(&mut writer)
+                            })
+                        } else {
+                            assets::export(&path, &bytes, options, &token)
+                        };
+                        result
                             .map(|()| Some(path))
                             .map_err(|error| error.to_string())
                     })
@@ -1274,6 +1329,11 @@ impl SourceView {
     }
 
     fn load_listfile(&mut self, path: Option<PathBuf>, binary: bool, cx: &mut Context<Self>) {
+        if matches!(self.active_build, Some(ActiveBuild::Mpq(_))) {
+            self.error = Some("MPQ uses its own named file catalog".into());
+            cx.notify();
+            return;
+        }
         if self.loading {
             return;
         }
@@ -1447,7 +1507,12 @@ impl SourceView {
                     .flex_col()
                     .gap_1()
                     .child(div().text_sm().text_color(rgb(0x7dc9a2)).child(format!(
-                        "Verified FileDataID {} - {} decoded bytes",
+                        "{} {} - {} decoded bytes",
+                        if matches!(self.active_build, Some(ActiveBuild::Mpq(_))) {
+                            "MPQ catalog index"
+                        } else {
+                            "Verified FileDataID"
+                        },
                         asset.id,
                         asset.bytes.len()
                     )))
@@ -1465,6 +1530,49 @@ impl SourceView {
                             .flex_wrap()
                             .gap_2()
                             .child(button("export-raw", "Export RAW", ExportFormat::Raw, cx))
+                            .when(asset.bytes.starts_with(b"WDBC"), |row| {
+                                row.child(
+                                    div()
+                                        .id("import-dbd")
+                                        .role(Role::Button)
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_md()
+                                        .bg(rgb(0x315e86))
+                                        .cursor_pointer()
+                                        .child("Import DBD")
+                                        .on_click(
+                                            cx.listener(|view, _, _, cx| view.import_dbd(None, cx)),
+                                        ),
+                                )
+                            })
+                            .when(asset.data.as_ref().is_some_and(|data| data.csv), |row| {
+                                row.child(button("export-csv", "CSV", ExportFormat::Csv, cx))
+                            })
+                            .when(asset.data.as_ref().is_some_and(|data| data.text), |row| {
+                                row.child(
+                                    div()
+                                        .id("copy-text")
+                                        .role(Role::Button)
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_md()
+                                        .bg(rgb(0x315e86))
+                                        .cursor_pointer()
+                                        .child("Copy text")
+                                        .on_click(cx.listener(|view, _, _, cx| {
+                                            if let Some(asset) = view.inspected.as_ref()
+                                                && let Ok(text) = std::str::from_utf8(&asset.bytes)
+                                            {
+                                                cx.write_to_clipboard(
+                                                    gpui::ClipboardItem::new_string(
+                                                        text.to_string(),
+                                                    ),
+                                                );
+                                            }
+                                        })),
+                                )
+                            })
                             .when(asset.texture.is_some(), |row| {
                                 row.child(button("export-png", "PNG", ExportFormat::Png, cx))
                                     .child(button(
@@ -1475,6 +1583,15 @@ impl SourceView {
                                     ))
                             }),
                     )
+                    .when_some(asset.data.as_ref(), |panel, data| {
+                        panel.child(
+                            div()
+                                .text_sm()
+                                .max_h(px(180.))
+                                .overflow_hidden()
+                                .child(data.content.clone()),
+                        )
+                    })
                     .when_some(asset.model.as_ref(), |panel, model| {
                         panel.child(self.model_controls(model, cx))
                     })
@@ -1586,9 +1703,14 @@ impl SourceView {
                             .child("Back to sources"),
                     )
                     .child(format!(
-                        "{} / {} FileDataIDs",
+                        "{} / {} {}",
                         self.display_ids().len(),
-                        self.resource_ids.len()
+                        self.resource_ids.len(),
+                        if matches!(self.active_build, Some(ActiveBuild::Mpq(_))) {
+                            "MPQ files"
+                        } else {
+                            "FileDataIDs"
+                        }
                     )),
             )
             .child(
@@ -2073,6 +2195,7 @@ fn verify_source(
         let mut texture_step = 0;
         let mut model_step = 0;
         let mut map_step = 0;
+        let mut mpq_step=0;
         let mut animation_step=0;
         let output = verify_texture.then(|| tempfile::tempdir().expect("smoke output directory"));
         for _ in 0..if map_output.is_some() {120} else {30} {
@@ -2133,7 +2256,8 @@ fn verify_source(
                         view.apply_filter(_cx);
                         return false;
                     }
-                    if attempted_search && view.display_ids() != [42] {
+                    let is_mpq=matches!(view.active_build,Some(ActiveBuild::Mpq(_)));
+                    if attempted_search && !is_mpq && view.display_ids() != [42] {
                         eprintln!(
                             "BUILD SMOKE FAIL: listfile filter did not resolve synthetic asset"
                         );
@@ -2241,7 +2365,48 @@ fn verify_source(
                         map_step+=1;
                         if map_step<=4 {return false;}
                     }
-                    if let Some(path) = model_output.as_ref() {
+                    if is_mpq && let Some(path)=model_output.as_ref(){
+                        let asset=view.inspected.as_ref().unwrap();
+                        match mpq_step {
+                            0=>{
+                                assert_eq!(asset.bytes.as_slice(),b"synthetic patch text");
+                                assert!(asset.data.as_ref().unwrap().text);
+                                view.export_asset(ExportFormat::Raw,Some(path.join("asset.txt")),_cx);
+                            }
+                            1=>{
+                                assert_eq!(std::fs::read(path.join("asset.txt")).unwrap(),b"synthetic patch text");
+                                view.inspect_resource(2,_cx);
+                            }
+                            2=>{
+                                assert!(asset.data.as_ref().unwrap().csv);
+                                view.export_asset(ExportFormat::Csv,Some(path.join("data.csv")),_cx);
+                            }
+                            3=>{
+                                assert_eq!(std::fs::read_to_string(path.join("data.csv")).unwrap(),"Raw_0;Raw_1\n1;2\n");
+                                let dbd=view.installation.as_ref().unwrap().join("data.dbd");
+                                view.import_dbd(Some(dbd),_cx);
+                            }
+                            4=>{
+                                assert!(asset.schema.is_some());
+                                view.export_asset(ExportFormat::Csv,Some(path.join("typed.csv")),_cx);
+                            }
+                            5=>{
+                                assert_eq!(std::fs::read_to_string(path.join("typed.csv")).unwrap(),"First;Second\n1;2\n");
+                                view.inspect_resource(3,_cx);
+                            }
+                            6=>{
+                                assert!(asset.data.as_ref().unwrap().csv);
+                                view.export_asset(ExportFormat::Csv,Some(path.join("install.csv")),_cx);
+                            }
+                            _=>{
+                                assert!(std::fs::read_to_string(path.join("install.csv")).unwrap().contains("synthetic/file"));
+                                println!("MPQ SMOKE PASS: archive precedence, named search, text and RAW, WDBC and install manifest CSV");
+                            }
+                        }
+                        mpq_step+=1;
+                        if mpq_step<=7{return false;}
+                    }
+                    if !is_mpq && let Some(path) = model_output.as_ref() {
                         let asset = view.inspected.as_ref().expect("inspected model");
                         let model = asset.model.as_ref().expect("decoded model preview");
                         match model_step {
@@ -2352,15 +2517,17 @@ fn main() {
     let texture_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-texture"));
     let model_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-model"));
     let animation_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-animation"));
+    let mpq_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-mpq"));
     let map_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-map"));
-    let build_smoke = map_smoke
+    let build_smoke = mpq_smoke
+        || map_smoke
         || animation_smoke
         || model_smoke
         || texture_smoke
         || first.as_deref() == Some(std::ffi::OsStr::new("--smoke-build"));
     let smoke = build_smoke || first.as_deref() == Some(std::ffi::OsStr::new("--smoke-source"));
     let installation = if smoke { args.next() } else { first }.map(PathBuf::from);
-    let model_output = if model_smoke {
+    let model_output = if model_smoke || mpq_smoke {
         args.next().map(PathBuf::from)
     } else {
         None
@@ -2374,7 +2541,7 @@ fn main() {
         eprintln!("Usage: wow-export-app --smoke-map <installation> <output-dir>");
         std::process::exit(2);
     }
-    if model_smoke && model_output.as_ref().is_none_or(|path| !path.is_dir()) {
+    if (model_smoke || mpq_smoke) && model_output.as_ref().is_none_or(|path| !path.is_dir()) {
         eprintln!("Usage: wow-export-app --smoke-model <installation> <existing-empty-output-dir>");
         std::process::exit(2);
     }

@@ -1,9 +1,12 @@
 //! UI-independent World of Warcraft metadata and resource formats.
 
 pub mod blp;
+pub mod dbd;
 pub mod mesh_export;
 pub mod model;
+pub mod table_data;
 pub mod terrain;
+pub mod wdc;
 
 use std::fs::File;
 use std::io::{self, Read};

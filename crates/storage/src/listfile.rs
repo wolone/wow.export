@@ -12,6 +12,16 @@ pub struct Listfile {
 }
 
 impl Listfile {
+    /// Names from a bounded MPQ catalog; indices are not game FileDataIDs.
+    pub fn from_names<'a>(names: impl IntoIterator<Item = (u32, &'a str)>) -> Self {
+        Self {
+            names: names
+                .into_iter()
+                .map(|(id, name)| (id, normalize(name)))
+                .collect(),
+            skipped: 0,
+        }
+    }
     /// Read bounded UTF-8 text from a user-selected listfile.
     pub fn read(path: &Path, max_bytes: usize, max_entries: usize) -> io::Result<Self> {
         if path.is_dir() {

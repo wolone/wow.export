@@ -3,6 +3,7 @@
 pub mod build;
 pub mod listfile;
 pub mod local;
+pub mod mpq;
 pub mod remote;
 pub mod tables;
 pub mod tact;

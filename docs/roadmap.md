@@ -67,3 +67,9 @@ M0 仅包含文档和 Git 分支设置。M1 已新增 Rust 业务代码和独立
 
 - GPUI WDT 地图总览、分页地块选择、多选、ADT 预览及返回；批量 Height8/16/FloatRGBA PNG + 统一范围 sidecar，场景 OBJ/MTL、TEX0 atlas、MH2O JSON、已导出 child model 的分号 CSV，单文件原子写入和可取消。实际 GPUI --smoke-map 使用 8 个合成 CASC 资源通过，验证 1024×1024 相邻高度图全部边缘像素、旋转/缩放和场景产物。39 项 workspace 测试、check、Clippy 通过。
 - M5 基础完成；旧命名 ADT/WDT 的路径解析、WMO doodad set 实际子模型与名称、OBJ1/LOD、GPU 高度混合 shader、地图非 1024 可配置分辨率及真实 Blender/UE 导入仍列为等价缺口，不删除 JS。自动进入 M6。
+
+## M6 当前进展
+
+- MPQ 本地目录扫描、命名 listfile、确定性按归档名覆盖和删除标记处理；使用 wow-mpq 0.7.0 固定版本、禁用可选功能（MIT / Apache-2.0），避免自写多种压缩/加密。通过 GPUI 安装目录 fallback 接入，MPQ catalog index 与 CASC FDID 明确区分，支持已有 RAW/BLP2 导出；二进制差分 patch 及未命名资源、老模型路径引用仍待迁移。
+- WDBC 有界记录、字符串表与 raw CSV；本地 DBD 按 build/layout 匹配、字段宽度/符号/数组/字符串及 typed DBC CSV。WDC2–5 普通固定记录的 6 种存储编码、外部/内联 ID、copy row 原始数值 CSV 和预览，显式跳过加密 section，未完成 sparse、typed WDC/关系字段与游戏数据等价。
+- IN 安装清单文件/标签 bitmask、CSV；有效 UTF-8 文本有界预览/复制及 RAW 导出。44 项 workspace 测试、Clippy、fmt/check 通过，真实 GPUI --smoke-mpq 使用两份合成归档通过覆盖、路径筛选、文本 RAW、DBC raw+DBD typed CSV、IN manifest CSV。仍须继续 legacy 模型、角色/NPC/物品、其他资源；真实客户端数据待测。

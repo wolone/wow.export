@@ -43,3 +43,7 @@
 | 导出取消 | 从点击到停止的延迟、残留文件 |
 
 M1-M2 实测旧版基准后设定目标，不虚构提升百分比；新旧差异须同时报告正确性和资源占用。发布门槛：关键功能无已知数据丢失、冻结/崩溃或高优先级兼容回归；所有适用检查通过，无法测试的平台明确标注。
+
+### M6 合成 MPQ GUI 验收
+
+在项目目录运行 cargo run -p wow-export-storage --example smoke_mpq_fixture --offline --locked -- target/smoke-mpq-new （目录须不存在），创建完全合成的 base/patch 两份 MPQ 与本地 DBD。cargo build -p wow-export-app --offline --locked 后创建空输出目录 target/smoke-mpq-new-output，运行 target/debug/wow-export-app.exe --smoke-mpq target/smoke-mpq-new target/smoke-mpq-new-output；预期 MPQ SMOKE PASS、BUILD SMOKE PASS，输出 asset.txt、data.csv、typed.csv、install.csv。验证命名查找、覆盖优先级、文本、原始与 typed DBC CSV、安装清单，不含真实游戏资产。

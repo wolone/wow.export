@@ -9,6 +9,7 @@ use std::{
 };
 use wow_export_storage::{
     build::LocalBuild,
+    mpq::MpqInstall,
     remote::{CdnCache, RemoteBuild, RemoteSelection},
     tact::TactKeys,
 };
@@ -32,6 +33,7 @@ pub const PRODUCTS: [(&str, &str); 12] = [
 #[derive(Clone)]
 pub enum ActiveBuild {
     Local(Arc<LocalBuild>),
+    Mpq(Arc<Mutex<MpqInstall>>),
     Remote(Arc<Mutex<RemoteBuild>>),
 }
 
@@ -73,6 +75,12 @@ impl ActiveBuild {
     pub fn file_ids(&self, locale: u32) -> io::Result<Vec<u32>> {
         match self {
             Self::Local(build) => Ok(build.file_ids(locale)),
+            Self::Mpq(build) => Ok(build
+                .lock()
+                .map_err(|_| io::Error::other("MPQ session lock failed"))?
+                .names()
+                .map(|(id, _)| id)
+                .collect()),
             Self::Remote(build) => Ok(build
                 .lock()
                 .map_err(|_| io::Error::other("CDN session lock failed"))?
@@ -90,6 +98,10 @@ impl ActiveBuild {
         let limit = 128 * 1024 * 1024;
         match self {
             Self::Local(build) => build.read_file(id, locale, limit, limit),
+            Self::Mpq(build) => build
+                .lock()
+                .map_err(|_| io::Error::other("MPQ session lock failed"))?
+                .read(id, limit),
             Self::Remote(build) => build
                 .lock()
                 .map_err(|_| io::Error::other("CDN session lock failed"))?

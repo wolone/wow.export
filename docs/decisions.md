@@ -28,3 +28,8 @@ GPUI 官方文档说明 Windows UI 路径使用 Direct3D 11/DirectWrite；这不
 ## 许可证与依赖
 
 原仓库 LICENSE、LEGAL 中含 MIT 和相关第三方许可，保留原版权声明。独立 GPUI 官方仓库声明 Apache-2.0；采用具体 revision 时再检查实际 LICENSE 与所有依赖，不能把整个 Zed 工程许可证和 GPUI 混用。新增库须有必要性说明；优先 Rust 标准库与维护良好的依赖。实际许可证、补丁和版本结果于 M1 更新。
+
+## ADR-009：MPQ 解码复用成熟格式库
+
+- wow-mpq 0.7.0（MIT / Apache-2.0，MSRV 1.92，default-features=false），官方 API：https://docs.rs/wow-mpq/0.7.0/wow_mpq/
+- MPQ 多种压缩、加密、版本及分段处理复杂；复用纯 Rust 库而非自行维护数千行解码。新增锁定传递依赖以换取格式覆盖；调用端限制目录/归档数量、表项数、文件及 listfile 大小，检查长度。只读，测试用合成归档；不自动下载任何实际游戏素材。命名全量文件按归档优先级覆盖；差分 patch、真实客户端归档仍待验证。

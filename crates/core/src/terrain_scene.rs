@@ -89,7 +89,7 @@ pub fn placements(bytes: &[u8]) -> io::Result<Vec<Placement>> {
     Ok(out)
 }
 
-fn csv_field(value: &str) -> String {
+pub(crate) fn csv_field(value: &str) -> String {
     if value.contains([';', '"', '\r', '\n']) {
         format!("\"{}\"", value.replace('"', "\"\""))
     } else {

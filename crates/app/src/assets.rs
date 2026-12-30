@@ -11,6 +11,95 @@ use std::{
     },
 };
 use wow_export_core::blp::{Blp, write_png, write_webp};
+use wow_export_core::table_data::{Dbc, InstallManifest};
+
+pub struct DataPreview {
+    pub content: String,
+    pub csv: bool,
+    pub text: bool,
+}
+fn inspect_data(bytes: &[u8]) -> io::Result<Option<DataPreview>> {
+    if bytes.starts_with(b"WDBC") {
+        let table = Dbc::parse(bytes)?;
+        let mut content = format!(
+            "WDBC: {} records, {} fields, {} bytes/record",
+            table.record_count, table.field_count, table.record_size
+        );
+        let csv = table.record_size == table.field_count * 4;
+        if csv {
+            content.push_str("\nRaw unsigned 32-bit words (no schema):");
+            for i in 0..table.record_count.min(6) {
+                let words = table.raw_words(i)?;
+                content.push_str(&format!("\n{i}: {:?}", &words[..words.len().min(8)]));
+            }
+        }
+        return Ok(Some(DataPreview {
+            content,
+            csv,
+            text: false,
+        }));
+    }
+    if matches!(
+        bytes.get(..4),
+        Some(b"WDC2" | b"WDC3" | b"WDC4" | b"WDC5" | b"1SLC")
+    ) {
+        let wdc = wow_export_core::wdc::Wdc::parse(bytes)?;
+        let mut content = format!(
+            "WDC{} layout {:08X}: {} records, {} fields, {} encrypted rows skipped. Raw numeric values, not typed DBD data.",
+            wdc.version,
+            wdc.layout_hash,
+            wdc.record_count,
+            wdc.field_count(),
+            wdc.skipped_encrypted
+        );
+        for (id, values) in wdc.preview(6)? {
+            content.push_str(&format!("\n{id}: {:?}", &values[..values.len().min(8)]));
+        }
+        return Ok(Some(DataPreview {
+            content,
+            csv: true,
+            text: false,
+        }));
+    }
+    if bytes.starts_with(b"IN\x01\x10") {
+        let manifest = InstallManifest::parse(bytes)?;
+        let mut content = format!(
+            "Install manifest: {} files, {} tags",
+            manifest.files.len(),
+            manifest.tags.len()
+        );
+        for entry in manifest.files.iter().take(8) {
+            content.push_str(&format!(
+                "\n{} ({} bytes)",
+                entry.name.chars().take(120).collect::<String>(),
+                entry.size
+            ));
+        }
+        return Ok(Some(DataPreview {
+            content,
+            csv: true,
+            text: false,
+        }));
+    }
+    if bytes.len() <= 1024 * 1024
+        && !bytes.is_empty()
+        && let Ok(text) = std::str::from_utf8(bytes)
+        && !text
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t'))
+    {
+        let mut content = text.chars().take(4096).collect::<String>();
+        if content.len() < text.len() {
+            content.push_str("\n… (preview truncated)");
+        }
+        return Ok(Some(DataPreview {
+            content,
+            csv: false,
+            text: true,
+        }));
+    }
+    Ok(None)
+}
 
 pub struct Asset {
     pub id: u32,
@@ -21,6 +110,8 @@ pub struct Asset {
     pub terrain: Option<Arc<wow_export_core::terrain::Terrain>>,
     pub map_tile: Option<crate::map_export::MapTile>,
     pub preview_error: Option<String>,
+    pub data: Option<DataPreview>,
+    pub schema: Option<Arc<wow_export_core::dbd::Schema>>,
 }
 
 impl Asset {
@@ -71,6 +162,10 @@ impl Asset {
         } else {
             (None, None)
         };
+        let (data, data_error) = match inspect_data(&bytes) {
+            Ok(data) => (data, None),
+            Err(error) => (None, Some(error.to_string())),
+        };
         Self {
             id,
             bytes: Arc::new(bytes),
@@ -79,7 +174,9 @@ impl Asset {
             map,
             terrain,
             map_tile: None,
-            preview_error: preview_error.or(model_error),
+            preview_error: preview_error.or(model_error).or(data_error),
+            data,
+            schema: None,
         }
     }
 }
@@ -124,6 +221,7 @@ pub enum ExportFormat {
     Raw,
     Png,
     Webp,
+    Csv,
 }
 
 impl ExportFormat {
@@ -139,6 +237,7 @@ impl ExportFormat {
                 .unwrap_or("bin"),
             Self::Png => "png",
             Self::Webp => "webp",
+            Self::Csv => "csv",
         };
         format!("file_{id}.{extension}")
     }
@@ -168,12 +267,26 @@ pub fn export(
     write_atomic(path, overwrite, cancel, |file| {
         match format {
             ExportFormat::Raw => file.write_all(bytes)?,
+            ExportFormat::Csv => {
+                let mut writer = io::BufWriter::new(file);
+                if bytes.starts_with(b"WDBC") {
+                    Dbc::parse(bytes)?.write_csv(&mut writer)?;
+                } else if matches!(
+                    bytes.get(..4),
+                    Some(b"WDC2" | b"WDC3" | b"WDC4" | b"WDC5" | b"1SLC")
+                ) {
+                    wow_export_core::wdc::Wdc::parse(bytes)?.write_csv(&mut writer)?;
+                } else {
+                    InstallManifest::parse(bytes)?.write_csv(&mut writer)?;
+                }
+                writer.flush()?;
+            }
             ExportFormat::Png | ExportFormat::Webp => {
                 let rgba = Blp::parse(bytes)?.decode(level, mask)?;
                 match format {
                     ExportFormat::Png => write_png(&rgba, file),
                     ExportFormat::Webp => write_webp(&rgba, file),
-                    ExportFormat::Raw => unreachable!(),
+                    ExportFormat::Raw | ExportFormat::Csv => unreachable!(),
                 }
                 .map_err(io::Error::other)?;
             }
