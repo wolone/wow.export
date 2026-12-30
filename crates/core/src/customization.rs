@@ -504,20 +504,7 @@ fn held_item_displays(
     let classes = load("Item", &["ClassID", "SubclassID"]).unwrap_or_default();
     let mut result = Vec::new();
     for (slot, item) in items {
-        let Some(display) = modified
-            .values()
-            .filter(|row| number(row, 0) == item)
-            .filter_map(|row| {
-                let appearance = number(row, 1);
-                let modifier = number(row, 2);
-                appearances
-                    .get(&appearance)
-                    .map(|row| (modifier, number(row, 0)))
-            })
-            .filter(|(_, display)| *display != 0)
-            .min()
-            .map(|(_, id)| id)
-        else {
+        let Some(display) = item_display(item, None, &modified, &appearances) else {
             continue;
         };
         let bow = classes
@@ -530,6 +517,8 @@ fn held_item_displays(
 #[derive(Clone, Debug, Default)]
 pub struct NpcEquipmentPlan {
     extra: u32,
+    identity: Option<[u32; 3]>,
+    player: bool,
     pub slots: BTreeMap<u32, u32>,
     held_points: BTreeMap<u32, Vec<u32>>,
 }
@@ -566,9 +555,202 @@ pub fn npc_equipment_plan(
         extra,
         slots,
         held_points,
+        ..Default::default()
     })
 }
 
+#[derive(Clone, Debug)]
+pub struct CharacterItem {
+    pub id: u32,
+    pub name: String,
+    pub quality: u32,
+    pub slots: &'static [u32],
+    pub modifiers: Vec<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CharacterItemSelection {
+    pub item_id: u32,
+    pub modifier: u32,
+}
+
+/// Original inventory types expressed in the shared character equipment slots.
+pub fn character_item_slots(inventory: u32) -> &'static [u32] {
+    match inventory {
+        1 => &[0],
+        2 => &[102],
+        3 => &[1, 110],
+        4 => &[2],
+        5 | 20 => &[3],
+        6 => &[4],
+        7 => &[5],
+        8 => &[6],
+        9 => &[7],
+        10 => &[8],
+        13 | 15 | 17 | 21 | 26 => &[100],
+        14 | 22 | 23 => &[101],
+        16 => &[10],
+        19 => &[9],
+        _ => &[],
+    }
+}
+
+fn item_display(
+    item: u32,
+    modifier: Option<u32>,
+    modified: &Table,
+    appearances: &Table,
+) -> Option<u32> {
+    modified
+        .values()
+        .filter(|row| number(row, 0) == item && modifier.is_none_or(|id| number(row, 2) == id))
+        .filter_map(|row| {
+            let modifier = number(row, 2);
+            appearances
+                .get(&number(row, 1))
+                .map(|row| (modifier, number(row, 0)))
+        })
+        .filter(|(_, display)| *display != 0)
+        .min()
+        .map(|(_, display)| display)
+}
+
+pub fn character_items(
+    mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
+) -> io::Result<Vec<CharacterItem>> {
+    let items = load(
+        "ItemSparse",
+        &["Display_lang", "InventoryType", "OverallQualityID"],
+    )
+    .or_else(|_| load("ItemSparse", &["Display_lang", "InventoryType"]))?;
+    let modified = load(
+        "ItemModifiedAppearance",
+        &["ItemID", "ItemAppearanceID", "ItemAppearanceModifierID"],
+    )?;
+    let appearances = load("ItemAppearance", &["ItemDisplayInfoID"])?;
+    let mut modifiers = BTreeMap::<u32, BTreeSet<u32>>::new();
+    for row in modified.values() {
+        if appearances
+            .get(&number(row, 1))
+            .is_some_and(|row| number(row, 0) != 0)
+        {
+            modifiers
+                .entry(number(row, 0))
+                .or_default()
+                .insert(number(row, 2));
+        }
+    }
+    let mut result = Vec::new();
+    for (id, row) in items {
+        let slots = character_item_slots(number(&row, 1));
+        let Some(modifiers) = modifiers.remove(&id) else {
+            continue;
+        };
+        if !slots.is_empty() {
+            result.push(CharacterItem {
+                id,
+                name: name(&row, 0, "Item", id),
+                quality: number(&row, 2),
+                slots,
+                modifiers: modifiers.into_iter().collect(),
+            });
+        }
+    }
+    result.sort_by_cached_key(|item| (item.name.to_lowercase(), item.id));
+    Ok(result)
+}
+
+fn plan_identity(
+    plan: &NpcEquipmentPlan,
+    load: &mut impl FnMut(&str, &[&str]) -> io::Result<Table>,
+) -> Option<[u32; 3]> {
+    if let Some(identity) = plan.identity {
+        return Some(identity);
+    }
+    if plan.extra == 0 {
+        return None;
+    }
+    let extras = load(
+        "CreatureDisplayInfoExtra",
+        &["DisplayRaceID", "DisplaySexID", "DisplayClassID"],
+    )
+    .or_else(|_| {
+        load(
+            "CreatureDisplayInfoExtra",
+            &["DisplayRaceID", "DisplaySexID"],
+        )
+    })
+    .ok()?;
+    let row = extras.get(&plan.extra)?;
+    Some([
+        row.first()?.parse().ok()?,
+        row.get(1)?.parse().ok()?,
+        number(row, 2),
+    ])
+}
+
+pub fn character_equipment_plan(
+    race_entry: u32,
+    selected: &BTreeMap<u32, CharacterItemSelection>,
+    mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
+) -> io::Result<NpcEquipmentPlan> {
+    let races = load("ChrRaceXChrModel", &["ChrRacesID", "Sex", "ChrModelID"])?;
+    let row = races
+        .get(&race_entry)
+        .ok_or_else(|| io::Error::other("character race/sex entry unavailable"))?;
+    let identity = [number(row, 0), number(row, 1), 0];
+    let mut plan = NpcEquipmentPlan {
+        identity: Some(identity),
+        player: true,
+        ..Default::default()
+    };
+    if selected.is_empty() {
+        return Ok(plan);
+    }
+    let items = load("ItemSparse", &["InventoryType"])?;
+    let modified = load(
+        "ItemModifiedAppearance",
+        &["ItemID", "ItemAppearanceID", "ItemAppearanceModifierID"],
+    )?;
+    let appearances = load("ItemAppearance", &["ItemDisplayInfoID"])?;
+    let classes = load("Item", &["ClassID", "SubclassID"]).unwrap_or_default();
+    for (&slot, selection) in selected {
+        if !items
+            .get(&selection.item_id)
+            .is_some_and(|row| character_item_slots(number(row, 0)).contains(&slot))
+        {
+            continue;
+        }
+        let Some(display) = item_display(
+            selection.item_id,
+            Some(selection.modifier),
+            &modified,
+            &appearances,
+        ) else {
+            continue;
+        };
+        plan.slots.insert(slot, display);
+        match slot {
+            100 => {
+                let bow = classes
+                    .get(&selection.item_id)
+                    .is_some_and(|row| number(row, 0) == 2 && number(row, 1) == 2);
+                plan.held_points.insert(100, vec![if bow { 2 } else { 1 }]);
+            }
+            101 => {
+                plan.held_points.insert(101, vec![2, 0]);
+            }
+            110 => {
+                plan.held_points.insert(110, vec![5]);
+            }
+            102 => {
+                plan.held_points.insert(102, Vec::new());
+            }
+            _ => {}
+        }
+    }
+    Ok(plan)
+}
 fn texture_for_identity(
     ids: &[u32],
     components: &Table,
@@ -611,7 +793,7 @@ pub fn npc_equipment_skin_layers(
     model: u32,
     mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
 ) -> io::Result<Vec<SkinLayer>> {
-    if plan.extra == 0 || plan.slots.is_empty() {
+    if plan.slots.is_empty() {
         return Ok(Vec::new());
     }
     let components = load(
@@ -629,18 +811,9 @@ pub fn npc_equipment_skin_layers(
     }) {
         return Ok(Vec::new());
     }
-    let extras = load(
-        "CreatureDisplayInfoExtra",
-        &["DisplayRaceID", "DisplaySexID", "DisplayClassID"],
-    )?;
-    let Some(identity) = extras.get(&plan.extra) else {
+    let Some([race, sex, class]) = plan_identity(plan, &mut load) else {
         return Ok(Vec::new());
     };
-    let (race, sex, class) = (
-        number(identity, 0),
-        number(identity, 1),
-        number(identity, 2),
-    );
     let models = load("ChrModel", &["CharComponentTextureLayoutID"])?;
     let Some(layout) = models
         .get(&model)
@@ -699,7 +872,7 @@ pub fn npc_equipment_skin_layers(
     for (&slot, &display) in &plan.slots {
         let priority = match slot {
             0 => 11,
-            1 => 13,
+            1 | 110 => 13,
             2 | 5 => 10,
             3 => 13,
             4 => 18,
@@ -787,7 +960,6 @@ pub fn npc_equipment_models_from(
     plan: &NpcEquipmentPlan,
     mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
 ) -> io::Result<Vec<NpcEquipmentModel>> {
-    let extra = plan.extra;
     let slots = &plan.slots;
     let held_points = &plan.held_points;
     if slots.is_empty() {
@@ -802,18 +974,7 @@ pub fn npc_equipment_models_from(
         &["ItemDisplayInfoID", "MaterialResourcesID"],
     )
     .unwrap_or_default();
-    let identity = load(
-        "CreatureDisplayInfoExtra",
-        &["DisplayRaceID", "DisplaySexID"],
-    )
-    .ok()
-    .and_then(|table| table.get(&extra).cloned())
-    .and_then(|row| {
-        Some((
-            row.first()?.parse::<u32>().ok()?,
-            row.get(1)?.parse::<u32>().ok()?,
-        ))
-    });
+    let identity = plan_identity(plan, &mut load).map(|[race, sex, _]| (race, sex));
     let components = load(
         "ComponentModelFileData",
         &["RaceID", "GenderIndex", "PositionIndex"],
@@ -869,6 +1030,7 @@ pub fn npc_equipment_models_from(
     for (&slot, &display) in slots {
         let points: &[u32] = match slot {
             0 => &[11],
+            1 if plan.player => &[6],
             1 => &[6, 5],
             10 => &[12],
             2..=9 => &[],
@@ -903,14 +1065,15 @@ pub fn npc_equipment_models_from(
             .next()
             .filter(|&id| id != 0 && texture_candidates.next().is_none());
         for (index, &point) in points.iter().enumerate() {
-            let model = if slot == 1 {
+            let model = if matches!(slot, 1 | 110) {
                 // Only candidates explicitly marked left or right can be
                 // attached to that shoulder; other models may be collections.
                 let mut all = ids.clone();
                 if let Some(&second) = resources.get(1).filter(|&&id| id != resource) {
                     all.extend(candidates(second));
                 }
-                select(&all, Some(index as u32))
+                select(&all, Some(if slot == 110 { 1 } else { index as u32 }))
+                    .or_else(|| (plan.player && slot == 1 && all.len() == 1).then(|| all[0]))
             } else {
                 resources
                     .get(index)
@@ -926,7 +1089,12 @@ pub fn npc_equipment_models_from(
         }
         // For original attachment slots, additional model resources are
         // collection models; armor slots start directly with collections.
-        let remaining = resources.iter().skip(points.len());
+        let attached_count = if matches!(slot, 1 | 110) {
+            2
+        } else {
+            points.len()
+        };
+        let remaining = resources.iter().skip(attached_count);
         let group_mapping: &[u32] = match slot {
             0 => &[27, 21],
             3 => &[8, 10, 13, 22, 28],
@@ -1029,7 +1197,6 @@ pub fn npc_equipment_rules_from(
     plan: &NpcEquipmentPlan,
     mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
 ) -> io::Result<NpcGeometryRules> {
-    let extra = plan.extra;
     let slots = &plan.slots;
     if slots.is_empty() {
         return Ok(Default::default());
@@ -1039,7 +1206,7 @@ pub fn npc_equipment_rules_from(
     // Original NPC slot order, with shirt and legs before chest to resolve
     // conflicts in favor of chest. Glove, shoe, cloak and other groups are distinct.
     let mut targets = BTreeMap::new();
-    for slot in [2, 5, 3, 0, 1, 4, 6, 7, 8, 9, 10] {
+    for slot in [2, 5, 3, 0, 110, 1, 4, 6, 7, 8, 9, 10] {
         let Some(row) = slots.get(&slot).and_then(|id| groups.get(id)) else {
             continue;
         };
@@ -1049,7 +1216,7 @@ pub fn npc_equipment_rules_from(
         let values: Vec<_> = field.split(',').map(|v| v.parse::<u32>().ok()).collect();
         let mapping: &[(usize, u32)] = match slot {
             0 => &[(0, 27), (1, 21)],
-            1 => &[(0, 26)],
+            1 | 110 => &[(0, 26)],
             2 => &[(0, 8), (1, 10)],
             3 => &[(0, 8), (1, 10), (2, 13), (3, 22), (4, 28)],
             4 => &[(0, 18)],
@@ -1080,18 +1247,11 @@ pub fn npc_equipment_rules_from(
     let mut hide_groups = BTreeSet::new();
     if let Some(row) = slots.get(&0).and_then(|id| groups.get(id))
         && let Some(visibility) = row.get(1)
-        && let Ok(extras) = load(
-            "CreatureDisplayInfoExtra",
-            &["DisplayRaceID", "DisplaySexID"],
-        )
-        && let Some(identity) = extras.get(&extra)
-        && let Some(sex) = identity
-            .get(1)
-            .and_then(|value| value.parse::<usize>().ok())
-            .filter(|&sex| sex <= 1)
+        && let Some([race, sex, _]) = plan_identity(plan, &mut load)
+        && sex <= 1
         && let Some(vis) = visibility
             .split(',')
-            .nth(sex)
+            .nth(sex as usize)
             .and_then(|value| value.parse::<u32>().ok())
             .filter(|&vis| vis != 0)
         && let Ok(rules) = load(
@@ -1099,7 +1259,6 @@ pub fn npc_equipment_rules_from(
             &["HelmetGeosetVisDataID", "RaceID", "HideGeosetGroup"],
         )
     {
-        let race = number(identity, 0);
         hide_groups.extend(
             rules
                 .values()
@@ -1159,11 +1318,95 @@ mod tests {
     use super::*;
 
     #[test]
+    fn player_items_and_equipment_plan_use_inventory_modifier_and_character_identity() {
+        let load = |table: &str, fields: &[&str]| {
+            Ok(match table {
+                "ChrRaceXChrModel" => Table::from([row(77, &["3", "1", "13"])]),
+                "ItemSparse" if fields == ["InventoryType"] => {
+                    Table::from([row(101, &["1"]), row(102, &["3"]), row(103, &["13"])])
+                }
+                "ItemSparse" => Table::from([
+                    row(101, &["Helm", "1", "2"]),
+                    row(102, &["Shoulder", "3", "3"]),
+                    row(103, &["Held", "13", "1"]),
+                ]),
+                "ItemModifiedAppearance" => Table::from([
+                    row(1, &["101", "201", "0"]),
+                    row(2, &["101", "202", "1"]),
+                    row(3, &["102", "203", "0"]),
+                    row(4, &["103", "204", "0"]),
+                ]),
+                "ItemAppearance" => Table::from([
+                    row(201, &["301"]),
+                    row(202, &["302"]),
+                    row(203, &["303"]),
+                    row(204, &["304"]),
+                ]),
+                "Item" => Table::from([row(103, &["2", "2"])]),
+                _ => unreachable!(),
+            })
+        };
+        let items = character_items(load).unwrap();
+        assert_eq!(
+            items.iter().find(|item| item.id == 101).unwrap().modifiers,
+            [0, 1]
+        );
+        assert_eq!(
+            items.iter().find(|item| item.id == 102).unwrap().slots,
+            [1, 110]
+        );
+        let plan = character_equipment_plan(
+            77,
+            &BTreeMap::from([
+                (
+                    0,
+                    CharacterItemSelection {
+                        item_id: 101,
+                        modifier: 1,
+                    },
+                ),
+                (
+                    110,
+                    CharacterItemSelection {
+                        item_id: 102,
+                        modifier: 0,
+                    },
+                ),
+                (
+                    100,
+                    CharacterItemSelection {
+                        item_id: 103,
+                        modifier: 0,
+                    },
+                ),
+                (
+                    10,
+                    CharacterItemSelection {
+                        item_id: 101,
+                        modifier: 0,
+                    },
+                ),
+            ]),
+            load,
+        )
+        .unwrap();
+        assert_eq!(plan.identity, Some([3, 1, 0]));
+        assert_eq!(
+            plan.slots,
+            BTreeMap::from([(0, 302), (100, 304), (110, 303)])
+        );
+        assert_eq!(
+            plan.held_points,
+            BTreeMap::from([(100, vec![2]), (110, vec![5])])
+        );
+    }
+    #[test]
     fn npc_equipment_skin_layers_select_identity_section_and_slot_priority() {
         let plan = NpcEquipmentPlan {
             extra: 77,
             slots: BTreeMap::from([(2, 21), (3, 22)]),
             held_points: BTreeMap::new(),
+            ..Default::default()
         };
         let load = |table: &str, _: &[&str]| {
             Ok(match table {
@@ -1216,6 +1459,7 @@ mod tests {
             extra: 77,
             slots: BTreeMap::from([(0, 18), (100, 19), (101, 20)]),
             held_points: BTreeMap::from([(100, vec![1]), (101, vec![2, 0])]),
+            ..Default::default()
         };
         let selected = plan.clone().enabled(&BTreeSet::from([101]));
         assert_eq!(selected.slots, BTreeMap::from([(101, 20)]));

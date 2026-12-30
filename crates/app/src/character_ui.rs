@@ -3,7 +3,7 @@ use crate::{
     assets::{Asset, GeneratedTextures},
     catalog_ui::{TableContext, read_table},
 };
-use gpui::{AppContext, Context, IntoElement, Role, div, prelude::*, rgb};
+use gpui::{AppContext, Context, IntoElement, KeyDownEvent, Role, Window, div, prelude::*, rgb};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -12,13 +12,18 @@ use std::{
 use wow_export_core::{
     character_skin::SkinLayer,
     customization::{
-        NpcBinding, NpcEquipmentPlan, active_direct_materials, active_skin_layers, hidden_groups,
+        CharacterItemSelection, NpcBinding, NpcEquipmentPlan, active_direct_materials,
+        active_skin_layers, character_equipment_plan, character_items, hidden_groups,
         hidden_groups_on_base, load_options, npc_appearance, npc_equipment_models_from,
         npc_equipment_plan, npc_equipment_rules_from, npc_equipment_skin_layers,
     },
     model::{M2, Mesh, Rig, attachment_points},
 };
 
+enum EquipmentRequest {
+    Npc(Option<BTreeSet<u32>>),
+    Player(BTreeMap<u32, CharacterItemSelection>),
+}
 fn build_appearance_preview(
     bytes: &[u8],
     rig: Rig,
@@ -143,8 +148,8 @@ pub(super) fn apply_npc_appearance(
     );
     asset.ribbon = crate::model_ui::texture_ribbon(&preview);
     asset.model = Some(preview);
-    asset.npc_fixed_hidden = hidden;
-    asset.npc_fixed_generated = generated.clone();
+    asset.equipment_base_hidden = hidden;
+    asset.equipment_base_generated = generated.clone();
     asset.generated_textures = generated;
     asset.character_direct = appearance.direct_textures;
     asset.character_skin_layers = appearance.skin_layers;
@@ -284,11 +289,15 @@ impl SourceView {
     fn restore_npc_equipment(&mut self, cx: &mut Context<Self>) {
         self.npc_equipment_applied = false;
         self.npc_slot_enabled.clear();
+        self.restore_equipment_base(true, cx);
+    }
+
+    fn restore_equipment_base(&mut self, render: bool, cx: &mut Context<Self>) {
         self.error = None;
         if let Some(asset) = self.inspected.as_mut()
             && let Some(model) = asset.model.as_mut()
         {
-            if let Some(mut base) = asset.npc_base.take() {
+            if let Some(mut base) = asset.equipment_base.take() {
                 if base.mesh.rig != model.mesh.rig {
                     Arc::make_mut(&mut base.mesh).rig = model.mesh.rig.clone();
                 }
@@ -303,20 +312,38 @@ impl SourceView {
                     self.retired_images.push(texture.image);
                 }
             }
-            asset.generated_textures = asset.npc_fixed_generated.clone();
-            model.hidden = asset.npc_fixed_hidden.clone();
+            asset.generated_textures = asset.equipment_base_generated.clone();
+            model.hidden = asset.equipment_base_hidden.clone();
             let (yaw, zoom, pose) = (model.yaw, model.zoom, model.pose);
-            self.render_model(yaw, zoom, pose, cx);
+            if render {
+                self.render_model(yaw, zoom, pose, cx);
+            }
         }
     }
 
     fn apply_npc_slots(&mut self, desired: Option<BTreeSet<u32>>, cx: &mut Context<Self>) {
+        self.apply_equipment(EquipmentRequest::Npc(desired), cx);
+    }
+
+    fn apply_player_equipment(
+        &mut self,
+        selected: BTreeMap<u32, CharacterItemSelection>,
+        cx: &mut Context<Self>,
+    ) {
+        if selected.is_empty() {
+            self.player_equipped.clear();
+            self.restore_equipment_base(true, cx);
+        } else {
+            self.apply_equipment(EquipmentRequest::Player(selected), cx);
+        }
+    }
+
+    fn apply_equipment(&mut self, request: EquipmentRequest, cx: &mut Context<Self>) {
         let Some(asset) = self.inspected.as_ref() else {
             return;
         };
-        let Some(display) = asset.npc_display else {
-            return;
-        };
+        let display = asset.npc_display;
+        let race_entry = asset.character_race_entry;
         let (Some(build), Some(list)) = (self.active_build.clone(), self.listfile.clone()) else {
             self.error = Some("Load a creature catalog with local DBD definitions first".into());
             cx.notify();
@@ -327,7 +354,7 @@ impl SourceView {
         };
         let bytes = asset.bytes.clone();
         let mut base_mesh = asset
-            .npc_base
+            .equipment_base
             .as_ref()
             .map_or_else(|| model.mesh.clone(), |base| base.mesh.clone());
         if base_mesh.rig != model.mesh.rig {
@@ -335,7 +362,7 @@ impl SourceView {
         }
         let creature = asset.npc_creature_id;
         let asset_id = asset.id;
-        let fixed_generated = asset.npc_fixed_generated.clone();
+        let fixed_generated = asset.equipment_base_generated.clone();
         let base_direct = asset.character_direct.clone();
         let mut base_layers = asset.character_skin_layers.clone();
         let character_model = asset.character_model;
@@ -366,14 +393,35 @@ impl SourceView {
                         locale,
                         cancel: &token,
                     };
-                    let plan = npc_equipment_plan(display, creature, &mut |table, fields| {
-                        read_table(&context, table, fields)
-                    })?;
-                    let available = plan.slots.clone();
-                    let mut enabled =
-                        desired.unwrap_or_else(|| available.keys().copied().collect());
-                    enabled.retain(|id| available.contains_key(id));
-                    let plan = plan.enabled(&enabled);
+                    let (plan, available, enabled, player_selected) = match request {
+                        EquipmentRequest::Npc(desired) => {
+                            let display = display
+                                .ok_or_else(|| io::Error::other("NPC display unavailable"))?;
+                            let plan =
+                                npc_equipment_plan(display, creature, &mut |table, fields| {
+                                    read_table(&context, table, fields)
+                                })?;
+                            let available = plan.slots.clone();
+                            let mut enabled =
+                                desired.unwrap_or_else(|| available.keys().copied().collect());
+                            enabled.retain(|id| available.contains_key(id));
+                            (plan.enabled(&enabled), available, enabled, None)
+                        }
+                        EquipmentRequest::Player(mut selected) => {
+                            let race_entry = race_entry.ok_or_else(|| {
+                                io::Error::other("character race entry unavailable")
+                            })?;
+                            let plan = character_equipment_plan(
+                                race_entry,
+                                &selected,
+                                |table, fields| read_table(&context, table, fields),
+                            )?;
+                            selected.retain(|slot, _| plan.slots.contains_key(slot));
+                            let available = plan.slots.clone();
+                            let enabled = available.keys().copied().collect();
+                            (plan, available, enabled, Some(selected))
+                        }
+                    };
                     let rules = npc_equipment_rules_from(&plan, |table, fields| {
                         read_table(&context, table, fields)
                     })?;
@@ -431,6 +479,7 @@ impl SourceView {
                         attachments,
                         appearance,
                         generated,
+                        player_selected,
                     ))
                 })
                 .await;
@@ -438,7 +487,15 @@ impl SourceView {
                 view.loading = false;
                 view.cancel_token = None;
                 match result {
-                    Ok((available, enabled, rules, attachments, appearance, generated)) => {
+                    Ok((
+                        available,
+                        enabled,
+                        rules,
+                        attachments,
+                        appearance,
+                        generated,
+                        player_selected,
+                    )) => {
                         let (attached, skipped) = match attachments {
                             Ok(result) => result,
                             Err(error) => {
@@ -458,20 +515,22 @@ impl SourceView {
                         }
                         if let Some(asset) = view.inspected.as_mut().filter(|a| {
                             a.id == asset_id
-                                && a.npc_display == Some(display)
+                                && a.npc_display == display
+                                && a.character_race_entry == race_entry
                                 && a.npc_creature_id == creature
                         }) && let Some(mut model) = asset.model.take()
                         {
                             let (yaw, zoom, pose, options) =
                                 (model.yaw, model.zoom, model.pose, model.options);
-                            let update_ribbon = attached.is_some() || asset.npc_base.is_some();
+                            let update_ribbon =
+                                attached.is_some() || asset.equipment_base.is_some();
                             if let Some(combined) = attached {
                                 view.retired_images.push(model.image.clone());
-                                if asset.npc_base.is_none() {
-                                    asset.npc_base = Some(model);
+                                if asset.equipment_base.is_none() {
+                                    asset.equipment_base = Some(model);
                                 }
                                 model = combined;
-                            } else if let Some(mut base) = asset.npc_base.take() {
+                            } else if let Some(mut base) = asset.equipment_base.take() {
                                 if base.mesh.rig != model.mesh.rig {
                                     Arc::make_mut(&mut base.mesh).rig = model.mesh.rig.clone();
                                 }
@@ -493,14 +552,19 @@ impl SourceView {
                             }
                             model.hidden = Arc::new(rules.hidden(
                                 model.mesh.primitives.iter().map(|p| &p.name),
-                                &asset.npc_fixed_hidden,
+                                &asset.equipment_base_hidden,
                             ));
                             model.options = options;
                             asset.model = Some(model);
                             asset.generated_textures = generated;
-                            view.npc_equipment_applied = !enabled.is_empty();
-                            view.npc_slot_displays = available;
-                            view.npc_slot_enabled = enabled;
+                            if let Some(selected) = player_selected {
+                                view.player_equipped = selected;
+                                view.player_picker_slot = None;
+                            } else {
+                                view.npc_equipment_applied = !enabled.is_empty();
+                                view.npc_slot_displays = available;
+                                view.npc_slot_enabled = enabled;
+                            }
                             if skipped > 0 {
                                 view.error =
                                     Some(format!("{skipped} NPC attachment models unavailable"));
@@ -613,6 +677,7 @@ impl SourceView {
         let Some(option) = self.character_options.get(index) else {
             return;
         };
+
         let previous_choices = self.character_choices.clone();
         let previous = self.character_choices.get(&index).copied();
         let next = option
@@ -622,6 +687,10 @@ impl SourceView {
             .skip(previous.map_or(0, |i| i + 1))
             .find(|(_, choice)| choice.supported())
             .map(|(i, _)| i);
+        let reapply = !self.player_equipped.is_empty();
+        if reapply {
+            self.restore_equipment_base(false, cx);
+        }
         if let Some(next) = next {
             self.character_choices.insert(index, next);
         } else {
@@ -650,8 +719,13 @@ impl SourceView {
         ));
         let (yaw, zoom, pose, options) = (model.yaw, model.zoom, model.pose, model.options);
         if asset.character_direct == textures && asset.character_skin_layers == layers {
-            model.hidden = hidden;
-            self.render_model(yaw, zoom, pose, cx);
+            model.hidden = hidden.clone();
+            asset.equipment_base_hidden = hidden;
+            if reapply {
+                self.apply_player_equipment(self.player_equipped.clone(), cx);
+            } else {
+                self.render_model(yaw, zoom, pose, cx);
+            }
             return;
         }
         let Some(build) = self.active_build.clone() else {
@@ -704,24 +778,400 @@ impl SourceView {
                             if let Some((_, texture)) = asset.ribbon_texture.take() {
                                 view.retired_images.push(texture.image);
                             }
+                            asset.equipment_base_hidden = preview.hidden.clone();
+                            asset.equipment_base_generated = generated.clone();
                             if let Some(old) = asset.model.replace(preview) {
                                 view.retired_images.push(old.image);
                             }
                             asset.character_direct = textures;
                             asset.character_skin_layers = layers;
                             asset.generated_textures = generated;
-                            view.render_model(yaw, zoom, pose, cx);
+                            if reapply {
+                                view.apply_player_equipment(view.player_equipped.clone(), cx);
+                            } else {
+                                view.render_model(yaw, zoom, pose, cx);
+                            }
                         }
                     }
                     Err(error) => {
                         view.character_choices = previous_choices;
                         view.error = Some(error.to_string());
+                        if reapply {
+                            view.apply_player_equipment(view.player_equipped.clone(), cx);
+                        }
                     }
                 }
                 cx.notify();
             })
             .ok();
         }));
+    }
+    pub(super) fn open_player_item_picker(&mut self, slot: u32, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        self.player_picker_slot = Some(slot);
+        self.player_picker_page = 0;
+        self.player_picker_query.clear();
+        if self.player_items.is_some() {
+            cx.notify();
+            return;
+        }
+        let (Some(build), Some(list)) = (self.active_build.clone(), self.listfile.clone()) else {
+            self.error = Some("Load a character catalog with local DBD definitions first".into());
+            cx.notify();
+            return;
+        };
+        let dir = self.schema_directory();
+        let cache = self.prefs.schema_cache();
+        let version = if self.builds.len() == 1 {
+            Some(self.builds[0].version.clone())
+        } else {
+            None
+        };
+        let locale = self.locale;
+        let token = Arc::new(AtomicBool::new(false));
+        self.cancel_token = Some(token.clone());
+        self.loading = true;
+        self.error = None;
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let context = TableContext {
+                        build: &build,
+                        list: &list,
+                        dir: dir.as_deref(),
+                        cache: cache.as_deref(),
+                        version: version.as_deref(),
+                        locale,
+                        cancel: &token,
+                    };
+                    character_items(|table, fields| read_table(&context, table, fields))
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                view.loading = false;
+                view.cancel_token = None;
+                match result {
+                    Ok(items) => view.player_items = Some(Arc::new(items)),
+                    Err(error) => view.error = Some(error.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    pub(super) fn choose_player_item(&mut self, slot: u32, item_id: u32, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        let Some(item) = self.player_items.as_ref().and_then(|items| {
+            items
+                .iter()
+                .find(|item| item.id == item_id && item.slots.contains(&slot))
+        }) else {
+            return;
+        };
+        let Some(&modifier) = item.modifiers.first() else {
+            return;
+        };
+        let mut selected = self.player_equipped.clone();
+        selected.insert(slot, CharacterItemSelection { item_id, modifier });
+        self.apply_player_equipment(selected, cx);
+    }
+
+    pub(super) fn remove_player_item(&mut self, slot: u32, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        let mut selected = self.player_equipped.clone();
+        selected.remove(&slot);
+        self.player_picker_slot = None;
+        self.apply_player_equipment(selected, cx);
+    }
+
+    pub(super) fn cycle_player_skin(&mut self, slot: u32, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        let Some(old) = self.player_equipped.get(&slot).copied() else {
+            return;
+        };
+        let Some(item) = self
+            .player_items
+            .as_ref()
+            .and_then(|items| items.iter().find(|item| item.id == old.item_id))
+        else {
+            return;
+        };
+        if item.modifiers.len() < 2 {
+            return;
+        }
+        let Some(index) = item.modifiers.iter().position(|&id| id == old.modifier) else {
+            return;
+        };
+        let mut selected = self.player_equipped.clone();
+        selected.insert(
+            slot,
+            CharacterItemSelection {
+                item_id: old.item_id,
+                modifier: item.modifiers[(index + 1) % item.modifiers.len()],
+            },
+        );
+        self.apply_player_equipment(selected, cx);
+    }
+
+    fn player_item_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event.keystroke.key.as_str() {
+            "escape" => {
+                self.player_picker_slot = None;
+                window.focus(&self.focus, cx);
+            }
+            "backspace" => {
+                self.player_picker_query.pop();
+            }
+            "v" if event.keystroke.modifiers.control => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    let remaining =
+                        128usize.saturating_sub(self.player_picker_query.chars().count());
+                    self.player_picker_query
+                        .extend(text.chars().filter(|c| !c.is_control()).take(remaining));
+                }
+            }
+            _ if event.keystroke.modifiers.control => {}
+            _ => {
+                if let Some(text) = &event.keystroke.key_char {
+                    let remaining =
+                        128usize.saturating_sub(self.player_picker_query.chars().count());
+                    self.player_picker_query
+                        .extend(text.chars().filter(|c| !c.is_control()).take(remaining));
+                }
+            }
+        }
+        self.player_picker_page = 0;
+        cx.notify();
+    }
+
+    pub(super) fn player_equipment_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let slots = [
+            (0, "Head"),
+            (102, "Neck"),
+            (1, "Shoulder (L)"),
+            (110, "Shoulder (R)"),
+            (10, "Cape"),
+            (3, "Chest"),
+            (2, "Shirt"),
+            (9, "Tabard"),
+            (7, "Wrist"),
+            (8, "Hands"),
+            (4, "Waist"),
+            (5, "Legs"),
+            (6, "Feet"),
+            (100, "Main-hand"),
+            (101, "Off-hand"),
+        ];
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_1()
+            .bg(rgb(0x3c4147))
+            .child(div().text_sm().child(self.t("Character equipment")))
+            .children(slots.iter().map(|&(slot, label)| {
+                let selection = self.player_equipped.get(&slot);
+                let item = selection.and_then(|selected| {
+                    self.player_items
+                        .as_ref()
+                        .and_then(|items| items.iter().find(|item| item.id == selected.item_id))
+                });
+                let name =
+                    item.map_or_else(|| self.t("Empty").to_owned(), |item| item.name.clone());
+                let color = item.map_or(0x999999, |item| match item.quality {
+                    0 => 0x9d9d9d,
+                    2 => 0x1eff00,
+                    3 => 0x0070dd,
+                    4 => 0xa335ee,
+                    5 => 0xff8000,
+                    6 => 0xe6cc80,
+                    7 => 0x00ccff,
+                    _ => 0xd5d6d7,
+                });
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id(("player-slot", slot as usize))
+                            .role(Role::Button)
+                            .cursor_pointer()
+                            .flex_1()
+                            .child(format!("{}: ", self.t(label)))
+                            .child(div().text_color(rgb(color)).child(name))
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.open_player_item_picker(slot, cx)
+                            })),
+                    )
+                    .when(selection.is_some(), |row| {
+                        row.child(
+                            div()
+                                .id(("player-remove", slot as usize))
+                                .role(Role::Button)
+                                .cursor_pointer()
+                                .text_sm()
+                                .child(self.t("Remove Item"))
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.remove_player_item(slot, cx)
+                                })),
+                        )
+                        .when(
+                            item.is_some_and(|item| item.modifiers.len() > 1),
+                            |row| {
+                                row.child(
+                                    div()
+                                        .id(("player-skin", slot as usize))
+                                        .role(Role::Button)
+                                        .cursor_pointer()
+                                        .text_sm()
+                                        .child(self.t("Next Skin"))
+                                        .on_click(cx.listener(move |view, _, _, cx| {
+                                            view.cycle_player_skin(slot, cx)
+                                        })),
+                                )
+                            },
+                        )
+                    })
+            }))
+            .when(!self.player_equipped.is_empty(), |p| {
+                p.child(
+                    div()
+                        .id("player-clear-equipment")
+                        .role(Role::Button)
+                        .cursor_pointer()
+                        .child(self.t("Clear equipment"))
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            if !view.loading {
+                                view.player_picker_slot = None;
+                                view.apply_player_equipment(BTreeMap::new(), cx);
+                            }
+                        })),
+                )
+            });
+        if let Some(slot) = self.player_picker_slot {
+            let query = self.player_picker_query.to_lowercase();
+            let items: Vec<_> = self.player_items.as_ref().map_or_else(Vec::new, |items| {
+                items
+                    .iter()
+                    .filter(|item| {
+                        item.slots.contains(&slot)
+                            && (query.is_empty()
+                                || item.name.to_lowercase().contains(&query)
+                                || item.id.to_string() == query)
+                    })
+                    .collect()
+            });
+            let pages = items.len().div_ceil(8).max(1);
+            let page = self.player_picker_page.min(pages - 1);
+            let label = slots
+                .iter()
+                .find(|(id, _)| *id == slot)
+                .map_or("Equipment", |(_, name)| *name);
+            panel = panel.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_1()
+                    .border_1()
+                    .border_color(rgb(0x6c757d))
+                    .bg(rgb(0x292e33))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .child(format!("{}: {}", self.t("Choose item"), self.t(label)))
+                            .child(
+                                div()
+                                    .id("player-picker-close")
+                                    .role(Role::Button)
+                                    .cursor_pointer()
+                                    .child(self.t("Close"))
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.player_picker_slot = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("player-item-search")
+                            .track_focus(&self.player_picker_focus)
+                            .role(Role::TextInput)
+                            .cursor_text()
+                            .px_1()
+                            .bg(rgb(0x3c4147))
+                            .child(if self.player_picker_query.is_empty() {
+                                self.t("Search equipment").to_owned()
+                            } else {
+                                self.player_picker_query.clone()
+                            })
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                window.focus(&view.player_picker_focus, cx)
+                            }))
+                            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                                view.player_item_key(event, window, cx)
+                            })),
+                    )
+                    .children(items.iter().skip(page * 8).take(8).map(|item| {
+                        let id = item.id;
+                        div()
+                            .id(("player-pick-item", id as usize))
+                            .role(Role::Button)
+                            .cursor_pointer()
+                            .text_sm()
+                            .child(format!("{} ({id})", item.name))
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.choose_player_item(slot, id, cx)
+                            }))
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(self.fmt("Items {0}/{1}", &[&(page + 1), &pages]))
+                            .child(
+                                div()
+                                    .id("player-item-prev")
+                                    .role(Role::Button)
+                                    .cursor_pointer()
+                                    .child(self.t("Previous"))
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.player_picker_page = page.saturating_sub(1);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("player-item-next")
+                                    .role(Role::Button)
+                                    .cursor_pointer()
+                                    .child(self.t("Next"))
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.player_picker_page = (page + 1).min(pages - 1);
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            );
+        }
+        panel
     }
     pub(super) fn character_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let count = self.character_options.len();

@@ -399,7 +399,9 @@ impl SourceView {
                             ));
                         }
                         for (j, &id) in entry.models.iter().take(8).enumerate() {
-                            let character = entry.character_model;
+                            let character = entry.character_model.map(|model| {
+                                (model, (kind == CatalogKind::Characters).then_some(entry.id))
+                            });
                             let npc_display = (kind == CatalogKind::Creatures)
                                 .then_some((entry.display_id, entry.id));
                             let variants = if entry.creature_variants {

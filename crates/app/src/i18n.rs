@@ -152,6 +152,17 @@ impl Language {
             "Item sets" => "物品套装",
             "Decor" => "装饰",
             "Generated skin type {0}" => "生成的皮肤类型 {0}",
+            "Next Skin" => "下一外观",
+            "Shoulder (L)" => "左肩",
+            "Choose item" => "选择物品",
+            "Empty" => "空",
+            "Items {0}/{1}" => "物品 {0}/{1}",
+            "Search equipment" => "搜索装备",
+            "Shoulder (R)" => "右肩",
+            "Character equipment" => "角色装备",
+            "Neck" => "颈部",
+            "Clear equipment" => "清空装备",
+            "Remove Item" => "移除物品",
             "Load character customization options" => "加载角色自定义选项",
             "Geosets, direct textures and supported skin layers follow selected choices. Character equipment is not applied." => {
                 "几何组、直接纹理和受支持的皮肤图层随所选选项更新，尚未应用角色装备。"
