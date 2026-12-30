@@ -55,3 +55,5 @@
 - Maps 原版地图目录：按 Map DB2 Directory/MapName_lang/ExpansionID/WdtFileDataID 自动 DBD，当前资源 ID 交集、路径回退、资料片原图标、Map ID/FDID/名称筛选，未安装 WDT 排除。72 项测试通过（另 1 在线忽略）、Clippy、合成 GPUI 未命名 WDT/资料片/地图 ID/地图导出及普通 WDT 回归通过。地图缩放/地图 minimap/Zone/3D 场景继续迁移。
 
 - Maps 交互工作区：64×64 实际 WDT 网格、缩放滚动、有效地块多选、ADT查看及保留选择返回、原版布局和现有导出格式菜单。73 项测试通过（另 1 在线忽略）、Clippy、GPUI 自动 Map DB2 和普通 WDT 两套合成选择/缩放/返回/相邻高度图接缝/OBJ/贴图/CSV/液体回归通过。地图 minimap 纹理、框选、全局 WMO 和 Zone 仍待迁移。
+
+- Maps minimap：真实 MAID/命名路径，原转置坐标、16px 拼图与64图块批次（首批自动），后续手动加载，选中显示半透明覆盖、512px PNG 格式导出，缺失/失败状态保留。74 项测试通过（另1在线忽略）、Clippy、GPUI 合成两种路径、512px逐像素输出及普通地图回归通过。自动可见区域流式加载及高分辨率实时预览尚未完全等价。

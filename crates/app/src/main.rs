@@ -10,6 +10,7 @@ mod install_ui;
 mod listfile_source;
 mod map_catalog;
 mod map_export;
+mod map_minimap;
 mod map_ui;
 mod map_workspace;
 mod media;
@@ -668,6 +669,7 @@ impl SourceView {
         let locale = self.locale;
         let auto_data = self.category == Some(ui_nav::Category::Data);
         let auto_font = self.category == Some(ui_nav::Category::Fonts);
+        let auto_map = self.category == Some(ui_nav::Category::Maps);
         let schema_dir = self.schema_directory();
         let schema_cache = self.prefs.schema_cache();
         let version = if self.builds.len() == 1 && self.builds[0].product != "legacy-mpq" {
@@ -716,6 +718,17 @@ impl SourceView {
                                 Err(error) => asset.preview_error = Some(error.to_string()),
                             }
                         }
+                        if auto_map && let Some((map, _)) = asset.map.as_ref() {
+                            let preview = map_minimap::load_batch(
+                                &map.tiles,
+                                asset.display_name.as_deref(),
+                                None,
+                                &token,
+                                |id| build.read_file(id, locale, &token),
+                                |path| build.resolve_name(path, listfile.as_deref()),
+                            )?;
+                            asset.minimap = Some(Arc::new(preview));
+                        }
                         if auto_data {
                             data_ui::automatic_preview(
                                 &mut asset,
@@ -744,9 +757,17 @@ impl SourceView {
                             asset.map_tile.is_some_and(|tile| tile.map_id == current.id)
                                 || current.map_tile.is_some_and(|tile| tile.map_id == asset.id)
                         });
+                        let retained_minimap = if same_map {
+                            view.inspected.as_ref().and_then(|a| a.minimap.clone())
+                        } else {
+                            None
+                        };
                         let retained = same_map
                             .then(|| (view.map_selected.clone(), view.map_page, view.map_zoom));
                         view.clear_inspection();
+                        if let Some(preview) = retained_minimap {
+                            asset.minimap = Some(preview);
+                        }
                         if let Some((selected, page, zoom)) = retained {
                             view.map_selected = selected;
                             view.map_page = page;
@@ -784,6 +805,9 @@ impl SourceView {
         if let Some(asset) = self.inspected.take() {
             if let Some((_, image)) = asset.map {
                 self.retired_images.push(image);
+            }
+            if let Some(minimap) = asset.minimap {
+                self.retired_images.push(minimap.image.clone());
             }
             if let Some(texture) = asset.texture {
                 self.retired_images.push(texture.image);
@@ -2950,6 +2974,7 @@ fn verify_source(
         let mut ribbon_step=0;
         let mut style_step=0;
         let mut map_step = 0;
+        let mut minimap_step=0;
         let mut map_directory_step=0;
         let mut mpq_step=0;
         let mut animation_step=0;
@@ -3328,6 +3353,11 @@ fn verify_source(
                         use wow_export_core::terrain::HeightFormat;
                         use map_export::{MapExport,MapTile};
                         let asset=view.inspected.as_ref().expect("map asset");
+                        if view.installation.as_ref().is_some_and(|p|p.join("minimap.fixture").is_file())&&minimap_step<2{
+                            let (wdt,_)=asset.map.as_ref().unwrap();let preview=asset.minimap.as_ref().unwrap();assert_eq!((preview.loaded,preview.missing,preview.next),(2,0,2));assert_eq!(preview.tile_pixel(wdt.tiles[0]),[10,20,230,255]);assert_eq!(preview.tile_pixel(wdt.tiles[1]),[10,20,230,255]);
+                            if minimap_step==0{let ids=wdt.tiles.iter().map(|t|t.root_adt).collect::<Vec<_>>();for id in ids{view.toggle_map_tile(id,_cx);}view.export_minimap_tiles(Some(path.clone()),_cx);}else{for name in ["map03_02.png","map04_02.png"]{let image=image::open(path.join(name)).unwrap().to_rgba8();assert_eq!(image.dimensions(),(512,512));assert!(image.pixels().all(|p|p.0==[230,20,10,255]));}view.map_selected.clear();println!("MINIMAP SMOKE PASS: automatic MAID and original named path, original 512px selected PNG");}
+                            minimap_step+=1;return false;
+                        }
                         match map_step {
                             0 => {
                                 let (wdt,_)=asset.map.as_ref().expect("WDT preview");

@@ -6,7 +6,7 @@ use crate::{
 };
 use gpui::{
     AppContext, Bounds, Context, IntoElement, ObjectFit, Render, Role, Window, canvas, div, fill,
-    img, point, prelude::*, px, rgb, size,
+    img, point, prelude::*, px, rgb, rgba, size,
 };
 use wow_export_core::terrain::{HeightFormat, Tile, Wdt};
 
@@ -48,7 +48,13 @@ impl SourceView {
         self.map_zoom = zoom.clamp(1, 4);
         cx.notify();
     }
-    fn map_grid(&self, map: &Wdt, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn map_grid(
+        &self,
+        asset: &Asset,
+        map: &Wdt,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let viewport = window.viewport_size();
         let height = (f32::from(viewport.height) - 320.).max(180.);
         let max_width = if crate::wide_workspace(viewport.width) {
@@ -123,6 +129,14 @@ impl SourceView {
                             .h(px(side))
                             .flex_shrink_0()
                             .bg(rgb(0x272727))
+                            .when_some(asset.minimap.as_ref(), |p, preview| {
+                                p.child(
+                                    img(preview.image.clone())
+                                        .absolute()
+                                        .size_full()
+                                        .object_fit(ObjectFit::Contain),
+                                )
+                            })
                             .child(
                                 canvas(
                                     |_, _, _| (),
@@ -153,6 +167,8 @@ impl SourceView {
                                 let (left, top) = tile_position(tile, cell);
                                 let id = tile.root_adt;
                                 let selected = self.map_selected.contains(&id);
+                                let has_image =
+                                    asset.minimap.as_ref().is_some_and(|p| p.has_tile(tile));
                                 let tip = format!("{},{} | #{}", tile.x, tile.y, id);
                                 div()
                                     .id((
@@ -167,13 +183,19 @@ impl SourceView {
                                     .h(px(cell))
                                     .border_1()
                                     .border_color(rgb(0x3c4147))
-                                    .bg(rgb(if selected {
-                                        0x22b549
-                                    } else if id != 0 {
-                                        0x567f50
+                                    .bg(if selected && has_image {
+                                        rgba(0x9ff1a180)
+                                    } else if has_image {
+                                        rgba(0x00000000)
                                     } else {
-                                        0x6c757d
-                                    }))
+                                        rgb(if selected {
+                                            0x22b549
+                                        } else if id != 0 {
+                                            0x567f50
+                                        } else {
+                                            0x6c757d
+                                        })
+                                    })
                                     .hover(|s| s.border_color(rgb(0xffffff)))
                                     .when(id != 0, |p| p.cursor_pointer())
                                     .tooltip(move |_, cx| cx.new(|_| TileTip(tip.clone())).into())
@@ -183,6 +205,35 @@ impl SourceView {
                             })),
                     ),
             )
+            .when_some(asset.minimap.as_ref(), |p, preview| {
+                p.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .items_center()
+                        .text_sm()
+                        .child(self.fmt(
+                            "Minimaps {0}/{1} loaded | {2} unavailable",
+                            &[&preview.loaded, &map.tiles.len(), &preview.missing],
+                        ))
+                        .when(preview.next < map.tiles.len(), |p| {
+                            p.child(
+                                div()
+                                    .id("load-more-minimaps")
+                                    .role(Role::Button)
+                                    .px_2()
+                                    .py_1()
+                                    .bg(rgb(0x3c4147))
+                                    .cursor_pointer()
+                                    .child(self.t("Load more minimaps"))
+                                    .on_click(
+                                        cx.listener(|view, _, _, cx| view.load_more_minimaps(cx)),
+                                    ),
+                            )
+                        }),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -243,7 +294,7 @@ impl SourceView {
                                     .child(self.resource_label(asset.id).to_owned()),
                             )
                             .when_some(asset.map.as_ref(), |p, (map, _)| {
-                                p.child(self.map_grid(map, window, cx))
+                                p.child(self.map_grid(asset, map, window, cx))
                             })
                             .when_some(
                                 asset.terrain.as_ref().and(asset.model.as_ref()),
@@ -331,6 +382,18 @@ impl SourceView {
                             .when(wide, |p| p.w(px(175.)).flex_shrink_0())
                             .child(div().text_sm().child(self.t("Map Display")))
                             .child(self.map_controls(asset, cx, true))
+                            .when(asset.map.is_some() && !self.map_selected.is_empty(), |p| {
+                                p.child(
+                                    button(
+                                        "export-map-minimap",
+                                        "Export Selected Minimap Tiles",
+                                        true,
+                                    )
+                                    .on_click(cx.listener(
+                                        |view, _, _, cx| view.export_minimap_tiles(None, cx),
+                                    )),
+                                )
+                            })
                             .when_some(
                                 asset.terrain.as_ref().and(asset.model.as_ref()),
                                 |p, model| p.child(self.model_controls(model, cx, false)),
