@@ -38,3 +38,5 @@
 - Models 复刻原版三栏结构：宽窗资源列表约 33%，中央有界 CPU 模型预览及 64px 真实纹理缩略带，右侧相机/分组/动画/角色选项，底部 OBJ/MTL、glTF、GLB、STL、RAW 格式菜单；窄窗保留资源/预览切换。点击缩略贴图后独立加载原分辨率预览与 PNG 导出，关闭返回原模型。网格、线框、骨骼、材质 shader 与其他原版选项继续补齐。
 
 - Models 右侧恢复原版 Show Grid/Show Wireframe/Show Bones/Show Textures/Show Background：投影地面网格、三角形边缘、bind/实际动画关节位置、贴图开关及透明/黑色背景。默认网格和贴图开启，其余关闭，重绘和动画保持选项，导出几何/贴图数据不受影响。现为有界 CPU 预览，非 WebGL 等价；自定义背景颜色与完整 shader 尚待实现。
+
+- Maps 恢复原版 Map DB2 地图名称/内部目录/Map ID、真实 WDT FDID 与当前构建交集、原有 13 个资料片图标及筛选。直接 FDID 可补齐未命名 WDT，无有效 ID 时使用现有 Listfile 路径；无 Map 元数据回退已命名 WDT。支持 Map ID/FDID/名称/目录搜索，重复 WDT 按首条地图记录展示；不修改全局 Listfile。

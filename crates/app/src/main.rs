@@ -8,6 +8,7 @@ mod group_ui;
 mod i18n;
 mod install_ui;
 mod listfile_source;
+mod map_catalog;
 mod map_export;
 mod map_ui;
 mod media;
@@ -102,6 +103,9 @@ struct SourceView {
     category: Option<ui_nav::Category>,
     category_ids: Option<Arc<Vec<u32>>>,
     data_names: Option<Arc<std::collections::BTreeMap<u32, String>>>,
+    map_entries: Option<Arc<map_catalog::Directory>>,
+    map_expansion: Option<u32>,
+    expansion_icons: Vec<Option<Arc<RenderImage>>>,
     nav_extra_open: bool,
     listfile: Option<Arc<Listfile>>,
     search_query: String,
@@ -184,6 +188,9 @@ impl SourceView {
             category: None,
             category_ids: None,
             data_names: None,
+            map_entries: None,
+            map_expansion: None,
+            expansion_icons: map_catalog::icons(),
             nav_extra_open: false,
             listfile: None,
             search_query: String::new(),
@@ -663,6 +670,7 @@ impl SourceView {
         };
         let listfile = self.listfile.clone();
         let data_names = self.data_names.clone();
+        let map_entries = self.map_entries.clone();
         let token = Arc::new(AtomicBool::new(false));
         self.cancel_token = Some(token.clone());
         self.loading = true;
@@ -676,6 +684,12 @@ impl SourceView {
                             .as_ref()
                             .and_then(|names| names.get(&id))
                             .map(String::as_str)
+                            .or_else(|| {
+                                map_entries
+                                    .as_ref()
+                                    .and_then(|entries| entries.get(&id))
+                                    .map(|entry| entry.path.as_str())
+                            })
                             .or_else(|| listfile.as_ref().and_then(|list| list.name(id)));
                         let mut asset = Asset::inspect(
                             id,
@@ -1648,10 +1662,19 @@ impl SourceView {
             .as_ref()
             .and_then(|names| names.get(&id))
             .map(String::as_str)
+            .or_else(|| {
+                self.map_entries
+                    .as_ref()
+                    .and_then(|entries| entries.get(&id))
+                    .map(|entry| entry.path.as_str())
+            })
             .or_else(|| self.listfile.as_ref().and_then(|list| list.name(id)))
     }
 
     fn resource_label(&self, id: u32) -> &str {
+        if let Some(entry) = self.map_entries.as_ref().and_then(|e| e.get(&id)) {
+            return &entry.label;
+        }
         let name = self.resource_name(id).unwrap_or(self.t("Unnamed"));
         if self.data_names.is_some() {
             name.rsplit('/')
@@ -1802,6 +1825,7 @@ impl SourceView {
             .unwrap_or_else(|| self.resource_ids.clone());
         let listfile = self.listfile.clone();
         let data_names = self.data_names.clone();
+        let map_entries = self.map_entries.clone();
         let query = self.search_query.clone();
         self.loading = true;
         self.error = None;
@@ -1809,6 +1833,9 @@ impl SourceView {
         self.task = Some(cx.spawn(async move |this, cx| {
             let filtered = cx
                 .background_spawn(async move {
+                    if let Some(entries) = map_entries.as_ref() {
+                        return map_catalog::filter(entries, &ids, &query);
+                    }
                     let mapped = data_names.as_ref().map(|names| {
                         Listfile::from_names(names.iter().map(|(&id, name)| (id, name.as_str())))
                     });
@@ -2448,6 +2475,7 @@ impl SourceView {
                                 .rounded_md()
                                 .bg(rgb(0x343a40))
                                 .child(div().text_lg().child(self.t(self.resource_section_label())))
+                                .when(self.map_entries.is_some(),|p|p.child(self.map_expansion_buttons(cx)))
                                 .when(raw_view, |panel| {
                                     panel
                                         .child(self.batch_panel(cx))
@@ -2902,6 +2930,7 @@ fn verify_source(
         let mut ribbon_step=0;
         let mut style_step=0;
         let mut map_step = 0;
+        let mut map_directory_step=0;
         let mut mpq_step=0;
         let mut animation_step=0;
         let output = verify_texture.then(|| tempfile::tempdir().expect("smoke output directory"));
@@ -2998,6 +3027,16 @@ fn verify_source(
                         return false;
                     }
                     if model_output.is_some() && !matches!(view.active_build,Some(ActiveBuild::Mpq(_))) && view.category!=Some(ui_nav::Category::Models){view.select_category(ui_nav::Category::Models,_cx);return false;}
+                    if map_output.is_some() && view.installation.as_ref().is_some_and(|p|p.join("definitions/Map.dbd").is_file()) && map_directory_step<5{
+                        match map_directory_step {
+                            0=>view.select_category(ui_nav::Category::Maps,_cx),
+                            1=>{assert_eq!(view.map_entries.as_ref().unwrap().len(),2);assert!(view.resource_label(42).contains("Synthetic Valley"));assert_eq!(view.resource_name(42),Some("world/maps/SyntheticValley/SyntheticValley.wdt"));view.select_map_expansion(Some(10),_cx);},
+                            2=>{assert_eq!(view.display_ids(),[50]);view.select_map_expansion(Some(0),_cx);},
+                            3=>{assert_eq!(view.display_ids(),[42]);view.search_query="100".into();view.apply_filter(_cx);attempted_search=true;},
+                            _=>{assert_eq!(view.display_ids(),[42]);println!("MAP DIRECTORY SMOKE PASS: DB2 names, unnamed WDT FDID, current build, expansion and map ID search");}
+                        }
+                        map_directory_step+=1;return false;
+                    }
                     if view.listfile.is_some() && !attempted_search {
                         attempted_search = true;
                         view.search_query = "synthetic/asset".to_owned();

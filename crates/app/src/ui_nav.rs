@@ -213,6 +213,8 @@ impl SourceView {
         self.category = None;
         self.category_ids = None;
         self.data_names = None;
+        self.map_entries = None;
+        self.map_expansion = None;
     }
     pub(super) fn select_raw_section(&mut self, cx: &mut Context<Self>) {
         if self.loading {
@@ -240,6 +242,15 @@ impl SourceView {
             cx.notify();
             return;
         }
+        let map_build = self.active_build.clone().filter(|b| {
+            category == Category::Maps && !matches!(b, crate::sources::ActiveBuild::Mpq(_))
+        });
+        let version = if self.builds.len() == 1 {
+            Some(self.builds[0].version.clone())
+        } else {
+            None
+        };
+        let locale = self.locale;
         let schema_dir = self.schema_directory();
         let schema_cache = self.prefs.schema_cache();
         let ids = self.resource_ids.clone();
@@ -259,7 +270,24 @@ impl SourceView {
                         )
                         .unwrap_or_default();
                         data_directory(&ids, list.as_deref(), &manifest, &cancel)
-                            .map(|(ids, names)| (ids, Some(Arc::new(names))))
+                            .map(|(ids, names)| (ids, Some(Arc::new(names)), None))
+                    } else if let (Some(build), Some(list)) = (map_build.as_ref(), list.as_ref()) {
+                        let context = crate::catalog_ui::TableContext {
+                            build,
+                            list,
+                            dir: schema_dir.as_deref(),
+                            cache: schema_cache.as_deref(),
+                            version: version.as_deref(),
+                            locale,
+                            cancel: &cancel,
+                        };
+                        crate::map_catalog::load(&context, &ids).map(|entries| {
+                            (
+                                crate::map_catalog::expansion_ids(&entries, None),
+                                None,
+                                Some(Arc::new(entries)),
+                            )
+                        })
                     } else {
                         category_ids(
                             &ids,
@@ -267,7 +295,7 @@ impl SourceView {
                             category,
                             &cancel,
                         )
-                        .map(|ids| (ids, None))
+                        .map(|ids| (ids, None, None))
                     }
                 })
                 .await;
@@ -275,9 +303,10 @@ impl SourceView {
                 view.loading = false;
                 view.cancel_token = None;
                 match result {
-                    Ok((ids, names)) => {
+                    Ok((ids, names, maps)) => {
                         view.select_raw_section(cx);
                         view.data_names = names;
+                        view.map_entries = maps;
                         view.category = Some(category);
                         view.category_ids = Some(Arc::new(ids));
                     }

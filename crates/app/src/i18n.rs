@@ -86,6 +86,10 @@ impl Language {
             "Open with Windows viewer" => "使用 Windows 查看器打开",
             "Import DBD" => "导入 DBD",
             "Glyphs" => "字形",
+            "Show All" => "显示全部",
+            "Map metadata unavailable; showing named WDT files." => {
+                "地图元数据不可用；显示已命名的 WDT 文件。"
+            }
             "Show Grid" => "显示网格",
             "Show Wireframe" => "显示线框",
             "Show Bones" => "显示骨骼",
