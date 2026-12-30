@@ -99,24 +99,27 @@ pub fn load_options(
 fn npc_equipment_slots(
     display: u32,
     load: &mut impl FnMut(&str, &[&str]) -> io::Result<Table>,
-) -> io::Result<BTreeMap<u32, u32>> {
+) -> io::Result<(u32, BTreeMap<u32, u32>)> {
     let displays = load("CreatureDisplayInfo", &["ExtendedDisplayInfoID"])?;
     let Some(extra) = displays
         .get(&display)
         .map(|row| number(row, 0))
         .filter(|&id| id != 0)
     else {
-        return Ok(BTreeMap::new());
+        return Ok((0, BTreeMap::new()));
     };
     let armor = load(
         "NPCModelItemSlotDisplayInfo",
         &["NpcModelID", "ItemSlot", "ItemDisplayInfoID"],
     )?;
-    Ok(armor
-        .values()
-        .filter(|row| number(row, 0) == extra && number(row, 2) != 0)
-        .filter_map(|row| Some((row.get(1)?.parse::<u32>().ok()?, number(row, 2))))
-        .collect())
+    Ok((
+        extra,
+        armor
+            .values()
+            .filter(|row| number(row, 0) == extra && number(row, 2) != 0)
+            .filter_map(|row| Some((row.get(1)?.parse::<u32>().ok()?, number(row, 2))))
+            .collect(),
+    ))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,14 +129,14 @@ pub struct NpcAttachment {
     pub texture: Option<u32>,
 }
 
-/// Resolve unambiguous head/back models from original NPC slot and item DB2 tables.
-/// Race/gender-dependent alternatives, shoulders and collection models are not guessed.
+/// Resolve actual equipment source models using NPC slot and race/gender metadata.
+/// Explicit shoulder position data identifies the left/right rigid attachments; collection models are not guessed.
 pub fn npc_attachment_models(
     display: u32,
     mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
 ) -> io::Result<Vec<NpcAttachment>> {
-    let slots = npc_equipment_slots(display, &mut load)?;
-    if !slots.contains_key(&0) && !slots.contains_key(&10) {
+    let (extra, slots) = npc_equipment_slots(display, &mut load)?;
+    if ![0, 1, 10].iter().any(|slot| slots.contains_key(slot)) {
         return Ok(Vec::new());
     }
     let displays = load("ItemDisplayInfo", &["ModelResourcesID"])?;
@@ -145,8 +148,70 @@ pub fn npc_attachment_models(
         &["ItemDisplayInfoID", "MaterialResourcesID"],
     )
     .unwrap_or_default();
+    let identity = load(
+        "CreatureDisplayInfoExtra",
+        &["DisplayRaceID", "DisplaySexID"],
+    )
+    .ok()
+    .and_then(|table| table.get(&extra).cloned())
+    .and_then(|row| {
+        Some((
+            row.first()?.parse::<u32>().ok()?,
+            row.get(1)?.parse::<u32>().ok()?,
+        ))
+    });
+    let components = load(
+        "ComponentModelFileData",
+        &["RaceID", "GenderIndex", "PositionIndex"],
+    )
+    .unwrap_or_default();
+    let candidates = |resource| {
+        models
+            .iter()
+            .filter(|(id, row)| **id != 0 && number(row, 0) == resource)
+            .map(|(&id, _)| id)
+            .collect::<Vec<_>>()
+    };
+    let select = |ids: &[u32], position: Option<u32>| -> Option<u32> {
+        let eligible: Vec<_> = ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                position.is_none_or(|pos| {
+                    components
+                        .get(id)
+                        .and_then(|row| row.get(2))
+                        .and_then(|value| value.parse::<u32>().ok())
+                        == Some(pos)
+                })
+            })
+            .collect();
+        if eligible.len() == 1 {
+            return eligible.first().copied();
+        }
+        let (race, sex) = identity?;
+        eligible
+            .into_iter()
+            .filter_map(|id| {
+                let row = components.get(&id)?;
+                let model_race = row.first()?.parse::<u32>().ok()?;
+                let model_sex = row.get(1)?.parse::<u32>().ok()?;
+                let rank = if model_race == race && model_sex == sex {
+                    0
+                } else if model_race == race && model_sex == 2 {
+                    1
+                } else if model_race == 0 {
+                    2
+                } else {
+                    return None;
+                };
+                Some((rank, id))
+            })
+            .min()
+            .map(|(_, id)| id)
+    };
     let mut result = Vec::new();
-    for (slot, point) in [(0, 11), (10, 12)] {
+    for (slot, points) in [(0, &[11][..]), (1, &[6, 5][..]), (10, &[12][..])] {
         let Some(&display) = slots.get(&slot) else {
             continue;
         };
@@ -161,16 +226,7 @@ pub fn npc_attachment_models(
         let Some(&resource) = resources.first() else {
             continue;
         };
-        let mut candidates = models
-            .iter()
-            .filter(|(_, row)| number(row, 0) == resource)
-            .map(|(&id, _)| id);
-        let Some(model) = candidates.next().filter(|&id| id != 0) else {
-            continue;
-        };
-        if candidates.next().is_some() {
-            continue;
-        }
+        let ids = candidates(resource);
         let material_ids: BTreeSet<_> = mats
             .values()
             .filter(|row| number(row, 0) == display)
@@ -184,11 +240,26 @@ pub fn npc_attachment_models(
         let texture = texture_candidates
             .next()
             .filter(|&id| id != 0 && texture_candidates.next().is_none());
-        result.push(NpcAttachment {
-            point,
-            model,
-            texture,
-        });
+        for (index, &point) in points.iter().enumerate() {
+            let model = if slot == 1 {
+                // Only candidates explicitly marked left or right can be
+                // attached to that shoulder; other models may be collections.
+                let mut all = ids.clone();
+                if let Some(&second) = resources.get(1).filter(|&&id| id != resource) {
+                    all.extend(candidates(second));
+                }
+                select(&all, Some(index as u32))
+            } else {
+                select(&ids, None)
+            };
+            if let Some(model) = model {
+                result.push(NpcAttachment {
+                    point,
+                    model,
+                    texture,
+                });
+            }
+        }
     }
     Ok(result)
 }
@@ -198,7 +269,7 @@ pub fn npc_equipment_targets(
     display: u32,
     mut load: impl FnMut(&str, &[&str]) -> io::Result<Table>,
 ) -> io::Result<Vec<u32>> {
-    let slots = npc_equipment_slots(display, &mut load)?;
+    let (_, slots) = npc_equipment_slots(display, &mut load)?;
     if slots.is_empty() {
         return Ok(Vec::new());
     }
@@ -285,6 +356,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn npc_attachments_match_race_gender_and_explicit_shoulder_sides() {
+        let attachments = npc_attachment_models(12, |table, _| {
+            Ok(match table {
+                "CreatureDisplayInfo" => Table::from([row(12, &["77"])]),
+                "CreatureDisplayInfoExtra" => Table::from([row(77, &["3", "1"])]),
+                "NPCModelItemSlotDisplayInfo" => {
+                    Table::from([row(1, &["77", "0", "21"]), row(2, &["77", "1", "22"])])
+                }
+                "ItemDisplayInfo" => Table::from([row(21, &["91,0"]), row(22, &["92,92"])]),
+                "ModelFileData" => Table::from([
+                    row(42, &["91"]),
+                    row(43, &["91"]),
+                    row(44, &["91"]),
+                    row(45, &["92"]),
+                    row(46, &["92"]),
+                    row(47, &["92"]),
+                    row(48, &["92"]),
+                ]),
+                "ComponentModelFileData" => Table::from([
+                    row(42, &["3", "2", "0"]),
+                    row(43, &["3", "1", "0"]),
+                    row(44, &["4", "1", "0"]),
+                    row(45, &["3", "0", "0"]),
+                    row(46, &["3", "2", "0"]),
+                    row(47, &["0", "2", "1"]),
+                    row(48, &["3", "1", "2"]),
+                ]),
+                "TextureFileData" | "ItemDisplayInfoModelMatRes" => Table::new(),
+                _ => unreachable!(),
+            })
+        })
+        .unwrap();
+        assert_eq!(
+            attachments
+                .iter()
+                .map(|a| (a.point, a.model))
+                .collect::<Vec<_>>(),
+            [(11, 43), (6, 46), (5, 47)]
+        );
+    }
+    #[test]
     fn npc_attachments_resolve_unique_models_and_preserve_ambiguity() {
         let attachments = npc_attachment_models(12, |table, _| {
             Ok(match table {
@@ -300,6 +412,7 @@ mod tests {
                 }
                 "TextureFileData" => Table::from([row(50, &["95", "0"]), row(51, &["95", "1"])]),
                 "ItemDisplayInfoModelMatRes" => Table::from([row(1, &["21", "95"])]),
+                "CreatureDisplayInfoExtra" | "ComponentModelFileData" => Table::new(),
                 _ => unreachable!(),
             })
         })

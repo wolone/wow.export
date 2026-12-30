@@ -50,3 +50,5 @@
 - Zones 叠加层已恢复：依据 WorldMapOverlay / WorldMapOverlayTile 的实际关联、偏移与行列组合，支持底图与叠加层独立开关、透明图层和原尺寸 PNG 导出；缺少可选叠加层元数据时保留底图并显示提示。
 
 - NPC 装备按钮支持实际头部/背部单一对应装备模型、原版附着点与可替换纹理，附加模型进入模型预览、纹理条和已选网格导出；重置恢复基础模型及纹理条。肩部及种族性别多候选、集合模型、皮肤合成与头盔隐藏规则尚未完整迁移。
+
+- NPC 装备模型现根据 DisplayRaceID/DisplaySexID 和 ComponentModelFileData 匹配种族与性别；具有明确 PositionIndex 的左右肩部模型可随父骨骼预览、导出与重置。复杂集合模型仍待迁移。

@@ -285,8 +285,8 @@ impl Language {
             "Reset NPC equipment geometry" => "重置 NPC 装备几何组件",
             "Apply NPC equipment" => "应用 NPC 装备",
             "Apply NPC equipment geometry" => "应用 NPC 装备几何组件",
-            "Geosets and supported rigid head/back attachments. Collection models, skin composition and helmet visibility rules are not applied." => {
-                "支持几何组及头部和背部刚性附件；尚未应用集合模型、皮肤合成及头盔可见性规则。"
+            "Geosets and supported rigid head/shoulder/back attachments. Collection models, skin composition and helmet visibility rules are not applied." => {
+                "支持几何组及头部、肩部和背部刚性附件；尚未应用集合模型、皮肤合成及头盔可见性规则。"
             }
             "Geometry only; equipment resets manual group visibility. Attachments, textures and helmet rules are not applied." => {
                 "仅调整几何组件；装备会重置手动分组可见性。不应用附着模型、纹理和头盔规则。"

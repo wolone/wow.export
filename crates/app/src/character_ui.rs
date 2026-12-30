@@ -224,7 +224,7 @@ impl SourceView {
             .child(div().id("npc-equipment").role(Role::Button).cursor_pointer()
                 .child(self.t(if self.npc_equipment_applied {"Reset NPC equipment"} else {"Apply NPC equipment"}))
                 .on_click(cx.listener(|view,_,_,cx| view.toggle_npc_equipment(cx))))
-            .child(div().text_sm().child(self.t("Geosets and supported rigid head/back attachments. Collection models, skin composition and helmet visibility rules are not applied.")))
+            .child(div().text_sm().child(self.t("Geosets and supported rigid head/shoulder/back attachments. Collection models, skin composition and helmet visibility rules are not applied.")))
     }
 
     pub(super) fn load_character_options(&mut self, cx: &mut Context<Self>) {
