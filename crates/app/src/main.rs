@@ -1,4 +1,5 @@
 mod assets;
+mod catalog_ui;
 mod data_ui;
 mod map_export;
 mod map_ui;
@@ -85,6 +86,9 @@ struct SourceView {
     animation_task: Option<gpui::Task<()>>,
     overwrite: bool,
     map_page: usize,
+    catalog: Option<wow_export_core::catalog::Catalog>,
+    catalog_page: usize,
+    schema_dir: Option<PathBuf>,
     map_selected: BTreeSet<u32>,
 }
 
@@ -123,6 +127,9 @@ impl SourceView {
             animation_task: None,
             overwrite: false,
             map_page: 0,
+            catalog: None,
+            catalog_page: 0,
+            schema_dir: None,
             map_selected: BTreeSet::new(),
         }
     }
@@ -194,6 +201,8 @@ impl SourceView {
                         view.page = 0;
                         view.clear_inspection();
                         view.selected.clear();
+                        view.catalog = None;
+                        view.catalog_page = 0;
                         view.batch_status = None;
                         view.error = None;
                     }
@@ -322,6 +331,8 @@ impl SourceView {
                         view.page = 0;
                         view.clear_inspection();
                         view.selected.clear();
+                        view.catalog = None;
+                        view.catalog_page = 0;
                         view.batch_status = None;
                     }
                     Err(error) => view.error = Some(error.to_string()),
@@ -366,6 +377,8 @@ impl SourceView {
                         view.clear_filter();
                         view.clear_inspection();
                         view.selected.clear();
+                        view.catalog = None;
+                        view.catalog_page = 0;
                         view.batch_status = None;
                         view.listfile = None;
                     }
@@ -426,6 +439,8 @@ impl SourceView {
                         view.clear_filter();
                         view.clear_inspection();
                         view.selected.clear();
+                        view.catalog = None;
+                        view.catalog_page = 0;
                         view.batch_status = None;
                     }
                     Err(error) => view.error = Some(error.to_string()),
@@ -444,6 +459,16 @@ impl SourceView {
         &mut self,
         id: u32,
         tile: Option<map_export::MapTile>,
+        cx: &mut Context<Self>,
+    ) {
+        self.inspect_variant(id, tile, Vec::new(), cx);
+    }
+
+    fn inspect_variant(
+        &mut self,
+        id: u32,
+        tile: Option<map_export::MapTile>,
+        variants: Vec<u32>,
         cx: &mut Context<Self>,
     ) {
         if self.loading {
@@ -469,6 +494,7 @@ impl SourceView {
                             bytes,
                             name,
                             matches!(build, ActiveBuild::Mpq(_)),
+                            &variants,
                             |name| build.resolve_name(name, listfile.as_deref()),
                             |child| build.read_file(child, locale, &token),
                         );
@@ -1245,6 +1271,8 @@ impl SourceView {
                             .on_click(cx.listener(|view, _, _, cx| {
                                 if !view.loading {
                                     view.selected.clear();
+                                    view.catalog = None;
+                                    view.catalog_page = 0;
                                     cx.notify();
                                 }
                             }))
@@ -1310,6 +1338,8 @@ impl SourceView {
             return;
         }
         self.selected.clear();
+        self.catalog = None;
+        self.catalog_page = 0;
         self.batch_status = None;
         self.cancel(cx);
         self.active_build = None;
@@ -1796,6 +1826,10 @@ impl SourceView {
                         ),
                     )),
             )
+            .when(
+                !matches!(self.active_build, Some(ActiveBuild::Mpq(_))),
+                |panel| panel.child(self.catalog_controls(cx)),
+            )
             .child(
                 div()
                     .flex()
@@ -2190,16 +2224,28 @@ impl Render for SourceView {
     }
 }
 
+#[derive(Clone, Copy)]
+enum SmokeOutput {
+    Model,
+    Map,
+    Catalog,
+}
 fn verify_source(
     window: &mut Window,
     cx: &mut Context<SourceView>,
     verify_build: bool,
     verify_texture: bool,
     verify_animation: bool,
-    model_output: Option<PathBuf>,
-    map_output: Option<PathBuf>,
+    output_mode: Option<(SmokeOutput, PathBuf)>,
 ) {
     cx.spawn_in(window, async move |this, cx| {
+        let (model_output,map_output,catalog_output)=match output_mode{
+            Some((SmokeOutput::Model,p))=>(Some(p),None,None),
+            Some((SmokeOutput::Map,p))=>(None,Some(p),None),
+            Some((SmokeOutput::Catalog,p))=>(None,None,Some(p)),
+            None=>(None,None,None),
+        };
+        let mut catalog_step=0;
         let mut started_build = false;
         let mut attempted_keys = false;
         let mut started_inspect = false;
@@ -2211,7 +2257,7 @@ fn verify_source(
         let mut mpq_step=0;
         let mut animation_step=0;
         let output = verify_texture.then(|| tempfile::tempdir().expect("smoke output directory"));
-        for _ in 0..if map_output.is_some() || model_output.is_some() {120} else {30} {
+        for _ in 0..if map_output.is_some() || model_output.is_some() || catalog_output.is_some() {120} else {30} {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(1))
                 .await;
@@ -2335,6 +2381,33 @@ fn verify_source(
                         }
                         texture_step += 1;
                         if texture_step <= 7 { return false; }
+                    }
+                    if let Some(path)=catalog_output.as_ref(){
+                        use wow_export_core::catalog::CatalogKind;
+                        match catalog_step{
+                            0=>{
+                                view.schema_dir=view.installation.as_ref().map(|p|p.join("definitions"));
+                                view.load_catalog(CatalogKind::Decor,false,_cx);
+                            }
+                            1=>{
+                                let catalog=view.catalog.as_ref().expect("DB2 decor catalog");
+                                assert_eq!(catalog.entries.len(),1);
+                                let entry=&catalog.entries[0];
+                                assert_eq!(entry.name,"Test Chair");
+                                assert_eq!(entry.models,[42]);
+                                view.inspect_variant(42,None,Vec::new(),_cx);
+                            }
+                            2=>{
+                                assert_eq!(view.inspected.as_ref().unwrap().model.as_ref().unwrap().mesh.triangle_count(),1);
+                                view.export_model(ModelFormat::Glb,Some(path.clone()),_cx);
+                            }
+                            _=>{
+                                assert_eq!(&std::fs::read(path.join("file_42.glb")).unwrap()[..4],b"glTF");
+                                println!("CATALOG SMOKE PASS: typed HouseDecor DB2 -> local DBD -> named model -> GLB");
+                            }
+                        }
+                        catalog_step+=1;
+                        if catalog_step<=3{return false}
                     }
                     if let Some(path) = map_output.as_ref() {
                         use wow_export_core::terrain::HeightFormat;
@@ -2586,8 +2659,10 @@ fn main() {
     let model_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-model"));
     let animation_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-animation"));
     let mpq_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-mpq"));
+    let catalog_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-catalog"));
     let map_smoke = first.as_deref() == Some(std::ffi::OsStr::new("--smoke-map"));
-    let build_smoke = mpq_smoke
+    let build_smoke = catalog_smoke
+        || mpq_smoke
         || map_smoke
         || animation_smoke
         || model_smoke
@@ -2595,24 +2670,26 @@ fn main() {
         || first.as_deref() == Some(std::ffi::OsStr::new("--smoke-build"));
     let smoke = build_smoke || first.as_deref() == Some(std::ffi::OsStr::new("--smoke-source"));
     let installation = if smoke { args.next() } else { first }.map(PathBuf::from);
-    let model_output = if model_smoke || mpq_smoke {
-        args.next().map(PathBuf::from)
+    let mode = if catalog_smoke {
+        Some(SmokeOutput::Catalog)
+    } else if map_smoke {
+        Some(SmokeOutput::Map)
+    } else if model_smoke || mpq_smoke {
+        Some(SmokeOutput::Model)
     } else {
         None
     };
-    let map_output = if map_smoke {
-        args.next().map(PathBuf::from)
-    } else {
-        None
-    };
-    if map_smoke && map_output.as_ref().is_none_or(|path| !path.is_dir()) {
-        eprintln!("Usage: wow-export-app --smoke-map <installation> <output-dir>");
-        std::process::exit(2);
-    }
-    if (model_smoke || mpq_smoke) && model_output.as_ref().is_none_or(|path| !path.is_dir()) {
-        eprintln!("Usage: wow-export-app --smoke-model <installation> <existing-empty-output-dir>");
-        std::process::exit(2);
-    }
+    let output_mode = mode.map(|mode| {
+        let path = args
+            .next()
+            .map(PathBuf::from)
+            .filter(|path| path.is_dir())
+            .unwrap_or_else(|| {
+                eprintln!("Smoke requires an existing empty output directory");
+                std::process::exit(2)
+            });
+        (mode, path)
+    });
     if smoke && installation.is_none() {
         eprintln!("Usage: wow-export-app --smoke-source <installation>");
         std::process::exit(2);
@@ -2648,8 +2725,7 @@ fn main() {
                                 build_smoke,
                                 texture_smoke,
                                 animation_smoke,
-                                model_output,
-                                map_output,
+                                output_mode,
                             );
                         }
                         view

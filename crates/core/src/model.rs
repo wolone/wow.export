@@ -58,6 +58,7 @@ pub struct M2 {
     vertices: Vec<Vertex>,
     pub skin_ids: Vec<u32>,
     pub texture_ids: Vec<u32>,
+    texture_types: Vec<u32>,
     texture_lookup: Vec<u16>,
     material_flags: Vec<(u16, u16)>,
     pub skeleton_id: Option<u32>,
@@ -77,7 +78,13 @@ impl M2 {
         if views == 0 || views > all_skins.len() || all_skins[..views].contains(&0) {
             return Err(invalid("M2 SFID does not contain its declared skins"));
         }
-        let texture_count = array(body, 80, 16, MAX_VERTICES)?.len() / 16;
+        let texture_types: Vec<_> = array(body, 80, 16, MAX_VERTICES)?
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .map(|tex| u32_at(tex, 0))
+            .collect();
+        let texture_count = texture_types.len();
         let texture_ids = match get(&chunks, b"TXID") {
             Some(data) => {
                 let ids = ids(data)?;
@@ -101,6 +108,7 @@ impl M2 {
             vertices,
             skin_ids: all_skins,
             texture_ids,
+            texture_types,
             texture_lookup,
             material_flags,
             skeleton_id: get(&chunks, b"SKID")
@@ -109,6 +117,18 @@ impl M2 {
                 .filter(|&id| id != 0),
             rig,
         })
+    }
+
+    /// Apply CreatureDisplayInfo slots only to replaceable monster texture types 11–13.
+    pub fn set_creature_textures(&mut self, variants: &[u32]) {
+        for (&kind, id) in self.texture_types.iter().zip(&mut self.texture_ids) {
+            if (11..=13).contains(&kind)
+                && let Some(&replacement) = variants.get((kind - 11) as usize)
+                && replacement != 0
+            {
+                *id = replacement;
+            }
+        }
     }
 
     /// Resolve the two-level SKIN index mapping and preserve each submesh and texture layer.
@@ -540,6 +560,21 @@ pub(crate) fn invalid(message: &'static str) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn creature_variant_slots_preserve_zero_and_nonreplaceable_textures() {
+        let mut model = M2 {
+            vertices: Vec::new(),
+            skin_ids: vec![],
+            texture_ids: vec![90, 91, 92, 93],
+            texture_types: vec![0, 11, 12, 13],
+            texture_lookup: vec![],
+            material_flags: vec![],
+            skeleton_id: None,
+            rig: Rig::default(),
+        };
+        model.set_creature_textures(&[0, 44, 45]);
+        assert_eq!(model.texture_ids, [90, 91, 44, 45]);
+    }
 
     fn put32(data: &mut [u8], offset: usize, value: u32) {
         data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());

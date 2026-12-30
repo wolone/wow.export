@@ -1,6 +1,7 @@
 //! UI-independent World of Warcraft metadata and resource formats.
 
 pub mod blp;
+pub mod catalog;
 pub mod dbd;
 pub mod mesh_export;
 pub mod model;

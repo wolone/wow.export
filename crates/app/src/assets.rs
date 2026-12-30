@@ -120,6 +120,7 @@ impl Asset {
         bytes: Vec<u8>,
         name: Option<&str>,
         legacy_source: bool,
+        variants: &[u32],
         resolve: impl FnMut(&str) -> Option<u32>,
         read: impl FnMut(u32) -> io::Result<Vec<u8>>,
     ) -> Self {
@@ -201,7 +202,7 @@ impl Asset {
                 Some("FileDataID dependencies cannot use MPQ catalog indices".into()),
             )
         } else if bytes.starts_with(b"MD21") || bytes.starts_with(b"REVM") {
-            match ModelPreview::load(&bytes, read) {
+            match ModelPreview::load_with_variants(&bytes, variants, read) {
                 Ok(model) => (Some(model), None),
                 Err(error) => (None, Some(error.to_string())),
             }

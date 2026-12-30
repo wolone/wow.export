@@ -1,0 +1,373 @@
+//! Model catalogs built on matching local DBD definitions and verified CASC DB2 files.
+use crate::{SourceView, sources::ActiveBuild};
+use gpui::{AppContext, Context, IntoElement, PathPromptOptions, Role, div, prelude::*, rgb};
+use std::{
+    collections::BTreeMap,
+    io::{self, Read},
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use wow_export_core::{
+    catalog::{CatalogKind, Table, build_catalog},
+    dbd::Schema,
+    wdc::Wdc,
+};
+use wow_export_storage::listfile::Listfile;
+
+struct TableContext<'a> {
+    build: &'a ActiveBuild,
+    list: &'a Listfile,
+    dir: &'a Path,
+    version: Option<&'a str>,
+    locale: u32,
+    cancel: &'a AtomicBool,
+}
+fn read_table(context: &TableContext, table: &str, fields: &[&str]) -> io::Result<Table> {
+    let TableContext {
+        build,
+        list,
+        dir,
+        version,
+        locale,
+        cancel,
+    } = context;
+    let (version, locale) = (*version, *locale);
+    if cancel.load(Ordering::Relaxed) {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "catalog cancelled",
+        ));
+    }
+    let name = format!("dbfilesclient/{table}.db2");
+    let id = build
+        .resolve_name(&name, Some(list))
+        .ok_or_else(|| io::Error::other(format!("Listfile missing {name}")))?;
+    let bytes = build.read_file(id, locale, cancel)?;
+    let decoded = Wdc::parse(&bytes).map_err(|e| io::Error::other(format!("{table}: {e}")))?;
+    let mut path = dir.join(format!("{table}.dbd"));
+    if !path.is_file() {
+        path = dir.join("definitions").join(format!("{table}.dbd"));
+    }
+    let mut text = String::new();
+    std::fs::File::open(&path)?
+        .take(4 * 1024 * 1024 + 1)
+        .read_to_string(&mut text)?;
+    let schema = Schema::select(&text, version, Some(decoded.layout_hash))
+        .map_err(|e| io::Error::other(format!("{table}: {e}")))?;
+    let indices = fields
+        .iter()
+        .map(|name| {
+            schema
+                .fields
+                .iter()
+                .position(|f| f.name == *name)
+                .ok_or_else(|| io::Error::other(format!("{table}: missing column {name}")))
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    let mut rows = BTreeMap::new();
+    let mut allocated = 0usize;
+    decoded.visit_typed(&schema, |id, values| {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "catalog cancelled",
+            ));
+        }
+        if rows.len() >= 1_000_000 {
+            return Err(io::Error::other("catalog row limit exceeded"));
+        }
+        let projected = indices
+            .iter()
+            .map(|&i| values[i].clone())
+            .collect::<Vec<_>>();
+        allocated = allocated
+            .checked_add(projected.iter().map(String::len).sum())
+            .ok_or_else(|| io::Error::other("catalog memory limit exceeded"))?;
+        if allocated > 128 * 1024 * 1024 {
+            return Err(io::Error::other("catalog projection exceeds memory limit"));
+        }
+        rows.insert(id, projected);
+        Ok(())
+    })?;
+    Ok(rows)
+}
+
+impl SourceView {
+    pub(super) fn load_catalog(
+        &mut self,
+        kind: CatalogKind,
+        force_pick: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.loading {
+            return;
+        }
+        let Some(build) = self.active_build.clone() else {
+            return;
+        };
+        if matches!(build, ActiveBuild::Mpq(_)) {
+            self.error = Some("Modern DB2 catalogs require a CASC build".into());
+            cx.notify();
+            return;
+        }
+        let Some(list) = self.listfile.clone() else {
+            self.error = Some("Import the CASC listfile before loading game catalogs".into());
+            cx.notify();
+            return;
+        };
+        let current = if force_pick {
+            None
+        } else {
+            self.schema_dir.clone()
+        };
+        let receiver = current.is_none().then(|| {
+            cx.prompt_for_paths(PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Select local WoWDBDefs directory".into()),
+            })
+        });
+        let version = if self.builds.len() == 1 {
+            Some(self.builds[0].version.clone())
+        } else {
+            None
+        };
+        let locale = self.locale;
+        let token = Arc::new(AtomicBool::new(false));
+        self.cancel_token = Some(token.clone());
+        self.loading = true;
+        self.error = None;
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let picked = match receiver {
+                Some(receiver) => match receiver.await {
+                    Ok(Ok(Some(paths))) => Ok(paths.into_iter().next()),
+                    Ok(Ok(None)) => Ok(None),
+                    Ok(Err(e)) => Err(e.to_string()),
+                    Err(e) => Err(e.to_string()),
+                },
+                None => Ok(current),
+            };
+            let result = match picked {
+                Ok(Some(path)) => {
+                    cx.background_spawn(async move {
+                        build_catalog(kind, |table, fields| {
+                            read_table(
+                                &TableContext {
+                                    build: &build,
+                                    list: &list,
+                                    dir: &path,
+                                    version: version.as_deref(),
+                                    locale,
+                                    cancel: &token,
+                                },
+                                table,
+                                fields,
+                            )
+                        })
+                        .map(|catalog| Some((path, catalog)))
+                        .map_err(|e| e.to_string())
+                    })
+                    .await
+                }
+                Ok(None) => Ok(None),
+                Err(e) => Err(e),
+            };
+            this.update(cx, |view, cx| {
+                view.loading = false;
+                view.cancel_token = None;
+                match result {
+                    Ok(Some((path, catalog))) => {
+                        view.schema_dir = Some(path);
+                        view.catalog = Some(catalog);
+                        view.catalog_page = 0;
+                    }
+                    Ok(None) => {}
+                    Err(e) => view.error = Some(e),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    pub(super) fn catalog_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut panel =
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_1()
+                .rounded_md()
+                .bg(rgb(0x222a34))
+                .child(
+                    div().flex().flex_wrap().gap_1().children(
+                        [
+                            CatalogKind::Characters,
+                            CatalogKind::Creatures,
+                            CatalogKind::Items,
+                            CatalogKind::Decor,
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, kind)| {
+                            div()
+                                .id(("catalog-kind", i))
+                                .role(Role::Button)
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .bg(rgb(0x315e86))
+                                .cursor_pointer()
+                                .child(kind.title())
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.load_catalog(kind, false, cx)
+                                }))
+                        }),
+                    ),
+                );
+        if let Some(catalog) = &self.catalog {
+            let kind = catalog.kind;
+            let query = self.search_query.to_lowercase();
+            let matches = |entry: &&wow_export_core::catalog::Entry| {
+                query.is_empty()
+                    || entry.name.to_lowercase().contains(&query)
+                    || entry.id.to_string() == query
+                    || entry.models.iter().any(|id| id.to_string() == query)
+            };
+            let count = catalog.entries.iter().filter(matches).count();
+            let pages = count.div_ceil(5).max(1);
+            let page = self.catalog_page.min(pages - 1);
+            panel =
+                panel.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(format!(
+                            "{}: {count}/{} entries | {} missing links | {}/{}",
+                            kind.title(),
+                            catalog.entries.len(),
+                            catalog.missing_links,
+                            page + 1,
+                            pages
+                        ))
+                        .child(
+                            div()
+                                .id("catalog-prev")
+                                .role(Role::Button)
+                                .cursor_pointer()
+                                .child("Previous")
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.catalog_page = page.saturating_sub(1);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .id("catalog-next")
+                                .role(Role::Button)
+                                .cursor_pointer()
+                                .child("Next")
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.catalog_page = (page + 1).min(pages - 1);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .id("catalog-schema")
+                                .role(Role::Button)
+                                .cursor_pointer()
+                                .child("Change DBD folder")
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.load_catalog(kind, true, cx)
+                                })),
+                        )
+                        .child(
+                            div()
+                                .id("catalog-close")
+                                .role(Role::Button)
+                                .cursor_pointer()
+                                .child("Close catalog")
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.catalog = None;
+                                    cx.notify();
+                                })),
+                        ),
+                );
+            for warning in &catalog.warnings {
+                panel = panel.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0xefab85))
+                        .child(warning.clone()),
+                );
+            }
+            panel = panel.children(
+                catalog
+                    .entries
+                    .iter()
+                    .filter(matches)
+                    .skip(page * 5)
+                    .take(5)
+                    .enumerate()
+                    .map(|(i, entry)| {
+                        let mut row = div().flex().flex_wrap().gap_1().child(format!(
+                            "{} [{}] display {} | {} models / {} textures",
+                            entry.name,
+                            entry.id,
+                            entry.display_id,
+                            entry.models.len(),
+                            entry.textures.iter().filter(|&&id| id != 0).count()
+                        ));
+                        for (j, &id) in entry.models.iter().take(8).enumerate() {
+                            let variants = if entry.creature_variants {
+                                entry.textures.clone()
+                            } else {
+                                Vec::new()
+                            };
+                            row = row.child(
+                                div()
+                                    .id(("catalog-model", i * 16 + j))
+                                    .role(Role::Button)
+                                    .px_1()
+                                    .bg(rgb(0x315e86))
+                                    .cursor_pointer()
+                                    .child(format!("Model {id}"))
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.inspect_variant(id, None, variants.clone(), cx)
+                                    })),
+                            );
+                        }
+                        for (j, &id) in entry
+                            .textures
+                            .iter()
+                            .filter(|&&id| id != 0)
+                            .take(4)
+                            .enumerate()
+                        {
+                            row = row.child(
+                                div()
+                                    .id(("catalog-texture", i * 16 + j))
+                                    .role(Role::Button)
+                                    .px_1()
+                                    .bg(rgb(0x343c46))
+                                    .cursor_pointer()
+                                    .child(format!("Texture {id}"))
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.inspect_resource(id, cx)
+                                    })),
+                            );
+                        }
+                        row
+                    }),
+            );
+        }
+        panel
+    }
+}

@@ -18,12 +18,17 @@ pub struct ModelPreview {
 }
 
 impl ModelPreview {
-    pub fn load(
+    pub fn load(bytes: &[u8], read: impl FnMut(u32) -> io::Result<Vec<u8>>) -> io::Result<Self> {
+        Self::load_with_variants(bytes, &[], read)
+    }
+    pub fn load_with_variants(
         bytes: &[u8],
+        variants: &[u32],
         mut read: impl FnMut(u32) -> io::Result<Vec<u8>>,
     ) -> io::Result<Self> {
         let mesh = if bytes.starts_with(b"MD21") {
             let mut model = M2::parse(bytes)?;
+            model.set_creature_textures(variants);
             if let Some(id) = model.skeleton_id {
                 model.rig = load_skeleton(id, &mut read)?;
             }

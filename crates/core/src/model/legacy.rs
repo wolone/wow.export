@@ -91,6 +91,7 @@ pub fn legacy_mesh(
         let model = M2 {
             vertices,
             skin_ids: Vec::new(),
+            texture_types: Vec::new(),
             texture_ids,
             texture_lookup,
             material_flags,
