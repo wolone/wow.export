@@ -88,6 +88,17 @@ impl ActiveBuild {
         }
     }
 
+    pub fn resolve_name(
+        &self,
+        name: &str,
+        listfile: Option<&wow_export_storage::listfile::Listfile>,
+    ) -> Option<u32> {
+        match self {
+            Self::Mpq(build) => build.lock().ok()?.id_for_name(name),
+            _ => listfile?.id_for_name(name),
+        }
+    }
+
     pub fn read_file(&self, id: u32, locale: u32, cancel: &AtomicBool) -> io::Result<Vec<u8>> {
         if cancel.load(Ordering::Relaxed) {
             return Err(io::Error::new(

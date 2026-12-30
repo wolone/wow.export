@@ -2,6 +2,82 @@
 use std::{io, path::PathBuf};
 use wow_mpq::ArchiveBuilder;
 
+fn put(data: &mut [u8], offset: usize, value: u32) {
+    data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+}
+fn pair(data: &mut Vec<u8>, header: usize, bytes: &[u8], count: u32) {
+    let offset = data.len() as u32;
+    put(data, header, count);
+    put(data, header + 4, offset);
+    data.extend(bytes);
+}
+fn chunk(tag: &[u8; 4], body: &[u8], out: &mut Vec<u8>) {
+    out.extend(tag);
+    out.extend((body.len() as u32).to_le_bytes());
+    out.extend(body);
+}
+fn geometry() -> [Vec<u8>; 5] {
+    let mut m2 = vec![0; 160];
+    m2[..4].copy_from_slice(b"MD20");
+    put(&mut m2, 4, 264);
+    put(&mut m2, 68, 1);
+    let mut vertices = [0; 144];
+    put(&mut vertices, 48, 1f32.to_bits());
+    put(&mut vertices, 100, 1f32.to_bits());
+    pair(&mut m2, 60, &vertices, 3);
+    let name = b"synthetic\\wood.blp\0";
+    let pos = m2.len() as u32;
+    m2.extend(name);
+    let mut texture = [0; 16];
+    put(&mut texture, 8, name.len() as u32);
+    put(&mut texture, 12, pos);
+    pair(&mut m2, 80, &texture, 1);
+    pair(&mut m2, 112, &[0; 4], 1);
+    pair(&mut m2, 128, &[0; 2], 1);
+    let mut skin = vec![0; 48];
+    skin[..4].copy_from_slice(b"SKIN");
+    pair(&mut skin, 4, &[0, 0, 1, 0, 2, 0], 3);
+    pair(&mut skin, 12, &[0, 0, 1, 0, 2, 0], 3);
+    let mut sub = [0; 48];
+    sub[10] = 3;
+    pair(&mut skin, 28, &sub, 1);
+    let mut unit = [0; 24];
+    unit[14] = 1;
+    pair(&mut skin, 36, &unit, 1);
+    let mut wmo = Vec::new();
+    chunk(b"REVM", &17u32.to_le_bytes(), &mut wmo);
+    let mut header = [0; 64];
+    put(&mut header, 0, 1);
+    put(&mut header, 4, 1);
+    chunk(b"DHOM", &header, &mut wmo);
+    chunk(b"XTOM", name, &mut wmo);
+    chunk(b"TMOM", &[0; 64], &mut wmo);
+    let mut group = Vec::new();
+    chunk(b"REVM", &17u32.to_le_bytes(), &mut group);
+    let mut body = vec![0; 68];
+    let mut positions = [0; 36];
+    put(&mut positions, 12, 1f32.to_bits());
+    put(&mut positions, 28, 1f32.to_bits());
+    chunk(b"TVOM", &positions, &mut body);
+    chunk(b"RNOM", &[0; 36], &mut body);
+    chunk(b"VTOM", &[0; 24], &mut body);
+    chunk(b"IVOM", &[0, 0, 1, 0, 2, 0], &mut body);
+    let mut batch = [0; 24];
+    batch[16] = 3;
+    chunk(b"ABOM", &batch, &mut body);
+    chunk(b"PGOM", &body, &mut group);
+    let mut blp = vec![0; 148];
+    blp[..4].copy_from_slice(b"BLP2");
+    put(&mut blp, 4, 1);
+    blp[8] = 3;
+    blp[9] = 8;
+    put(&mut blp, 12, 1);
+    put(&mut blp, 16, 1);
+    put(&mut blp, 20, 148);
+    put(&mut blp, 84, 4);
+    blp.extend([10, 20, 230, 255]);
+    [m2, skin, wmo, group, blp]
+}
 fn main() -> io::Result<()> {
     let dir = PathBuf::from(
         std::env::args_os()
@@ -21,10 +97,16 @@ fn main() -> io::Result<()> {
     let mut manifest = b"IN\x01\x10\0\0\0\0\0\x01synthetic/file\0".to_vec();
     manifest.extend([0; 16]);
     manifest.extend(42u32.to_be_bytes());
+    let [m2, skin, wmo, group, blp] = geometry();
     ArchiveBuilder::new()
         .add_file_data(b"old text".to_vec(), "Synthetic\\Asset.txt")
         .add_file_data(dbc, "synthetic\\data.dbc")
         .add_file_data(manifest, "synthetic\\install.bin")
+        .add_file_data(m2, "synthetic\\model.m2")
+        .add_file_data(skin, "synthetic\\model00.skin")
+        .add_file_data(blp, "synthetic\\wood.blp")
+        .add_file_data(wmo, "synthetic\\world.wmo")
+        .add_file_data(group, "synthetic\\world_000.wmo")
         .build(dir.join("base.mpq"))
         .map_err(io::Error::other)?;
     ArchiveBuilder::new()

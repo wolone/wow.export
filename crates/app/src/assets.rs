@@ -115,7 +115,14 @@ pub struct Asset {
 }
 
 impl Asset {
-    pub fn inspect(id: u32, bytes: Vec<u8>, read: impl FnMut(u32) -> io::Result<Vec<u8>>) -> Self {
+    pub fn inspect(
+        id: u32,
+        bytes: Vec<u8>,
+        name: Option<&str>,
+        legacy_source: bool,
+        resolve: impl FnMut(&str) -> Option<u32>,
+        read: impl FnMut(u32) -> io::Result<Vec<u8>>,
+    ) -> Self {
         let (texture, preview_error) = if bytes.starts_with(b"BLP2") {
             match Texture::decode(&bytes, 0, 15) {
                 Ok(texture) => (Some(texture), None),
@@ -154,6 +161,30 @@ impl Asset {
                     Err(error) => (None, Some(error.to_string())),
                 },
             }
+        } else if bytes.starts_with(b"MD20")
+            || (legacy_source
+                && bytes.starts_with(b"REVM")
+                && name.is_some_and(|n| n.ends_with(".wmo")))
+        {
+            match wow_export_core::model::legacy_mesh(
+                &bytes,
+                name.unwrap_or("unknown.m2"),
+                resolve,
+                read,
+            ) {
+                Ok((mesh, missing)) => (
+                    Some(ModelPreview::new(Arc::new(mesh), 0, 1.)),
+                    Some(format!(
+                        "Legacy static mesh | Unresolved texture names: {missing} | Animation not yet supported"
+                    )),
+                ),
+                Err(error) => (None, Some(error.to_string())),
+            }
+        } else if legacy_source && (bytes.starts_with(b"MD21") || bytes.starts_with(b"REVM")) {
+            (
+                None,
+                Some("FileDataID dependencies cannot use MPQ catalog indices".into()),
+            )
         } else if bytes.starts_with(b"MD21") || bytes.starts_with(b"REVM") {
             match ModelPreview::load(&bytes, read) {
                 Ok(model) => (Some(model), None),

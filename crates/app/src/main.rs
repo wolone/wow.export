@@ -453,6 +453,7 @@ impl SourceView {
             return;
         };
         let locale = self.locale;
+        let listfile = self.listfile.clone();
         let token = Arc::new(AtomicBool::new(false));
         self.cancel_token = Some(token.clone());
         self.loading = true;
@@ -462,15 +463,15 @@ impl SourceView {
             let result = cx
                 .background_spawn(async move {
                     build.read_file(id, locale, &token).map(|bytes| {
-                        let mut asset = Asset::inspect(id, bytes, |child| {
-                            if matches!(build, ActiveBuild::Mpq(_)) {
-                                Err(std::io::Error::other(
-                                    "Legacy name-based model dependencies not yet supported",
-                                ))
-                            } else {
-                                build.read_file(child, locale, &token)
-                            }
-                        });
+                        let name = listfile.as_ref().and_then(|list| list.name(id));
+                        let mut asset = Asset::inspect(
+                            id,
+                            bytes,
+                            name,
+                            matches!(build, ActiveBuild::Mpq(_)),
+                            |name| build.resolve_name(name, listfile.as_deref()),
+                            |child| build.read_file(child, locale, &token),
+                        );
                         asset.map_tile = tile;
                         asset
                     })
@@ -2398,13 +2399,33 @@ fn verify_source(
                                 assert!(asset.data.as_ref().unwrap().csv);
                                 view.export_asset(ExportFormat::Csv,Some(path.join("install.csv")),_cx);
                             }
+                            7=>{
+                                assert!(std::fs::read_to_string(path.join("install.csv")).unwrap().contains("synthetic/file"));
+                                view.inspect_resource(4,_cx);
+                            }
+                            8=>{
+                                let model=asset.model.as_ref().expect("legacy M2 preview");
+                                assert_eq!(model.mesh.triangle_count(),1);
+                                view.export_model(ModelFormat::Obj,Some(path.clone()),_cx);
+                            }
+                            9=>{
+                                assert!(path.join("file_4.obj").is_file());
+                                assert_eq!(image::open(path.join("texture_6.png")).unwrap().to_rgba8().as_raw(), &[230,20,10,255]);
+                                view.inspect_resource(7,_cx);
+                            }
+                            10=>{
+                                let model=asset.model.as_ref().expect("legacy WMO preview");
+                                assert_eq!(model.mesh.triangle_count(),1);
+                                view.export_model(ModelFormat::Glb,Some(path.clone()),_cx);
+                            }
                             _=>{
+                                assert_eq!(&std::fs::read(path.join("file_7.glb")).unwrap()[..4],b"glTF");
                                 assert!(std::fs::read_to_string(path.join("install.csv")).unwrap().contains("synthetic/file"));
                                 println!("MPQ SMOKE PASS: archive precedence, named search, text and RAW, WDBC and install manifest CSV");
                             }
                         }
                         mpq_step+=1;
-                        if mpq_step<=7{return false;}
+                        if mpq_step<=11{return false;}
                     }
                     if !is_mpq && let Some(path) = model_output.as_ref() {
                         let asset = view.inspected.as_ref().expect("inspected model");

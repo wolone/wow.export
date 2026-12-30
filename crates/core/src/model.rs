@@ -1,6 +1,8 @@
 //! Bounded static mesh data shared by the M2 and WMO readers.
 use std::io;
+mod legacy;
 mod rig;
+pub use legacy::legacy_mesh;
 pub use rig::{Bone, Channel, Clip, Rig, TrackPath};
 
 const MAX_VERTICES: usize = 2_000_000;
@@ -65,25 +67,7 @@ impl M2 {
         if body.len() < 136 || !body.starts_with(b"MD20") {
             return Err(invalid("invalid MD21 model header"));
         }
-        let vertex_data = array(body, 60, 48, MAX_VERTICES)?;
-        if vertex_data.is_empty() {
-            return Err(invalid("M2 has no vertices"));
-        }
-        let vertices = vertex_data
-            .as_chunks::<48>()
-            .0
-            .iter()
-            .map(|vertex| {
-                Ok(Vertex {
-                    position: vector(vertex, 0)?,
-                    normal: vector(vertex, 20)?,
-                    uv: uv(vertex, 32)?,
-                    uv2: uv(vertex, 40)?,
-                    weights: vertex[12..16].try_into().unwrap(),
-                    joints: vertex[16..20].try_into().unwrap(),
-                })
-            })
-            .collect::<io::Result<Vec<_>>>()?;
+        let vertices = read_vertices(body, 60)?;
         let views = u32_at(body, 68) as usize;
         let all_skins = ids(required(&chunks, b"SFID")?)?;
         if views == 0 || views > all_skins.len() || all_skins[..views].contains(&0) {
@@ -128,8 +112,15 @@ impl M2 {
         if skin.len() < 48 || !skin.starts_with(b"SKIN") {
             return Err(invalid("invalid SKIN header"));
         }
-        let lookup = u16s(array(skin, 4, 2, MAX_INDICES)?)?;
-        let triangles = u16s(array(skin, 12, 2, MAX_INDICES)?)?;
+        self.mesh_at(skin, 4, 48)
+    }
+
+    fn mesh_at(&self, skin: &[u8], header: usize, stride: usize) -> io::Result<Mesh> {
+        if skin.get(header..header + 40).is_none() {
+            return Err(invalid("truncated M2 skin/view header"));
+        }
+        let lookup = u16s(array(skin, header, 2, MAX_INDICES)?)?;
+        let triangles = u16s(array(skin, header + 8, 2, MAX_INDICES)?)?;
         if lookup
             .iter()
             .any(|&index| index as usize >= self.vertices.len())
@@ -139,9 +130,9 @@ impl M2 {
         {
             return Err(invalid("SKIN index outside vertex lookup"));
         }
-        let submeshes = array(skin, 28, 48, MAX_VERTICES)?;
-        let units = array(skin, 36, 24, MAX_VERTICES)?;
-        let mut layers = vec![Vec::new(); submeshes.len() / 48];
+        let submeshes = array(skin, header + 24, stride, MAX_VERTICES)?;
+        let units = array(skin, header + 32, 24, MAX_VERTICES)?;
+        let mut layers = vec![Vec::new(); submeshes.len() / stride];
         let mut total_textures = 0usize;
         for unit in units.as_chunks::<24>().0 {
             let section = u16_at(unit, 4) as usize;
@@ -180,9 +171,7 @@ impl M2 {
         }
         let mut total = 0usize;
         let mut primitives = Vec::new();
-        for (i, (section, materials)) in
-            submeshes.as_chunks::<48>().0.iter().zip(layers).enumerate()
-        {
+        for (i, (section, materials)) in submeshes.chunks_exact(stride).zip(layers).enumerate() {
             let start = (u16_at(section, 2) as usize) * 65536 + u16_at(section, 8) as usize;
             let count = u16_at(section, 10) as usize;
             if count == 0 {
@@ -218,6 +207,27 @@ impl M2 {
     }
 }
 
+fn read_vertices(body: &[u8], header: usize) -> io::Result<Vec<Vertex>> {
+    let vertex_data = array(body, header, 48, MAX_VERTICES)?;
+    if vertex_data.is_empty() {
+        return Err(invalid("M2 has no vertices"));
+    }
+    vertex_data
+        .as_chunks::<48>()
+        .0
+        .iter()
+        .map(|vertex| {
+            Ok(Vertex {
+                position: vector(vertex, 0)?,
+                normal: vector(vertex, 20)?,
+                uv: uv(vertex, 32)?,
+                uv2: uv(vertex, 40)?,
+                weights: vertex[12..16].try_into().unwrap(),
+                joints: vertex[16..20].try_into().unwrap(),
+            })
+        })
+        .collect::<io::Result<Vec<_>>>()
+}
 /// Modern WMO root, with FileDataIDs for its groups and texture layers.
 pub struct Wmo {
     pub group_ids: Vec<u32>,

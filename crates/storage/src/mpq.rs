@@ -136,6 +136,14 @@ impl MpqInstall {
             .map(|(i, (name, _, _))| ((i + 1) as u32, name.as_str()))
     }
 
+    pub fn id_for_name(&self, name: &str) -> Option<u32> {
+        let name = normalized(name);
+        self.entries
+            .binary_search_by(|entry| entry.0.cmp(&name))
+            .ok()
+            .map(|i| (i + 1) as u32)
+    }
+
     pub fn read(&mut self, id: u32, max_bytes: usize) -> io::Result<Vec<u8>> {
         let pos = id
             .checked_sub(1)

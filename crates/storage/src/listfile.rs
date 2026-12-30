@@ -138,6 +138,16 @@ impl Listfile {
     }
 
     /// Get a normalized path for a FileDataID.
+    /// ponytail: scan only for legacy name references; add reverse index if profiling requires.
+    pub fn id_for_name(&self, name: &str) -> Option<u32> {
+        let name = normalize(name);
+        self.names
+            .iter()
+            .filter(|(_, n)| **n == name)
+            .map(|(&id, _)| id)
+            .min()
+    }
+
     pub fn name(&self, id: u32) -> Option<&str> {
         self.names.get(&id).map(String::as_str)
     }

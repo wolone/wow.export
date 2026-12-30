@@ -1,0 +1,295 @@
+//! Name-based legacy M2 and WMO geometry, sharing the modern mesh pipeline.
+use super::{
+    M2, MAX_INDICES, MAX_VERTICES, MaterialLayer, Mesh, Rig, Wmo, array, check_wmo_version, chunks,
+    invalid, read_vertices, required, u16_at, u16s, u32_at,
+};
+use std::io;
+
+fn stem(name: &str) -> io::Result<&str> {
+    name.rsplit_once('.')
+        .map(|(stem, _)| stem)
+        .ok_or_else(|| invalid("legacy model filename has no extension"))
+}
+fn name_at(bytes: &[u8], offset: usize) -> io::Result<&str> {
+    let tail = bytes
+        .get(offset..)
+        .ok_or_else(|| invalid("legacy texture name outside file"))?;
+    let end = tail
+        .iter()
+        .take(4097)
+        .position(|&b| b == 0)
+        .ok_or_else(|| invalid("unterminated legacy texture name"))?;
+    std::str::from_utf8(&tail[..end]).map_err(io::Error::other)
+}
+
+pub fn legacy_mesh(
+    data: &[u8],
+    name: &str,
+    mut resolve: impl FnMut(&str) -> Option<u32>,
+    mut read: impl FnMut(u32) -> io::Result<Vec<u8>>,
+) -> io::Result<(Mesh, usize)> {
+    let mut missing = 0;
+    let mut texture = |name: &str| {
+        if name.is_empty() {
+            return 0;
+        }
+        resolve(name).unwrap_or_else(|| {
+            missing += 1;
+            0
+        })
+    };
+    if data.starts_with(b"MD20") {
+        if data.len() < 156 {
+            return Err(invalid("truncated legacy M2 header"));
+        }
+        let version = u32_at(data, 4);
+        if !matches!(version, 256 | 257 | 260..=264) {
+            return Err(invalid("unsupported legacy M2 version"));
+        }
+        let vanilla = version <= 257;
+        let inline = version < 264;
+        let vertex_header = if vanilla { 68 } else { 60 };
+        let views = vertex_header + 8;
+        let textures = if inline { views + 16 } else { views + 12 };
+        let materials = textures + 32 + if vanilla { 8 } else { 0 };
+        let combos = materials + 16;
+        if data.len() < combos + 8 {
+            return Err(invalid("truncated legacy M2 arrays"));
+        }
+        let vertices = read_vertices(data, vertex_header)?;
+        let mut texture_ids = Vec::new();
+        for tex in array(data, textures, 16, MAX_VERTICES)?.as_chunks::<16>().0 {
+            let len = u32_at(tex, 8) as usize;
+            let ofs = u32_at(tex, 12) as usize;
+            let id = if u32_at(tex, 0) == 0 && len > 0 {
+                if len > 4096 {
+                    return Err(invalid("legacy M2 texture path too long"));
+                }
+                let s = data
+                    .get(
+                        ofs..ofs
+                            .checked_add(len)
+                            .ok_or_else(|| invalid("legacy texture path overflow"))?,
+                    )
+                    .ok_or_else(|| invalid("legacy M2 texture outside data"))?;
+                let s = std::str::from_utf8(s)
+                    .map_err(io::Error::other)?
+                    .trim_end_matches('\0');
+                texture(s)
+            } else {
+                0
+            };
+            texture_ids.push(id);
+        }
+        let texture_lookup = u16s(array(data, combos, 2, MAX_INDICES)?)?;
+        let material_flags = array(data, materials, 4, MAX_VERTICES)?
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|v| (u16_at(v, 0), u16_at(v, 2)))
+            .collect();
+        let model = M2 {
+            vertices,
+            skin_ids: Vec::new(),
+            texture_ids,
+            texture_lookup,
+            material_flags,
+            skeleton_id: None,
+            rig: Rig::default(),
+        };
+        let mesh = if inline {
+            let headers = array(data, views, 44, 32)?;
+            if headers.is_empty() {
+                return Err(invalid("legacy M2 has no embedded views"));
+            }
+            model.mesh_at(
+                data,
+                u32_at(data, views + 4) as usize,
+                if vanilla { 32 } else { 48 },
+            )?
+        } else {
+            if u32_at(data, views) == 0 {
+                return Err(invalid("legacy M2 has no external skins"));
+            }
+            let skin = resolve(&format!("{}00.skin", stem(name)?))
+                .ok_or_else(|| invalid("legacy M2 skin name not in catalog"))?;
+            model.mesh(&read(skin)?)?
+        };
+        return Ok((mesh, missing));
+    }
+    let root = chunks(data)?;
+    check_wmo_version(&root)?;
+    let header = required(&root, b"DHOM")?;
+    if header.len() < 64 {
+        return Err(invalid("truncated legacy WMO header"));
+    }
+    let n = u32_at(header, 4) as usize;
+    if n == 0 || n > 4096 {
+        return Err(invalid("legacy WMO group limit"));
+    }
+    let names = required(&root, b"XTOM")?;
+    let (records, tail) = required(&root, b"TMOM")?.as_chunks::<64>();
+    if !tail.is_empty() || records.len() != u32_at(header, 0) as usize || records.len() > 65536 {
+        return Err(invalid("invalid legacy WMO material table"));
+    }
+    let mut materials = Vec::new();
+    for m in records {
+        let mut texture_ids = Vec::new();
+        for (i, offset) in [12, 24, 36].into_iter().enumerate() {
+            let pos = u32_at(m, offset) as usize;
+            if pos != 0 || i == 0 {
+                texture_ids.push(texture(name_at(names, pos)?));
+            }
+        }
+        materials.push(MaterialLayer {
+            flags: u32_at(m, 0),
+            shader_id: u32_at(m, 4),
+            blend_mode: u32_at(m, 8),
+            texture_ids,
+        });
+    }
+    let group_ids = (0..n)
+        .map(|i| {
+            resolve(&format!("{}_{i:03}.wmo", stem(name)?))
+                .ok_or_else(|| invalid("legacy WMO group name not in catalog"))
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    Ok((
+        Wmo {
+            group_ids,
+            materials,
+        }
+        .mesh(read)?,
+        missing,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn put(data: &mut [u8], offset: usize, value: u32) {
+        data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    fn pair(data: &mut Vec<u8>, header: usize, bytes: &[u8], count: u32) {
+        let offset = data.len() as u32;
+        put(data, header, count);
+        put(data, header + 4, offset);
+        data.extend(bytes);
+    }
+    fn m2(version: u32) -> (Vec<u8>, Vec<u8>) {
+        let vanilla = version <= 257;
+        let inline = version < 264;
+        let v = if vanilla { 68 } else { 60 };
+        let views = v + 8;
+        let textures = if inline { views + 16 } else { views + 12 };
+        let mats = textures + 32 + if vanilla { 8 } else { 0 };
+        let mut body = vec![0; 160];
+        body[..4].copy_from_slice(b"MD20");
+        put(&mut body, 4, version);
+        let mut vertices = [0; 144];
+        put(&mut vertices, 48, 1f32.to_bits());
+        put(&mut vertices, 100, 1f32.to_bits());
+        pair(&mut body, v, &vertices, 3);
+        let name = b"art\\red.blp\0";
+        let name_offset = body.len() as u32;
+        body.extend(name);
+        let mut tex = [0; 16];
+        put(&mut tex, 8, name.len() as u32);
+        put(&mut tex, 12, name_offset);
+        pair(&mut body, textures, &tex, 1);
+        pair(&mut body, mats, &[0; 4], 1);
+        pair(&mut body, mats + 16, &[0; 2], 1);
+        let mut skin = vec![0; 48];
+        skin[..4].copy_from_slice(b"SKIN");
+        let h = if inline {
+            let offset = body.len();
+            pair(&mut body, views, &[0; 44], 1);
+            offset
+        } else {
+            put(&mut body, views, 1);
+            4
+        };
+        let target = if inline { &mut body } else { &mut skin };
+        pair(target, h, &[0, 0, 1, 0, 2, 0], 3);
+        pair(target, h + 8, &[0, 0, 1, 0, 2, 0], 3);
+        let mut sub = vec![0; if vanilla { 32 } else { 48 }];
+        sub[10] = 3;
+        pair(target, h + 24, &sub, 1);
+        let mut unit = [0; 24];
+        unit[14] = 1;
+        pair(target, h + 32, &unit, 1);
+        (body, skin)
+    }
+    #[test]
+    fn legacy_inline_and_external_skin_use_same_mesh() {
+        for version in [256, 260, 264] {
+            let (body, skin) = m2(version);
+            let (mesh, missing) = legacy_mesh(
+                &body,
+                "thing.m2",
+                |name| match name {
+                    "art\\red.blp" => Some(3),
+                    "thing00.skin" => Some(4),
+                    _ => None,
+                },
+                |id| {
+                    assert_eq!(id, 4);
+                    Ok(skin.clone())
+                },
+            )
+            .unwrap();
+            assert_eq!(mesh.triangle_count(), 1);
+            assert_eq!(mesh.vertices.len(), 3);
+            assert_eq!(mesh.primitives[0].materials[0].texture_ids, [3]);
+            assert_eq!(missing, 0);
+        }
+    }
+
+    fn chunk(tag: &[u8; 4], body: &[u8], out: &mut Vec<u8>) {
+        out.extend(tag);
+        out.extend((body.len() as u32).to_le_bytes());
+        out.extend(body);
+    }
+    #[test]
+    fn legacy_wmo_texture_offset_zero_and_named_group() {
+        let mut root = Vec::new();
+        chunk(b"REVM", &17u32.to_le_bytes(), &mut root);
+        let mut header = [0; 64];
+        put(&mut header, 0, 1);
+        put(&mut header, 4, 1);
+        chunk(b"DHOM", &header, &mut root);
+        chunk(b"XTOM", b"art\\red.blp\0", &mut root);
+        chunk(b"TMOM", &[0; 64], &mut root);
+        let mut body = vec![0; 68];
+        let mut vertices = [0; 36];
+        put(&mut vertices, 12, 1f32.to_bits());
+        put(&mut vertices, 28, 1f32.to_bits());
+        chunk(b"TVOM", &vertices, &mut body);
+        chunk(b"RNOM", &[0; 36], &mut body);
+        chunk(b"VTOM", &[0; 24], &mut body);
+        chunk(b"IVOM", &[0, 0, 1, 0, 2, 0], &mut body);
+        let mut batch = [0; 24];
+        batch[16] = 3;
+        chunk(b"ABOM", &batch, &mut body);
+        let mut group = Vec::new();
+        chunk(b"REVM", &17u32.to_le_bytes(), &mut group);
+        chunk(b"PGOM", &body, &mut group);
+        let (mesh, missing) = legacy_mesh(
+            &root,
+            "root.wmo",
+            |n| match n {
+                "art\\red.blp" => Some(7),
+                "root_000.wmo" => Some(8),
+                _ => None,
+            },
+            |id| {
+                assert_eq!(id, 8);
+                Ok(group.clone())
+            },
+        )
+        .unwrap();
+        assert_eq!(mesh.triangle_count(), 1);
+        assert_eq!(mesh.primitives[0].materials[0].texture_ids, [7]);
+        assert_eq!(missing, 0);
+    }
+}
