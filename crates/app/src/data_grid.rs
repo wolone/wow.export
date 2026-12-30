@@ -12,7 +12,11 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use wow_export_core::{dbd::Schema, table_data::Dbc, wdc::Wdc};
+use wow_export_core::{
+    dbd::{Schema, SqlWriter},
+    table_data::Dbc,
+    wdc::Wdc,
+};
 const ROWS: usize = 32;
 
 pub struct TablePage {
@@ -36,6 +40,18 @@ impl TablePage {
         if index < self.rows.len() && !self.selected.remove(&index) {
             self.selected.insert(index);
         }
+    }
+    fn copy_sql(&self, schema: &Schema, name: &str) -> io::Result<Option<String>> {
+        if self.selected.is_empty() {
+            return Ok(None);
+        }
+        let mut writer = SqlWriter::new(Vec::new(), schema, name)?;
+        for &index in &self.selected {
+            writer.row(&self.rows[index])?;
+        }
+        Ok(Some(
+            String::from_utf8(writer.finish()?).map_err(io::Error::other)?,
+        ))
     }
     fn copy_csv(&self, schema: &Schema) -> Option<String> {
         if self.selected.is_empty() {
@@ -160,6 +176,39 @@ fn read_page(
         wdc_page(&Wdc::parse(bytes)?, schema, page, query, cancel)
     }
 }
+fn sql_table_name(asset: &crate::assets::Asset) -> String {
+    asset
+        .display_name
+        .as_deref()
+        .and_then(|path| path.rsplit(['/', '\\']).next())
+        .and_then(|file| file.rsplit_once('.').map(|(stem, _)| stem))
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("file_{}", asset.id))
+}
+fn write_table_sql(
+    bytes: &[u8],
+    schema: &Schema,
+    name: &str,
+    out: impl Write,
+    cancel: &AtomicBool,
+) -> io::Result<()> {
+    let mut writer = SqlWriter::new(out, schema, name)?;
+    if bytes.starts_with(b"WDBC") {
+        let table = Dbc::parse(bytes)?;
+        for index in 0..table.record_count {
+            check_cancel(cancel)?;
+            writer.row(&schema.dbc_row(&table, index)?)?;
+        }
+    } else {
+        Wdc::parse(bytes)?.visit_typed(schema, |_, row| {
+            check_cancel(cancel)?;
+            writer.row(&row)
+        })?;
+    }
+    let mut out = writer.finish()?;
+    out.flush()
+}
 impl SourceView {
     pub(super) fn change_data_page(&mut self, page: usize, cx: &mut Context<Self>) {
         let Some(query) = self
@@ -235,6 +284,21 @@ impl SourceView {
             cx.notify();
         }
     }
+    fn copy_data_sql(&mut self, cx: &mut Context<Self>) {
+        if let Some(asset) = self.inspected.as_ref()
+            && let Some(schema) = asset.schema.as_ref()
+            && let Some(page) = asset.data.as_ref().and_then(|data| data.table.as_ref())
+        {
+            match page.copy_sql(schema, &sql_table_name(asset)) {
+                Ok(Some(sql)) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(sql)),
+                Ok(None) => {}
+                Err(error) => {
+                    self.error = Some(error.to_string());
+                    cx.notify();
+                }
+            }
+        }
+    }
     fn copy_data_rows(&self, cx: &mut Context<Self>) {
         if let Some(asset) = self.inspected.as_ref()
             && let Some(schema) = asset.schema.as_ref()
@@ -280,6 +344,9 @@ impl SourceView {
         cx.notify();
     }
     pub(super) fn export_selected_rows(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.export_rows(false, path, cx);
+    }
+    pub(super) fn export_rows(&mut self, sql: bool, path: Option<PathBuf>, cx: &mut Context<Self>) {
         if self.loading {
             return;
         }
@@ -289,20 +356,76 @@ impl SourceView {
         let Some(schema) = asset.schema.as_ref() else {
             return;
         };
-        let Some(csv) = asset
-            .data
-            .as_ref()
-            .and_then(|data| data.table.as_ref())
-            .and_then(|page| page.copy_csv(schema))
-        else {
+        let Some(page) = asset.data.as_ref().and_then(|data| data.table.as_ref()) else {
             return;
+        };
+        let result = if sql {
+            page.copy_sql(schema, &sql_table_name(asset))
+        } else {
+            Ok(page.copy_csv(schema))
+        };
+        let content = match result {
+            Ok(Some(content)) => content,
+            Ok(None) => return,
+            Err(error) => {
+                self.error = Some(error.to_string());
+                cx.notify();
+                return;
+            }
         };
         let filename =
             crate::assets::ExportFormat::Csv.filename(asset.id, asset.display_name.as_deref());
+        let extension = if sql { "sql" } else { "csv" };
         let suggested = format!(
-            "{}-selected.csv",
+            "{}-selected.{extension}",
             filename.strip_suffix(".csv").unwrap_or(&filename)
         );
+        self.save_data_output(
+            suggested,
+            path,
+            move |file, _| file.write_all(content.as_bytes()),
+            cx,
+        );
+    }
+    pub(super) fn export_all_sql(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        let Some(asset) = self.inspected.as_ref() else {
+            return;
+        };
+        let Some(schema) = asset.schema.clone() else {
+            return;
+        };
+        let bytes = asset.bytes.clone();
+        let name = sql_table_name(asset);
+        let filename =
+            crate::assets::ExportFormat::Csv.filename(asset.id, asset.display_name.as_deref());
+        let suggested = format!("{}.sql", filename.strip_suffix(".csv").unwrap_or(&filename));
+        self.save_data_output(
+            suggested,
+            path,
+            move |file, cancel| {
+                write_table_sql(
+                    &bytes,
+                    &schema,
+                    &name,
+                    std::io::BufWriter::new(file),
+                    cancel,
+                )
+            },
+            cx,
+        );
+    }
+    fn save_data_output<F>(
+        &mut self,
+        suggested: String,
+        path: Option<PathBuf>,
+        write: F,
+        cx: &mut Context<Self>,
+    ) where
+        F: FnOnce(&mut std::fs::File, &AtomicBool) -> io::Result<()> + Send + 'static,
+    {
         let receiver = path.is_none().then(|| {
             let directory = std::env::var_os("USERPROFILE")
                 .map(PathBuf::from)
@@ -331,7 +454,7 @@ impl SourceView {
                 Ok(Some(path)) => {
                     cx.background_spawn(async move {
                         crate::assets::write_atomic(&path, overwrite, &cancel, |file| {
-                            file.write_all(csv.as_bytes())
+                            write(file, &cancel)
                         })
                         .map(|()| Some(path))
                         .map_err(|e| e.to_string())
@@ -500,6 +623,26 @@ impl SourceView {
                     )
                     .child(
                         btn(
+                            "data-copy-sql",
+                            "Copy selected SQL",
+                            !page.selected.is_empty(),
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| view.copy_data_sql(cx))),
+                    )
+                    .child(
+                        btn(
+                            "data-export-sql",
+                            "Export selected SQL",
+                            !page.selected.is_empty(),
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| view.export_rows(true, None, cx))),
+                    )
+                    .child(
+                        btn("data-export-all-sql", "Export all SQL", true)
+                            .on_click(cx.listener(|view, _, _, cx| view.export_all_sql(None, cx))),
+                    )
+                    .child(
+                        btn(
                             "data-export-selected",
                             "Export selected CSV",
                             !page.selected.is_empty(),
@@ -538,6 +681,13 @@ mod tests {
         page.toggle(0);
         page.toggle(31);
         assert_eq!(page.copy_csv(&schema).unwrap(), "ID\n32\n63\n");
+        assert_eq!(
+            page.copy_sql(&schema, "Test").unwrap().unwrap(),
+            "INSERT INTO `Test` (`ID`) VALUES\n(32),\n(63);\n"
+        );
+        let mut all = Vec::new();
+        write_table_sql(&bytes, &schema, "Test", &mut all, &token).unwrap();
+        assert!(String::from_utf8(all).unwrap().contains("(64);"));
         let last = read_page(&bytes, &schema, 2, "", &token).unwrap();
         assert_eq!(last.rows, [vec!["64".to_string()]]);
         assert!(!last.more);

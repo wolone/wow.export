@@ -291,6 +291,9 @@ impl Language {
             "Copy selected rows" => "复制选中行",
             "Filter data rows" => "筛选数据行",
             "Export selected CSV" => "导出选中行 CSV",
+            "Copy selected SQL" => "复制选中行 SQL",
+            "Export selected SQL" => "导出选中行 SQL",
+            "Export all SQL" => "导出完整 SQL",
             _ => english,
         }
     }

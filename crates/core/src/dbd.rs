@@ -269,9 +269,135 @@ impl Schema {
         Ok(())
     }
 }
+/// MySQL/MariaDB INSERT-only writer. Batches 100 rows without keeping the table in memory.
+/// Text is type-aware; backslash/control bytes use explicit UTF-8 hex to avoid SQL-mode ambiguity.
+pub struct SqlWriter<'a, W: Write> {
+    schema: &'a Schema,
+    out: W,
+    prefix: String,
+    rows: usize,
+}
+impl<'a, W: Write> SqlWriter<'a, W> {
+    pub fn new(out: W, schema: &'a Schema, table: &str) -> io::Result<Self> {
+        fn identifier(value: &str) -> io::Result<String> {
+            if value.is_empty() || value.contains('\0') {
+                return Err(invalid("invalid SQL identifier"));
+            }
+            Ok(format!(
+                "{}{}{}",
+                '\x60',
+                value.replace('\x60', "\x60\x60"),
+                '\x60'
+            ))
+        }
+        let table = identifier(table)?;
+        let fields = schema
+            .fields
+            .iter()
+            .map(|f| identifier(&f.name))
+            .collect::<io::Result<Vec<_>>>()?
+            .join(", ");
+        if fields.is_empty() {
+            return Err(invalid("SQL requires fields"));
+        }
+        Ok(Self {
+            schema,
+            out,
+            prefix: format!("INSERT INTO {table} ({fields}) VALUES\n"),
+            rows: 0,
+        })
+    }
+    fn value(field: &Field, value: &str) -> io::Result<String> {
+        if field.count == 1 {
+            match field.kind {
+                Kind::Int => {
+                    if value.parse::<i64>().is_err() && value.parse::<u64>().is_err() {
+                        return Err(invalid("invalid SQL integer"));
+                    }
+                    return Ok(value.to_owned());
+                }
+                Kind::Float => {
+                    if !value.parse::<f64>().is_ok_and(f64::is_finite) {
+                        return Err(invalid("non-finite SQL float"));
+                    }
+                    return Ok(value.to_owned());
+                }
+                _ => {}
+            }
+        }
+        if value.contains('\\') || value.chars().any(char::is_control) {
+            let hex = value
+                .as_bytes()
+                .iter()
+                .map(|b| format!("{b:02X}"))
+                .collect::<String>();
+            Ok(format!("CONVERT(X'{hex}' USING utf8mb4)"))
+        } else {
+            Ok(format!("'{}'", value.replace('\'', "''")))
+        }
+    }
+    pub fn row(&mut self, row: &[String]) -> io::Result<()> {
+        if row.len() != self.schema.fields.len() {
+            return Err(invalid("SQL row does not match schema"));
+        }
+        let values = self
+            .schema
+            .fields
+            .iter()
+            .zip(row)
+            .map(|(field, value)| Self::value(field, value))
+            .collect::<io::Result<Vec<_>>>()?
+            .join(", ");
+        if self.rows.is_multiple_of(100) {
+            if self.rows > 0 {
+                writeln!(self.out, ";")?;
+            }
+            write!(self.out, "{}", self.prefix)?;
+        } else {
+            writeln!(self.out, ",")?;
+        }
+        write!(self.out, "({values})")?;
+        self.rows += 1;
+        Ok(())
+    }
+    pub fn finish(mut self) -> io::Result<W> {
+        if self.rows > 0 {
+            writeln!(self.out, ";")?;
+        }
+        Ok(self.out)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mysql_insert_writer_preserves_types_and_escapes_values() {
+        let schema=Schema::select("COLUMNS\nint ID\nstring Name\nfloat Value\n\nBUILD 1.2.3.4\n$id$ID<u32>\nName\nValue\n",Some("1.2.3.4"),None).unwrap();
+        let mut out = SqlWriter::new(Vec::new(), &schema, "A`B").unwrap();
+        out.row(&["1".into(), "O'Brien".into(), "2.5".into()])
+            .unwrap();
+        out.row(&["2".into(), "a\\b\n".into(), "0".into()]).unwrap();
+        let text = String::from_utf8(out.finish().unwrap()).unwrap();
+        assert_eq!(
+            text,
+            "INSERT INTO `A``B` (`ID`, `Name`, `Value`) VALUES\n(1, 'O''Brien', 2.5),\n(2, CONVERT(X'615C620A' USING utf8mb4), 0);\n"
+        );
+        let mut rejected = SqlWriter::new(Vec::new(), &schema, "T").unwrap();
+        assert!(
+            rejected
+                .row(&["1; DROP".into(), "x".into(), "0".into()])
+                .is_err()
+        );
+        for _ in 0..101 {
+            rejected
+                .row(&["1".into(), "12".into(), "0".into()])
+                .unwrap();
+        }
+        let text = String::from_utf8(rejected.finish().unwrap()).unwrap();
+        assert_eq!(text.matches("INSERT INTO").count(), 2);
+        assert!(text.contains("(1, '12', 0)"));
+    }
     #[test]
     fn dbd_build_range_and_typed_csv() {
         let text = "COLUMNS\nint Id\nstring Name\nfloat Value\n\nBUILD 3.0.0.1-3.3.5.12340\n$id$Id<u32>\nName\nValue\n";

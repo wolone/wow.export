@@ -3112,10 +3112,12 @@ fn verify_source(
                             8=>{assert_eq!(std::fs::read_to_string(path.join("selected.csv")).unwrap(),"ID;Name_lang;ModelFileDataID
 7;Test Chair;42
 ");view.export_asset(ExportFormat::Csv,Some(path.join("auto-data.csv")),_cx);}
-                            _=>{assert!(std::fs::read_to_string(path.join("auto-data.csv")).unwrap().contains("ID;"));println!("DATA AUTO DBD SMOKE PASS: category, typed preview, CSV");}
+                            9=>{assert!(std::fs::read_to_string(path.join("auto-data.csv")).unwrap().contains("ID;"));view.export_rows(true,Some(path.join("selected.sql")),_cx);}
+                            10=>{view.export_all_sql(Some(path.join("all.sql")),_cx);}
+                            _=>{let selected=std::fs::read_to_string(path.join("selected.sql")).unwrap();assert_eq!(selected,std::fs::read_to_string(path.join("all.sql")).unwrap());assert!(selected.contains("INSERT INTO"));assert!(selected.contains("(7, 'Test Chair', 42);"));println!("DATA AUTO DBD SMOKE PASS: category, typed preview, CSV, SQL");}
                         }
                         catalog_step+=1;
-                        if catalog_step<=9{return false} }
+                        if catalog_step<=11{return false} }
                     }
                     if let Some(path) = map_output.as_ref() {
                         use wow_export_core::terrain::HeightFormat;
