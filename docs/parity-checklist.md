@@ -61,3 +61,5 @@
 - Zones：区域目录、资料片过滤、AreaTable/UiMapAssignment 与 UiMapXMapArt 相位关联，UiMapArt/StyleLayer/Tile 分层合成和原尺寸PNG导出已实现。75 项测试（另 1 在线忽略）、Clippy、实际 GPUI 合成两相位 Map Art 逐像素 PNG 和 Maps 回归通过；真实游戏与 WorldMapOverlay/WorldMapOverlayTile、base/overlay独立开关、批量导出仍待完成。
 
 - Zones 叠加层：75 项工作区测试通过（1 项实时网络测试忽略）、Clippy 通过，GPUI 合成验收覆盖实际关联、偏移、alpha 混合（允许 1 个通道值的舍入误差）、独立图层开关及 PNG 导出，原底图场景回归通过。真实游戏客户端及原版视觉逐像素对比尚未验收。
+
+- NPC 装备附着基础：MD21/SKA1 有界附着点 lookup、坐标转换、网格合并与父骨骼刚性权重已经实现。77 项测试通过（1 项实时联网测试忽略）、Clippy 通过；装备 DB2 关系与 GPUI 应用/复位尚未接通，本阶段不计为 NPC 完整装备迁移。
