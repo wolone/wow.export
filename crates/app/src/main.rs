@@ -128,6 +128,7 @@ struct SourceView {
     listfile: Option<Arc<Listfile>>,
     search_query: String,
     data_query: String,
+    data_sql_ddl: bool,
     texture_export_format: ExportFormat,
     texture_menu_open: bool,
     model_export_format: Option<ModelFormat>,
@@ -237,6 +238,7 @@ impl SourceView {
             listfile: None,
             search_query: String::new(),
             data_query: String::new(),
+            data_sql_ddl: false,
             texture_export_format: ExportFormat::Png,
             texture_menu_open: false,
             model_export_format: Some(ModelFormat::Obj),
@@ -3717,8 +3719,10 @@ fn verify_source(
                                 7=>{let page=view.inspected.as_ref().unwrap().data.as_ref().unwrap().table.as_ref().unwrap();assert_eq!(page.rows[0],["39","Extra 32","0"]);assert_eq!(page.selected_count(),1);view.toggle_data_row(0,_cx);view.data_query="CHAIR".into();view.apply_data_filter(_cx);}
                                 8=>{let page=view.inspected.as_ref().unwrap().data.as_ref().unwrap().table.as_ref().unwrap();assert_eq!(page.rows.len(),1);assert!(page.is_selected(0));assert_eq!(page.selected_count(),2);view.export_selected_rows(Some(path.join("cross-page.csv")),_cx);}
                                 9=>{assert_eq!(std::fs::read_to_string(path.join("cross-page.csv")).unwrap(),"ID;Name_lang;ModelFileDataID\n7;Test Chair;42\n39;Extra 32;0\n");view.export_rows(true,Some(path.join("cross-page.sql")),_cx);}
-                                10=>{let sql=std::fs::read_to_string(path.join("cross-page.sql")).unwrap();assert!(sql.contains("(7, 'Test Chair', 42)"));assert!(sql.contains("(39, 'Extra 32', 0)"));view.toggle_data_row(0,_cx);view.data_query.clear();view.apply_data_filter(_cx);}
-                                11=>{let page=view.inspected.as_ref().unwrap().data.as_ref().unwrap().table.as_ref().unwrap();assert_eq!(page.selected_count(),1);assert!(!page.is_selected(0));view.change_data_page(1,_cx);}
+                                10=>{let sql=std::fs::read_to_string(path.join("cross-page.sql")).unwrap();assert!(sql.contains("(7, 'Test Chair', 42)"));assert!(sql.contains("(39, 'Extra 32', 0)"));assert!(!sql.contains("DROP TABLE"));assert!(!view.data_sql_ddl);view.data_sql_ddl=true;view.export_rows(true,Some(path.join("selected-ddl.sql")),_cx);}
+                                11=>{let sql=std::fs::read_to_string(path.join("selected-ddl.sql")).unwrap();assert!(sql.starts_with("DROP TABLE IF EXISTS"));assert!(sql.contains("CREATE TABLE"));assert!(sql.contains("`ID` INT UNSIGNED NOT NULL"));assert!(sql.contains("`Name_lang` TEXT"));assert!(sql.contains("PRIMARY KEY (`ID`)"));assert!(sql.contains("(39, 'Extra 32', 0)"));view.export_all_sql(Some(path.join("all-ddl.sql")),_cx);}
+                                12=>{let sql=std::fs::read_to_string(path.join("all-ddl.sql")).unwrap();assert!(sql.contains("CREATE TABLE"));assert!(sql.contains("(71, 'Extra 64', 0);"));assert_eq!(sql.matches("DROP TABLE").count(),1);println!("DATA DDL SMOKE PASS: explicit selected/all table schema, default INSERT-only");view.data_sql_ddl=false;view.toggle_data_row(0,_cx);view.data_query.clear();view.apply_data_filter(_cx);}
+                                13=>{let page=view.inspected.as_ref().unwrap().data.as_ref().unwrap().table.as_ref().unwrap();assert_eq!(page.selected_count(),1);assert!(!page.is_selected(0));view.change_data_page(1,_cx);}
                                 _=>{let page=view.inspected.as_ref().unwrap().data.as_ref().unwrap().table.as_ref().unwrap();assert!(page.is_selected(0));view.clear_data_selection(_cx);assert_eq!(view.inspected.as_ref().unwrap().data.as_ref().unwrap().table.as_ref().unwrap().selected_count(),0);println!("DATA CROSS PAGE SMOKE PASS: 65 rows, stable WDC IDs, filtered selection, CSV/SQL and clear");window.remove_window();return true;}
                             }
                             catalog_step+=1;return false;

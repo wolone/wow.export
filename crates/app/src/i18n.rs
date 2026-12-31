@@ -85,6 +85,9 @@ impl Language {
             "Select model export directory" => "选择模型导出目录",
             "Select export directory" => "选择导出目录",
             "Select page" => "选择本页",
+            "☑ Include DROP/CREATE TABLE" => "☑ 包含 DROP/CREATE TABLE",
+            "☐ Include DROP/CREATE TABLE" => "☐ 包含 DROP/CREATE TABLE",
+            "Running this SQL replaces the existing table." => "执行此 SQL 会替换现有表。",
             "Selected records {0}" => "已选记录 {0}",
             "Data selection limit reached (8192 rows or 16 MiB)" => {
                 "已达到记录选择上限（8192 行或 16 MiB）"

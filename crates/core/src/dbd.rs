@@ -269,7 +269,7 @@ impl Schema {
         Ok(())
     }
 }
-/// MySQL/MariaDB INSERT-only writer. Batches 100 rows without keeping the table in memory.
+/// MySQL/MariaDB writer with optional explicit DDL. Batches 100 rows without keeping the table in memory.
 /// Text is type-aware; backslash/control bytes use explicit UTF-8 hex to avoid SQL-mode ambiguity.
 pub struct SqlWriter<'a, W: Write> {
     schema: &'a Schema,
@@ -279,6 +279,10 @@ pub struct SqlWriter<'a, W: Write> {
 }
 impl<'a, W: Write> SqlWriter<'a, W> {
     pub fn new(out: W, schema: &'a Schema, table: &str) -> io::Result<Self> {
+        Self::with_ddl(out, schema, table, false)
+    }
+    /// Include DROP/CREATE TABLE in the generated file only when explicitly selected.
+    pub fn with_ddl(mut out: W, schema: &'a Schema, table: &str, ddl: bool) -> io::Result<Self> {
         fn identifier(value: &str) -> io::Result<String> {
             if value.is_empty() || value.contains('\0') {
                 return Err(invalid("invalid SQL identifier"));
@@ -299,6 +303,51 @@ impl<'a, W: Write> SqlWriter<'a, W> {
             .join(", ");
         if fields.is_empty() {
             return Err(invalid("SQL requires fields"));
+        }
+        if ddl {
+            let mut columns = Vec::new();
+            let mut primary = None;
+            for field in &schema.fields {
+                let name = identifier(&field.name)?;
+                let ty = if field.count != 1 {
+                    "TEXT".to_owned()
+                } else {
+                    match field.kind {
+                        Kind::String | Kind::Localized => "TEXT".into(),
+                        Kind::Float => "FLOAT".into(),
+                        Kind::Int => {
+                            let kind = match field.width {
+                                1 => "TINYINT",
+                                2 => "SMALLINT",
+                                3 => "MEDIUMINT",
+                                4 => "INT",
+                                _ => "BIGINT",
+                            };
+                            if field.signed {
+                                kind.to_owned()
+                            } else {
+                                format!("{kind} UNSIGNED")
+                            }
+                        }
+                    }
+                };
+                let id = field.is_id && field.count == 1 && matches!(field.kind, Kind::Int);
+                if id && primary.is_none() {
+                    primary = Some(name.clone());
+                }
+                columns.push(format!(
+                    "    {name} {ty}{}",
+                    if id { " NOT NULL" } else { "" }
+                ));
+            }
+            if let Some(id) = primary {
+                columns.push(format!("    PRIMARY KEY ({id})"));
+            }
+            writeln!(
+                out,
+                "DROP TABLE IF EXISTS {table};\n\nCREATE TABLE {table} (\n{}\n);\n",
+                columns.join(",\n")
+            )?;
         }
         Ok(Self {
             schema,
@@ -397,6 +446,47 @@ mod tests {
         let text = String::from_utf8(rejected.finish().unwrap()).unwrap();
         assert_eq!(text.matches("INSERT INTO").count(), 2);
         assert!(text.contains("(1, '12', 0)"));
+    }
+    #[test]
+    fn mysql_ddl_is_explicit_and_preserves_schema_types() {
+        let schema=Schema::select("COLUMNS\nint ID\nint Small\nint Flags\nint Big\nfloat Rate\nstring Name\nint Values\n\nBUILD 1.2.3.4\n$id$ID<u32>\nSmall<8>\nFlags<u16>\nBig<u64>\nRate\nName\nValues<32>[2]\n",Some("1.2.3.4"),None).unwrap();
+        let mut writer = SqlWriter::with_ddl(Vec::new(), &schema, "A`B", true).unwrap();
+        writer
+            .row(&[
+                "4294967295".into(),
+                "-128".into(),
+                "65535".into(),
+                "18446744073709551615".into(),
+                "0.5".into(),
+                "x".into(),
+                "1,2".into(),
+            ])
+            .unwrap();
+        let sql = String::from_utf8(writer.finish().unwrap()).unwrap();
+        assert!(sql.starts_with("DROP TABLE IF EXISTS `A``B`;\n\nCREATE TABLE `A``B` ("));
+        for expected in [
+            "`ID` INT UNSIGNED NOT NULL",
+            "`Small` TINYINT",
+            "`Flags` SMALLINT UNSIGNED",
+            "`Big` BIGINT UNSIGNED",
+            "`Rate` FLOAT",
+            "`Name` TEXT",
+            "`Values` TEXT",
+            "PRIMARY KEY (`ID`)",
+            "INSERT INTO",
+        ] {
+            assert!(sql.contains(expected), "{sql}");
+        }
+        assert!(
+            !String::from_utf8(
+                SqlWriter::new(Vec::new(), &schema, "T")
+                    .unwrap()
+                    .finish()
+                    .unwrap()
+            )
+            .unwrap()
+            .contains("DROP TABLE")
+        );
     }
     #[test]
     fn dbd_build_range_and_typed_csv() {

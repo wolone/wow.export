@@ -82,11 +82,11 @@ impl TablePage {
         self.selected.clear();
         self.selected_bytes = 0;
     }
-    fn copy_sql(&self, schema: &Schema, name: &str) -> io::Result<Option<String>> {
+    fn copy_sql(&self, schema: &Schema, name: &str, ddl: bool) -> io::Result<Option<String>> {
         if self.selected.is_empty() {
             return Ok(None);
         }
-        let mut writer = SqlWriter::new(Vec::new(), schema, name)?;
+        let mut writer = SqlWriter::with_ddl(Vec::new(), schema, name, ddl)?;
         for row in self.selected.values() {
             writer.row(row)?;
         }
@@ -229,8 +229,9 @@ fn write_table_sql(
     name: &str,
     out: impl Write,
     cancel: &AtomicBool,
+    ddl: bool,
 ) -> io::Result<()> {
-    let mut writer = SqlWriter::new(out, schema, name)?;
+    let mut writer = SqlWriter::with_ddl(out, schema, name, ddl)?;
     if bytes.starts_with(b"WDBC") {
         let table = Dbc::parse(bytes)?;
         for index in 0..table.record_count {
@@ -343,7 +344,7 @@ impl SourceView {
             && let Some(schema) = asset.schema.as_ref()
             && let Some(page) = asset.data.as_ref().and_then(|data| data.table.as_ref())
         {
-            match page.copy_sql(schema, &sql_table_name(asset)) {
+            match page.copy_sql(schema, &sql_table_name(asset), false) {
                 Ok(Some(sql)) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(sql)),
                 Ok(None) => {}
                 Err(error) => {
@@ -414,7 +415,7 @@ impl SourceView {
             return;
         };
         let result = if sql {
-            page.copy_sql(schema, &sql_table_name(asset))
+            page.copy_sql(schema, &sql_table_name(asset), self.data_sql_ddl)
         } else {
             Ok(page.copy_csv(schema))
         };
@@ -456,6 +457,7 @@ impl SourceView {
         let filename =
             crate::assets::ExportFormat::Csv.filename(asset.id, asset.display_name.as_deref());
         let suggested = format!("{}.sql", filename.strip_suffix(".csv").unwrap_or(&filename));
+        let ddl = self.data_sql_ddl;
         self.save_data_output(
             suggested,
             path,
@@ -466,6 +468,7 @@ impl SourceView {
                     &name,
                     std::io::BufWriter::new(file),
                     cancel,
+                    ddl,
                 )
             },
             cx,
@@ -701,6 +704,31 @@ impl SourceView {
                         .on_click(cx.listener(|view, _, _, cx| view.export_rows(true, None, cx))),
                     )
                     .child(
+                        btn(
+                            "data-include-ddl",
+                            if self.data_sql_ddl {
+                                "☑ Include DROP/CREATE TABLE"
+                            } else {
+                                "☐ Include DROP/CREATE TABLE"
+                            },
+                            self.data_sql_ddl,
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            if !view.loading {
+                                view.data_sql_ddl = !view.data_sql_ddl;
+                                cx.notify();
+                            }
+                        })),
+                    )
+                    .when(self.data_sql_ddl, |p| {
+                        p.child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(0xffbd69))
+                                .child(self.t("Running this SQL replaces the existing table.")),
+                        )
+                    })
+                    .child(
                         btn("data-export-all-sql", "Export all SQL", true)
                             .on_click(cx.listener(|view, _, _, cx| view.export_all_sql(None, cx))),
                     )
@@ -745,11 +773,11 @@ mod tests {
         page.toggle(31).unwrap();
         assert_eq!(page.copy_csv(&schema).unwrap(), "ID\n32\n63\n");
         assert_eq!(
-            page.copy_sql(&schema, "Test").unwrap().unwrap(),
+            page.copy_sql(&schema, "Test", false).unwrap().unwrap(),
             "INSERT INTO `Test` (`ID`) VALUES\n(32),\n(63);\n"
         );
         let mut all = Vec::new();
-        write_table_sql(&bytes, &schema, "Test", &mut all, &token).unwrap();
+        write_table_sql(&bytes, &schema, "Test", &mut all, &token, false).unwrap();
         assert!(String::from_utf8(all).unwrap().contains("(64);"));
         let mut last = read_page(&bytes, &schema, 2, "", &token).unwrap();
         assert_eq!(last.rows, [vec!["64".to_string()]]);
