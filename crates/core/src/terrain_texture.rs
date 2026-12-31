@@ -176,62 +176,42 @@ impl TerrainTextures {
             let Some(layers) = self.chunks.get(index).filter(|l| !l.is_empty()) else {
                 continue;
             };
-            let layers = &layers[..layers.len().min(8)];
             let (u, v) = (u.fract(), v.fract());
-            let mut weights = [0.; 8];
-            let mut colors = [[0.; 3]; 8];
-            for (i, layer) in layers.iter().enumerate() {
-                let scale = 8. / layer.scale;
-                let sample = images
-                    .get(&layer.diffuse_id)
-                    .map_or([128., 128., 128., 255.], |img| {
-                        sample_texture(img, u * scale, v * scale)
-                    });
-                colors[i] = [sample[0], sample[1], sample[2]];
-                if i != 0 {
-                    if layer.alpha.len() != 4096 {
-                        return Err(invalid("invalid terrain alpha mask"));
-                    }
-                    weights[i] = sample_alpha(&layer.alpha, u, v) / 255.;
-                }
-            }
-            weights[0] = 1. - weights[1..].iter().sum::<f32>().clamp(0., 1.);
-            if height_texturing {
-                let base = weights;
-                for (i, layer) in layers.iter().enumerate() {
-                    let scale = 8. / layer.scale;
-                    let height = images
-                        .get(&layer.height_id)
-                        .or_else(|| images.get(&layer.diffuse_id))
-                        .map_or(255., |img| sample_texture(img, u * scale, v * scale)[3])
-                        / 255.;
-                    weights[i] =
-                        (weights[i] * (height * layer.height_scale + layer.height_offset)).max(0.);
-                }
-                let max = weights.iter().copied().fold(0., f32::max);
-                for weight in &mut weights {
-                    *weight *= 1. - (max - *weight).clamp(0., 1.);
-                }
-                if weights.iter().sum::<f32>() <= f32::EPSILON {
-                    weights = base;
-                }
-            }
-            let total = weights.iter().sum::<f32>();
-            let shading = shade(index, u, v);
-            let rgb: [u8; 3] = std::array::from_fn(|c| {
-                let blended = colors
-                    .iter()
-                    .zip(weights)
-                    .map(|(color, w)| color[c] * w)
-                    .sum::<f32>()
-                    / total;
-                (blended * shading[c] * 2.).round().clamp(0., 255.) as u8
-            });
-            *pixel = Rgba([rgb[0], rgb[1], rgb[2], 255]);
+            *pixel = shaded_pixel(layers, images, u, v, height_texturing, shade(index, u, v))?;
         }
         Ok(output)
     }
 
+    /// Bake one terrain chunk without allocating the full high-resolution tile.
+    pub fn bake_shaded_chunk(
+        &self,
+        index: usize,
+        images: &BTreeMap<u32, RgbaImage>,
+        res: u32,
+        height_texturing: bool,
+        mut shade: impl FnMut(f32, f32) -> [f32; 3],
+        mut cancelled: impl FnMut() -> bool,
+    ) -> io::Result<Option<RgbaImage>> {
+        if !(2..=1024).contains(&res) {
+            return Err(invalid("invalid terrain chunk resolution"));
+        }
+        let Some(layers) = self.chunks.get(index).filter(|l| !l.is_empty()) else {
+            return Ok(None);
+        };
+        let mut output = RgbaImage::new(res, res);
+        for (x, y, pixel) in output.enumerate_pixels_mut() {
+            if x == 0 && cancelled() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "terrain shader bake cancelled",
+                ));
+            }
+            let u = (x as f32 + 0.5) / res as f32;
+            let v = (y as f32 + 0.5) / res as f32;
+            *pixel = shaded_pixel(layers, images, u, v, height_texturing, shade(u, v))?;
+        }
+        Ok(Some(output))
+    }
     /// Legacy TEX0-style nearest-neighbor diffuse blending. Missing chunks stay transparent.
     pub fn bake(&self, images: &BTreeMap<u32, RgbaImage>, res: u32) -> io::Result<RgbaImage> {
         self.bake_with_cancel(images, res, || false)
@@ -322,6 +302,64 @@ fn bilinear(
     std::array::from_fn(|i| {
         (a[i] * (1. - tx) + b[i] * tx) * (1. - ty) + (c[i] * (1. - tx) + d[i] * tx) * ty
     })
+}
+fn shaded_pixel(
+    layers: &[TextureLayer],
+    images: &BTreeMap<u32, RgbaImage>,
+    u: f32,
+    v: f32,
+    height_texturing: bool,
+    shading: [f32; 3],
+) -> io::Result<Rgba<u8>> {
+    let layers = &layers[..layers.len().min(8)];
+    let mut weights = [0.; 8];
+    let mut colors = [[0.; 3]; 8];
+    for (i, layer) in layers.iter().enumerate() {
+        let scale = 8. / layer.scale;
+        let sample = images
+            .get(&layer.diffuse_id)
+            .map_or([128., 128., 128., 255.], |img| {
+                sample_texture(img, u * scale, v * scale)
+            });
+        colors[i] = [sample[0], sample[1], sample[2]];
+        if i != 0 {
+            if layer.alpha.len() != 4096 {
+                return Err(invalid("invalid terrain alpha mask"));
+            }
+            weights[i] = sample_alpha(&layer.alpha, u, v) / 255.;
+        }
+    }
+    weights[0] = 1. - weights[1..].iter().sum::<f32>().clamp(0., 1.);
+    if height_texturing {
+        let base = weights;
+        for (i, layer) in layers.iter().enumerate() {
+            let scale = 8. / layer.scale;
+            let height = images
+                .get(&layer.height_id)
+                .or_else(|| images.get(&layer.diffuse_id))
+                .map_or(255., |img| sample_texture(img, u * scale, v * scale)[3])
+                / 255.;
+            weights[i] = (weights[i] * (height * layer.height_scale + layer.height_offset)).max(0.);
+        }
+        let max = weights.iter().copied().fold(0., f32::max);
+        for weight in &mut weights {
+            *weight *= 1. - (max - *weight).clamp(0., 1.);
+        }
+        if weights.iter().sum::<f32>() <= f32::EPSILON {
+            weights = base;
+        }
+    }
+    let total = weights.iter().sum::<f32>();
+    let rgb: [u8; 3] = std::array::from_fn(|c| {
+        let blended = colors
+            .iter()
+            .zip(weights)
+            .map(|(color, w)| color[c] * w)
+            .sum::<f32>()
+            / total;
+        (blended * shading[c] * 2.).round().clamp(0., 255.) as u8
+    });
+    Ok(Rgba([rgb[0], rgb[1], rgb[2], 255]))
 }
 fn sample_texture(image: &RgbaImage, u: f32, v: f32) -> [f32; 4] {
     if image.width() == 0 || image.height() == 0 {
@@ -461,6 +499,39 @@ mod tests {
             )
             .unwrap();
         assert_eq!(colored.get_pixel(0, 0).0, [23, 4, 208, 255]);
+        let split = textures
+            .bake_shaded_chunk(
+                0,
+                &images,
+                2,
+                true,
+                |_, _| [64. / 255., 128. / 255., 128. / 255.],
+                || false,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            split,
+            image::imageops::crop_imm(&colored, 0, 0, 2, 2).to_image()
+        );
+        assert!(
+            textures
+                .bake_shaded_chunk(1, &images, 2, true, |_, _| [0.5; 3], || false)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            textures
+                .bake_shaded_chunk(0, &images, 2, true, |_, _| [0.5; 3], || true)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::Interrupted
+        );
+        assert!(
+            textures
+                .bake_shaded_chunk(0, &images, 2048, true, |_, _| [0.5; 3], || false)
+                .is_err()
+        );
         let no_height = textures
             .bake_shaded(&images, 32, false, |_, _, _| [0.5; 3], || false)
             .unwrap();

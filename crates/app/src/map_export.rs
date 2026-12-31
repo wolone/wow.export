@@ -201,15 +201,19 @@ pub enum TextureQuality {
     Diffuse1k,
     Shaded1k,
     Diffuse4k,
+    Shaded8k,
+    Shaded16k,
 }
 impl TextureQuality {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::AlphaMaps,
         Self::None,
         Self::Minimap,
         Self::Diffuse1k,
         Self::Shaded1k,
         Self::Diffuse4k,
+        Self::Shaded8k,
+        Self::Shaded16k,
     ];
     pub fn code(self) -> i64 {
         match self {
@@ -219,6 +223,8 @@ impl TextureQuality {
             Self::Diffuse1k => -2,
             Self::Shaded1k => 1024,
             Self::Diffuse4k => 4096,
+            Self::Shaded8k => 8192,
+            Self::Shaded16k => 16384,
         }
     }
     pub fn from_code(code: i64) -> Self {
@@ -226,6 +232,13 @@ impl TextureQuality {
             .into_iter()
             .find(|q| q.code() == code)
             .unwrap_or_default()
+    }
+    fn split_resolution(self) -> Option<u32> {
+        match self {
+            Self::Shaded8k => Some(512),
+            Self::Shaded16k => Some(1024),
+            _ => None,
+        }
     }
     pub fn label(self) -> &'static str {
         match self {
@@ -235,6 +248,8 @@ impl TextureQuality {
             Self::Diffuse1k => "ADT LoD (1k)",
             Self::Shaded1k => "Low (1k shaded CPU)",
             Self::Diffuse4k => "Medium (4k CPU)",
+            Self::Shaded8k => "High (8k split CPU)",
+            Self::Shaded16k => "Ultra (16k split CPU)",
         }
     }
 }
@@ -242,7 +257,7 @@ fn chunk_index(name: &str) -> Option<usize> {
     let (x, y) = name.strip_prefix("chunk_")?.split_once('_')?;
     Some(x.parse::<usize>().ok()? * 16 + y.parse::<usize>().ok()?)
 }
-fn alpha_material(stem: &str, index: usize) -> String {
+fn chunk_material(stem: &str, index: usize) -> String {
     format!("tex_{}_{index}", stem.strip_prefix("adt_").unwrap_or(stem))
 }
 fn export_alpha_maps(
@@ -305,7 +320,7 @@ fn export_alpha_maps(
         if !valid || layers.iter().any(|l| l.diffuse_id == 0) {
             continue;
         }
-        let mat = alpha_material(stem, index);
+        let mat = chunk_material(stem, index);
         for (i, image) in textures
             .alpha_chunk(index, fix_edges)?
             .into_iter()
@@ -455,17 +470,21 @@ pub fn export_tiles(
         std::fs::create_dir_all(&folder)?;
         let mut mesh = terrain.mesh(true)?;
         let mut atlas = false;
-        let mut alpha_chunks = BTreeSet::new();
-        if options.texture == TextureQuality::AlphaMaps {
+        let mut split_chunks = BTreeSet::new();
+        let split_resolution = options.texture.split_resolution();
+        let split = options.texture == TextureQuality::AlphaMaps || split_resolution.is_some();
+        if split {
             for vertex in &mut mesh.vertices {
                 vertex.uv = vertex.uv2;
             }
+        }
+        if options.texture == TextureQuality::AlphaMaps {
             if tile.tex0_adt != 0 {
                 let textures = TerrainTextures::parse(&read(tile.tex0_adt)?, Some(entry.flags))?;
                 let (chunks, skipped) = export_alpha_maps(
                     &folder, &stem, &terrain, &textures, overwrite, cancel, &mut read,
                 )?;
-                alpha_chunks = chunks;
+                split_chunks = chunks;
                 missing += skipped;
             } else {
                 missing += 1;
@@ -501,7 +520,10 @@ pub fn export_tiles(
             let mut total = 0usize;
             let shaded = matches!(
                 options.texture,
-                TextureQuality::Shaded1k | TextureQuality::Diffuse4k
+                TextureQuality::Shaded1k
+                    | TextureQuality::Diffuse4k
+                    | TextureQuality::Shaded8k
+                    | TextureQuality::Shaded16k
             );
             let ids = if shaded && entry.flags & 0x80 != 0 {
                 textures.shaded_ids()
@@ -518,39 +540,63 @@ pub fn export_tiles(
                     _ => missing += 1,
                 }
             }
-            let resolution = if options.texture == TextureQuality::Diffuse4k {
-                4096
+            if let Some(resolution) = split_resolution {
+                for index in 0..textures.chunks.len() {
+                    check()?;
+                    let Some(image) = textures.bake_shaded_chunk(
+                        index,
+                        &images,
+                        resolution,
+                        entry.flags & 0x80 != 0,
+                        |u, v| terrain.shade_at(index, u, v),
+                        || cancel.load(Ordering::Relaxed),
+                    )?
+                    else {
+                        continue;
+                    };
+                    let name = chunk_material(&stem, index);
+                    write_atomic(
+                        &folder.join(format!("{name}.png")),
+                        overwrite,
+                        cancel,
+                        |f| write_png(&image, f).map_err(io::Error::other),
+                    )?;
+                    split_chunks.insert(index);
+                }
             } else {
-                1024
-            };
-            let image = if shaded {
-                textures.bake_shaded(
-                    &images,
-                    resolution,
-                    entry.flags & 0x80 != 0,
-                    |index, u, v| terrain.shade_at(index, u, v),
-                    || cancel.load(Ordering::Relaxed),
-                )?
-            } else {
-                textures.bake_with_cancel(&images, resolution, || cancel.load(Ordering::Relaxed))?
-            };
-            write_atomic(
-                &folder.join(format!("tex_{stem}.png")),
-                overwrite,
-                cancel,
-                |f| write_png(&image, f).map_err(io::Error::other),
-            )?;
-            atlas = true;
+                let resolution = if options.texture == TextureQuality::Diffuse4k {
+                    4096
+                } else {
+                    1024
+                };
+                let image = if shaded {
+                    textures.bake_shaded(
+                        &images,
+                        resolution,
+                        entry.flags & 0x80 != 0,
+                        |index, u, v| terrain.shade_at(index, u, v),
+                        || cancel.load(Ordering::Relaxed),
+                    )?
+                } else {
+                    textures
+                        .bake_with_cancel(&images, resolution, || cancel.load(Ordering::Relaxed))?
+                };
+                write_atomic(
+                    &folder.join(format!("tex_{stem}.png")),
+                    overwrite,
+                    cancel,
+                    |f| write_png(&image, f).map_err(io::Error::other),
+                )?;
+                atlas = true;
+            }
         }
         let material_names: Vec<_> = mesh
             .primitives
             .iter()
             .enumerate()
             .map(|(i, p)| {
-                if options.texture == TextureQuality::AlphaMaps
-                    && let Some(index) = chunk_index(&p.name)
-                {
-                    alpha_material(&stem, index)
+                if split && let Some(index) = chunk_index(&p.name) {
+                    chunk_material(&stem, index)
                 } else {
                     format!("material_{i}")
                 }
@@ -560,9 +606,9 @@ pub fn export_tiles(
         write_atomic(&folder.join(&mtl), overwrite, cancel, |f| {
             for (i, name) in material_names.iter().enumerate() {
                 writeln!(f, "newmtl {name}\nKd 1 1 1\nd 1")?;
-                if options.texture == TextureQuality::AlphaMaps
+                if split
                     && chunk_index(&mesh.primitives[i].name)
-                        .is_some_and(|index| alpha_chunks.contains(&index))
+                        .is_some_and(|index| split_chunks.contains(&index))
                 {
                     writeln!(f, "map_Kd {name}.png")?;
                 } else if atlas {

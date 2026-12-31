@@ -3221,6 +3221,7 @@ fn verify_source(
         let mut quality_step = 0;
         let mut alpha_map_step = 0;
         let mut shaded_step=0;
+        let mut split_step=0;
         let mut minimap_step=0;
         let mut map_directory_step=0;
         let mut mpq_step=0;
@@ -3794,6 +3795,34 @@ fn verify_source(
                                 println!("TERRAIN SHADER SMOKE PASS: actual height alpha, MTXP height scale and MCCV BGRA shading with original competitive weights");
                             }
                             shaded_step+=1;return false;
+                        }
+                        if view.installation.as_ref().is_some_and(|p|p.join("split-map.fixture").is_file())&&split_step<3{
+                            use map_export::{TerrainOptions,TextureQuality};
+                            if split_step==0{
+                                view.toggle_map_tile(43,_cx);
+                                view.prefs.remember_terrain(TerrainOptions{texture:TextureQuality::Shaded8k,height_resolution:1024});
+                                let output=path.join("split8");std::fs::create_dir(&output).unwrap();view.export_map(MapExport::Scene,Some(output),_cx);
+                            }else{
+                                let (name,res)=if split_step==1{("split8",512)}else{("split16",1024)};
+                                let dir=path.join(name).join("adt_2_3");
+                                let first=image::open(dir.join("tex_2_3_0.png")).unwrap().into_rgba8();
+                                let second=image::open(dir.join("tex_2_3_1.png")).unwrap().into_rgba8();
+                                assert_eq!(first.dimensions(),(res,res));assert_eq!(second.dimensions(),(res,res));
+                                assert_eq!(first.get_pixel(res*5/64,res*5/64).0,[23,4,208,255]);
+                                assert_eq!(second.get_pixel(1,1).0,[230,20,10,255]);
+                                assert!(!dir.join("tex_adt_2_3.png").exists());assert!(!dir.join("tex_2_3_2.png").exists());
+                                let mtl=std::fs::read_to_string(dir.join("adt_2_3.mtl")).unwrap();
+                                assert!(mtl.contains("map_Kd tex_2_3_0.png"));assert!(mtl.contains("map_Kd tex_2_3_1.png"));assert!(!mtl.contains("map_Kd tex_2_3_2.png"));
+                                assert!(std::fs::read_to_string(dir.join("adt_2_3.obj")).unwrap().contains("usemtl tex_2_3_0"));
+                                if split_step==1{
+                                    view.prefs.remember_terrain(TerrainOptions{texture:TextureQuality::Shaded16k,height_resolution:1024});
+                                    let output=path.join("split16");std::fs::create_dir(&output).unwrap();view.export_map(MapExport::Scene,Some(output),_cx);
+                                }else{
+                                    view.prefs.remember_terrain(TerrainOptions::default());view.map_selected.clear();
+                                    println!("SPLIT TERRAIN SMOKE PASS: 8K/16K 512/1024 chunk PNGs, exact shading, local materials, missing chunk and no full atlas");
+                                }
+                            }
+                            split_step+=1;return false;
                         }
                         match map_step {
                             0 => {

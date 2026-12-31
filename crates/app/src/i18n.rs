@@ -180,6 +180,8 @@ impl Language {
             "ADT LoD (1k)" => "ADT LoD（1K）",
             "Low (1k shaded CPU)" => "低（1K CPU 着色）",
             "Medium (4k CPU)" => "中等（4K CPU）",
+            "High (8k split CPU)" => "高（8K CPU 分块，较慢）",
+            "Ultra (16k split CPU)" => "极高（16K CPU 分块，很慢）",
             "Export RAW tile files" => "导出地形原始分块文件",
             "Exported {0} tiles | Unavailable or skipped files: {1}" => {
                 "已导出 {0} 个瓦片 | 不可用或跳过的文件：{1}"
