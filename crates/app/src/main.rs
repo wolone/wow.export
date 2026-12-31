@@ -4278,7 +4278,18 @@ fn verify_source(
                                 if model.mesh.rig.pending_count()>0 {view.load_preview_tracks(_cx);}
                             }
                             1 => {
-                                if view.installation.as_ref().is_some_and(|p|p.join("alias-animation.fixture").is_file()){
+                                if view.installation.as_ref().is_some_and(|p|p.join("global-animation.fixture").is_file()){
+                                    assert_eq!(model.mesh.rig.clips.len(),2);
+                                    assert_eq!(model.mesh.rig.pending_count(),0);
+                                    assert_eq!(model.mesh.rig.unsupported_tracks,0);
+                                    for clip in &model.mesh.rig.clips {
+                                        let channel=&clip.channels[0];
+                                        assert_eq!(channel.times,[0,250,499,500,750,999,1000]);
+                                        assert_eq!(channel.sample(750),[2.,0.,0.,0.]);
+                                        assert_eq!(channel.sample(500),[0.,0.,0.,0.]);
+                                    }
+                                    println!("M2 GLOBAL LOOP SMOKE PASS: two 500ms cycles inside each 1000ms clip");
+                                }else if view.installation.as_ref().is_some_and(|p|p.join("alias-animation.fixture").is_file()){
                                     assert_eq!(model.mesh.rig.clips.len(),5);
                                     assert_eq!(model.mesh.rig.pending_count(),0);
                                     assert_eq!(model.mesh.rig.clips[2].channels[0].values[1],[4.,6.,-5.,0.]);
@@ -4297,10 +4308,10 @@ fn verify_source(
                                 }
                                 let clip=model.mesh.rig.clips.iter().position(|clip|!clip.channels.is_empty()).expect("animation clip");
                                 if let Some(model)=view.inspected.as_mut().and_then(|a|a.model.as_mut()){model.options.bones=true;}
-                                view.preview_pose(Some((clip,500)),_cx);
+                                let time=if view.installation.as_ref().is_some_and(|p|p.join("global-animation.fixture").is_file()){750}else{500};view.preview_pose(Some((clip,time)),_cx);
                             }
                             2 => {
-                                assert_eq!(model.pose.map(|(_,time)|time),Some(500));
+                                let expected=if view.installation.as_ref().is_some_and(|p|p.join("global-animation.fixture").is_file()){750}else{500};assert_eq!(model.pose.map(|(_,time)|time),Some(expected));
                                 assert!(!model.limited);
                                 assert!(model.options.bones);
                                 view.toggle_animation(_cx);

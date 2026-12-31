@@ -1,5 +1,6 @@
 //! M2 and standalone SKEL bone hierarchy and animation tracks.
 use super::{array, chunks, float, get, invalid, required, u16_at, u32_at, vector};
+use euclid::default::Rotation3D;
 use std::{collections::BTreeMap, io};
 
 const MAX_BONES: usize = 4096;
@@ -45,6 +46,38 @@ pub struct Channel {
     pub values: Vec<[f32; 4]>,
 }
 
+impl Channel {
+    /// Sample a converted keyframe channel with the same interpolation as the preview.
+    pub fn sample(&self, time: u32) -> [f32; 4] {
+        if self.times.is_empty() || self.times.len() != self.values.len() {
+            return match self.path {
+                TrackPath::Translation => [0.; 4],
+                TrackPath::Rotation => [0., 0., 0., 1.],
+                TrackPath::Scale => [1., 1., 1., 0.],
+            };
+        }
+        let right = self.times.partition_point(|&key| key <= time);
+        if right == 0 {
+            return self.values[0];
+        }
+        let left = right - 1;
+        if right == self.times.len() || self.step {
+            return self.values[left];
+        }
+        let fraction =
+            (time - self.times[left]) as f32 / (self.times[right] - self.times[left]) as f32;
+        let (a, b) = (self.values[left], self.values[right]);
+        if self.path == TrackPath::Rotation {
+            let q = Rotation3D::unit_quaternion(a[0], a[1], a[2], a[3]);
+            let r = Rotation3D::unit_quaternion(b[0], b[1], b[2], b[3]);
+            let result = q.slerp(&r, fraction);
+            [result.i, result.j, result.k, result.r]
+        } else {
+            std::array::from_fn(|i| a[i] + (b[i] - a[i]) * fraction)
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Clip {
     pub id: u16,
@@ -86,6 +119,11 @@ impl Rig {
         let sequence_data = array(sequences, sequence_header, 64, MAX_CLIPS)?
             .as_chunks::<64>()
             .0;
+        let global_loops = if let Some(header) = sequence_header.checked_sub(8) {
+            array(sequences, header, 4, MAX_CLIPS)?.as_chunks::<4>().0
+        } else {
+            &[]
+        };
         let mut clips: Vec<_> = sequence_data
             .iter()
             .map(|sequence| Clip {
@@ -134,7 +172,7 @@ impl Rig {
                 if times.is_empty() {
                     continue;
                 }
-                if interpolation > 1 || global != u16::MAX {
+                if interpolation > 1 {
                     unsupported += 1;
                     continue;
                 }
@@ -143,7 +181,7 @@ impl Rig {
                     if count != u32_at(vs, 0) as usize {
                         return Err(invalid("M2 keyframe timestamp/value count mismatch"));
                     }
-                    if i >= clips.len() && count != 0 {
+                    if global == u16::MAX && i >= clips.len() && count != 0 {
                         unsupported += 1;
                     }
                 }
@@ -154,7 +192,13 @@ impl Rig {
                         .get(i)
                         .zip(values.get(i))
                         .filter(|(ts, _)| u32_at(*ts, 0) != 0);
-                    let Some((ts, vs)) = own.or_else(|| times.get(source).zip(values.get(source)))
+                    let Some((ts, vs)) = own
+                        .or_else(|| times.get(source).zip(values.get(source)))
+                        .or_else(|| {
+                            (global != u16::MAX)
+                                .then(|| times.first().zip(values.first()))
+                                .flatten()
+                        })
                     else {
                         continue;
                     };
@@ -162,11 +206,45 @@ impl Rig {
                     if count == 0 {
                         continue;
                     }
+                    if count > MAX_KEYS {
+                        return Err(invalid("M2 keyframe budget exceeded"));
+                    }
+                    let source_seq = &sequence_data[source];
+                    if global != u16::MAX {
+                        let Some(period) = global_loops
+                            .get(usize::from(global))
+                            .map(|v| u32::from_le_bytes(*v))
+                        else {
+                            unsupported += 1;
+                            continue;
+                        };
+                        // Global tracks always reside in the model or skeleton. If only
+                        // one descriptor exists, it applies to every animation.
+                        let track = Pending {
+                            clip: i,
+                            source: (u16_at(source_seq, 0), u16_at(source_seq, 2)),
+                            bone: bone_index,
+                            path,
+                            step: interpolation == 0,
+                            timestamps: *ts,
+                            values: *vs,
+                            file: None,
+                        };
+                        let channel = decode_channel(body, &track)?;
+                        if let Some(channel) =
+                            repeat_global(&channel, period, clip.duration_ms, MAX_KEYS - total)
+                        {
+                            total += channel.times.len();
+                            clip.channels.push(channel);
+                        } else {
+                            unsupported += 1;
+                        }
+                        continue;
+                    }
                     total = total
                         .checked_add(count)
                         .filter(|&total| total <= MAX_KEYS)
                         .ok_or_else(|| invalid("M2 keyframe budget exceeded"))?;
-                    let source_seq = &sequence_data[source];
                     let track = Pending {
                         clip: i,
                         source: (u16_at(source_seq, 0), u16_at(source_seq, 2)),
@@ -202,6 +280,7 @@ impl Rig {
         let stride = first_track + 84 + 12;
         let bone_data = array(body, bone_header, stride, MAX_BONES)?;
         let sequences = array(body, 28, 68, MAX_CLIPS)?.as_chunks::<68>().0;
+        let global_loops = array(body, 20, 4, MAX_CLIPS)?.as_chunks::<4>().0;
         let mut rig = Self::default();
         let mut spans = Vec::with_capacity(sequences.len());
         for seq in sequences {
@@ -247,8 +326,40 @@ impl Rig {
                 if count == 0 {
                     continue;
                 }
-                if interpolation > 1 || u16_at(track, 2) != u16::MAX {
+                if interpolation > 1 {
                     rig.unsupported_tracks += 1;
+                    continue;
+                }
+                let global = u16_at(track, 2);
+                if global != u16::MAX {
+                    let Some(period) = global_loops
+                        .get(usize::from(global))
+                        .map(|v| u32::from_le_bytes(*v))
+                    else {
+                        rig.unsupported_tracks += 1;
+                        continue;
+                    };
+                    let global_track = Pending {
+                        clip: 0,
+                        source: (0, 0),
+                        bone: bone_index,
+                        path,
+                        step: interpolation == 0,
+                        timestamps: track[12..20].try_into().unwrap(),
+                        values: track[20..28].try_into().unwrap(),
+                        file: None,
+                    };
+                    let channel = decode_channel(body, &global_track)?;
+                    for clip in &mut rig.clips {
+                        if let Some(channel) =
+                            repeat_global(&channel, period, clip.duration_ms, MAX_KEYS - total)
+                        {
+                            total += channel.times.len();
+                            clip.channels.push(channel);
+                        } else {
+                            rig.unsupported_tracks += 1;
+                        }
+                    }
                     continue;
                 }
                 let ranges = range(body, &track[4..12], 8)?.as_chunks::<8>().0;
@@ -465,6 +576,59 @@ impl Rig {
     }
 }
 
+// ponytail: bake global loops from phase zero per clip (the independent continuous
+// clock across clip changes is not represented by glTF); use a 1ms wrap transition.
+fn repeat_global(channel: &Channel, period: u32, duration: u32, budget: usize) -> Option<Channel> {
+    if channel.times.is_empty() || budget == 0 {
+        return None;
+    }
+    let mut out = Channel {
+        bone: channel.bone,
+        path: channel.path,
+        step: channel.step,
+        times: Vec::new(),
+        values: Vec::new(),
+    };
+    if period == 0 || channel.times.len() == 1 {
+        out.times.push(0);
+        out.values.push(channel.values[0]);
+        return Some(out);
+    }
+    if channel.times.last().copied()? > period {
+        return None;
+    }
+    let cycles = u64::from(duration / period) + 1;
+    let upper = cycles.checked_mul(channel.times.len() as u64 + 2)?;
+    if upper > budget as u64 {
+        return None;
+    }
+    let mut push = |time, value| {
+        if out.times.last() != Some(&time) {
+            out.times.push(time);
+            out.values.push(value);
+        }
+    };
+    let mut start = 0u32;
+    loop {
+        let end = (period - 1).min(duration - start);
+        push(start, channel.sample(0));
+        for (&time, &value) in channel.times.iter().zip(&channel.values) {
+            if time > end {
+                break;
+            }
+            if time != 0 {
+                push(start + time, value);
+            }
+        }
+        push(start + end, channel.sample(end));
+        if duration - start < period {
+            break;
+        }
+        start += period;
+    }
+    Some(out)
+}
+
 fn animation_source(sequences: &[[u8; 64]], index: usize) -> Option<usize> {
     let mut current = index;
     for _ in 0..sequences.len() {
@@ -620,6 +784,24 @@ mod tests {
         assert_eq!(channel.values[1], [1., 3., -2., 0.]);
         assert_eq!(rig.local_pivot(0), [1., 3., -2.]);
     }
+    #[test]
+    fn global_loop_bakes_exact_relative_keys_with_bounded_budget() {
+        let channel = Channel {
+            bone: 0,
+            path: TrackPath::Translation,
+            step: false,
+            times: vec![0, 250, 500],
+            values: vec![[0.; 4], [2., 0., 0., 0.], [0.; 4]],
+        };
+        let baked = repeat_global(&channel, 500, 1125, 100).unwrap();
+        assert_eq!(baked.times, [0, 250, 499, 500, 750, 999, 1000, 1125]);
+        assert_eq!(baked.sample(750), [2., 0., 0., 0.]);
+        assert_eq!(baked.sample(1125), [1., 0., 0., 0.]);
+        assert!(repeat_global(&channel, 500, u32::MAX, 100).is_none());
+        assert!(repeat_global(&channel, 200, 1000, 100).is_none());
+        assert_eq!(repeat_global(&channel, 0, 1000, 1).unwrap().times, [0]);
+    }
+
     #[test]
     fn chained_aliases_share_source_file_and_keep_clip_ids() {
         let mut body = vec![0; 8 + 88 + 8 + 8];

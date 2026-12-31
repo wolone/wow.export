@@ -1,6 +1,6 @@
 //! CPU skinning for the bounded model animation preview, reusing euclid transforms.
 use euclid::default::{Point3D, Rotation3D, Transform3D, Vector3D};
-use wow_export_core::model::{Channel, Mesh, TrackPath};
+use wow_export_core::model::{Mesh, TrackPath};
 
 const MAX_ANIMATED_VERTICES: usize = 200_000;
 
@@ -21,7 +21,7 @@ pub fn sample_pose(mesh: &Mesh, clip: usize, time: u32) -> Option<PoseSample> {
     let mut rotations = vec![[0., 0., 0., 1.]; rig.bones.len()];
     let mut scales = vec![[1.; 3]; rig.bones.len()];
     for channel in &clip.channels {
-        let value = sample(channel, time);
+        let value = channel.sample(time);
         let i = channel.bone;
         match channel.path {
             TrackPath::Translation => {
@@ -104,32 +104,10 @@ pub fn sample_pose(mesh: &Mesh, clip: usize, time: u32) -> Option<PoseSample> {
     Some(PoseSample { vertices, joints })
 }
 
-fn sample(channel: &Channel, time: u32) -> [f32; 4] {
-    let right = channel.times.partition_point(|&key| key <= time);
-    if right == 0 {
-        return channel.values[0];
-    }
-    let left = right - 1;
-    if right == channel.times.len() || channel.step {
-        return channel.values[left];
-    }
-    let fraction =
-        (time - channel.times[left]) as f32 / (channel.times[right] - channel.times[left]) as f32;
-    let (a, b) = (channel.values[left], channel.values[right]);
-    if channel.path == TrackPath::Rotation {
-        let q = Rotation3D::unit_quaternion(a[0], a[1], a[2], a[3]);
-        let r = Rotation3D::unit_quaternion(b[0], b[1], b[2], b[3]);
-        let result = q.slerp(&r, fraction);
-        [result.i, result.j, result.k, result.r]
-    } else {
-        std::array::from_fn(|i| a[i] + (b[i] - a[i]) * fraction)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wow_export_core::model::{Bone, Clip, Primitive, Rig, Vertex};
+    use wow_export_core::model::{Bone, Channel, Clip, Primitive, Rig, Vertex};
     #[test]
     fn skinned_pose_interpolates_parent_translation() {
         let mut rig = Rig::default();

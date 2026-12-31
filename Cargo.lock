@@ -6246,6 +6246,7 @@ name = "wow-export-core"
 version = "0.1.0"
 dependencies = [
  "bcdec_rs",
+ "euclid",
  "image",
  "serde_json",
  "zune-core",
