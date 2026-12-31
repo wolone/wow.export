@@ -4,7 +4,7 @@ use gpui::{
     AppContext, Context, IntoElement, KeyDownEvent, Role, Window, div, prelude::*, px, rgb,
 };
 use std::{
-    collections::BTreeSet,
+    collections::BTreeMap,
     io::{self, Write},
     path::PathBuf,
     sync::{
@@ -24,7 +24,9 @@ pub struct TablePage {
     query: String,
     pub rows: Vec<Vec<String>>,
     pub more: bool,
-    selected: BTreeSet<usize>,
+    row_ids: Vec<usize>,
+    selected: BTreeMap<usize, Vec<String>>,
+    selected_bytes: usize,
 }
 impl TablePage {
     fn new(page: usize, query: &str) -> Self {
@@ -33,21 +35,60 @@ impl TablePage {
             query: query.to_owned(),
             rows: Vec::new(),
             more: false,
-            selected: BTreeSet::new(),
+            row_ids: Vec::new(),
+            selected: BTreeMap::new(),
+            selected_bytes: 0,
         }
     }
-    pub(super) fn toggle(&mut self, index: usize) {
-        if index < self.rows.len() && !self.selected.remove(&index) {
-            self.selected.insert(index);
+    fn selected_row_bytes(row: &[String]) -> usize {
+        row.iter()
+            .map(|v| v.len() + std::mem::size_of::<String>())
+            .sum()
+    }
+    pub(super) fn toggle(&mut self, index: usize) -> io::Result<()> {
+        let Some(&id) = self.row_ids.get(index) else {
+            return Ok(());
+        };
+        if let Some(row) = self.selected.remove(&id) {
+            self.selected_bytes -= Self::selected_row_bytes(&row);
+        } else {
+            let row = &self.rows[index];
+            let bytes = Self::selected_row_bytes(row);
+            if self.selected.len() >= 8192
+                || self.selected_bytes.saturating_add(bytes) > 16 * 1024 * 1024
+            {
+                return Err(io::Error::other(
+                    "Data selection limit reached (8192 rows or 16 MiB)",
+                ));
+            }
+            self.selected_bytes += bytes;
+            self.selected.insert(id, row.clone());
         }
+        Ok(())
+    }
+    pub(super) fn is_selected(&self, index: usize) -> bool {
+        self.row_ids
+            .get(index)
+            .is_some_and(|id| self.selected.contains_key(id))
+    }
+    pub(super) fn selected_count(&self) -> usize {
+        self.selected.len()
+    }
+    fn inherit_selection(&mut self, old: &mut Self) {
+        self.selected = std::mem::take(&mut old.selected);
+        self.selected_bytes = std::mem::take(&mut old.selected_bytes);
+    }
+    fn clear_selection(&mut self) {
+        self.selected.clear();
+        self.selected_bytes = 0;
     }
     fn copy_sql(&self, schema: &Schema, name: &str) -> io::Result<Option<String>> {
         if self.selected.is_empty() {
             return Ok(None);
         }
         let mut writer = SqlWriter::new(Vec::new(), schema, name)?;
-        for &index in &self.selected {
-            writer.row(&self.rows[index])?;
+        for row in self.selected.values() {
+            writer.row(row)?;
         }
         Ok(Some(
             String::from_utf8(writer.finish()?).map_err(io::Error::other)?,
@@ -71,14 +112,8 @@ impl TablePage {
             .collect::<Vec<_>>()
             .join(";");
         text.push('\n');
-        for &index in &self.selected {
-            text.push_str(
-                &self.rows[index]
-                    .iter()
-                    .map(|v| csv(v))
-                    .collect::<Vec<_>>()
-                    .join(";"),
-            );
+        for row in self.selected.values() {
+            text.push_str(&row.iter().map(|v| csv(v)).collect::<Vec<_>>().join(";"));
             text.push('\n');
         }
         Some(text)
@@ -123,6 +158,7 @@ pub(super) fn dbc_page(
                 result.more = true;
                 break;
             }
+            result.row_ids.push(index);
             result.rows.push(row);
         }
         matched += 1;
@@ -142,7 +178,7 @@ pub(super) fn wdc_page(
     let mut result = TablePage::new(page, query);
     let needle = query.to_lowercase();
     let mut matched = 0;
-    let visited = table.visit_typed(schema, |_, row| {
+    let visited = table.visit_typed(schema, |id, row| {
         check_cancel(cancel)?;
         if !matches_row(&row, &needle) {
             return Ok(());
@@ -152,6 +188,7 @@ pub(super) fn wdc_page(
                 result.more = true;
                 return Err(io::Error::other("Data page complete"));
             }
+            result.row_ids.push(id as usize);
             result.rows.push(row);
         }
         matched += 1;
@@ -258,10 +295,13 @@ impl SourceView {
                 view.loading = false;
                 view.cancel_token = None;
                 match result {
-                    Ok(page) => {
+                    Ok(mut page) => {
                         if let Some(asset) = view.inspected.as_mut().filter(|a| a.id == id)
                             && let Some(data) = asset.data.as_mut()
                         {
+                            if let Some(old) = data.table.as_mut() {
+                                page.inherit_selection(old);
+                            }
                             data.table = Some(page);
                         }
                     }
@@ -280,7 +320,21 @@ impl SourceView {
                 .and_then(|asset| asset.data.as_mut())
                 .and_then(|data| data.table.as_mut())
         {
-            page.toggle(index);
+            if let Err(error) = page.toggle(index) {
+                self.error = Some(error.to_string());
+            }
+            cx.notify();
+        }
+    }
+    pub(super) fn clear_data_selection(&mut self, cx: &mut Context<Self>) {
+        if !self.loading
+            && let Some(page) = self
+                .inspected
+                .as_mut()
+                .and_then(|a| a.data.as_mut())
+                .and_then(|d| d.table.as_mut())
+        {
+            page.clear_selection();
             cx.notify();
         }
     }
@@ -531,7 +585,7 @@ impl SourceView {
                             .children(schema.fields.iter().map(|f| cell(f.name.clone()))),
                     )
                     .children(page.rows.iter().enumerate().map(|(index, row)| {
-                        let selected = page.selected.contains(&index);
+                        let selected = page.is_selected(index);
                         div()
                             .id(("data-grid-row", index))
                             .role(Role::Button)
@@ -614,6 +668,15 @@ impl SourceView {
                         cx.listener(move |view, _, _, cx| view.change_data_page(previous, cx)),
                     ))
                     .child(self.fmt("Page {0} · {1} rows", &[&(page.page + 1), &page.rows.len()]))
+                    .child(self.fmt("Selected records {0}", &[&page.selected_count()]))
+                    .child(
+                        btn(
+                            "data-clear-selection",
+                            "Clear selection",
+                            !page.selected.is_empty(),
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| view.clear_data_selection(cx))),
+                    )
                     .child(btn("data-next", "Next", page.more).on_click(
                         cx.listener(move |view, _, _, cx| view.change_data_page(next, cx)),
                     ))
@@ -678,8 +741,8 @@ mod tests {
         assert_eq!(page.rows.len(), 32);
         assert!(page.more);
         assert_eq!(page.rows[0], ["32"]);
-        page.toggle(0);
-        page.toggle(31);
+        page.toggle(0).unwrap();
+        page.toggle(31).unwrap();
         assert_eq!(page.copy_csv(&schema).unwrap(), "ID\n32\n63\n");
         assert_eq!(
             page.copy_sql(&schema, "Test").unwrap().unwrap(),
@@ -688,9 +751,20 @@ mod tests {
         let mut all = Vec::new();
         write_table_sql(&bytes, &schema, "Test", &mut all, &token).unwrap();
         assert!(String::from_utf8(all).unwrap().contains("(64);"));
-        let last = read_page(&bytes, &schema, 2, "", &token).unwrap();
+        let mut last = read_page(&bytes, &schema, 2, "", &token).unwrap();
         assert_eq!(last.rows, [vec!["64".to_string()]]);
         assert!(!last.more);
+        last.inherit_selection(&mut page);
+        last.toggle(0).unwrap();
+        assert_eq!(last.copy_csv(&schema).unwrap(), "ID\n32\n63\n64\n");
+        let mut filtered = read_page(&bytes, &schema, 0, "64", &token).unwrap();
+        filtered.inherit_selection(&mut last);
+        assert!(filtered.is_selected(0));
+        filtered.toggle(0).unwrap();
+        assert_eq!(filtered.selected_count(), 2);
+        assert_eq!(filtered.copy_csv(&schema).unwrap(), "ID\n32\n63\n");
+        filtered.clear_selection();
+        assert!(filtered.copy_csv(&schema).is_none());
         let matching = read_page(&bytes, &schema, 0, "64", &token).unwrap();
         assert_eq!(matching.rows, [vec!["64".to_string()]]);
         assert!(!matching.more);

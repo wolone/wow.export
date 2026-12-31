@@ -10,13 +10,13 @@
 | P1 | Models M2/WMO | 静态纹理 CPU 预览、几何组、M2/SKEL/AFID 动画、WMO 附属组与布局 CSV、全局 WMO WDT、原版 WMO 小地图 | GPU 材质/透明混合、更多动画插值、真实 3D 交互性能和场景 |
 | P1 | Maps | WDT/ADT 分块 RAW、MPHD 附件、OBJ0/1、LOD、嵌套 M2/WMO、洞/高度图/液体、遭遇标记、512 小地图与选区 PNG/JSON、Alpha Maps 分块及整图、CPU 1K/4K 和分块8K/16K | 原版完整 GPU 地形烘焙、完整超高分辨率真实性能、更多地图渲染与真实场景 |
 | P1 | Zones | Area/UiMap 目录、资料片、相位图层、底图/叠加层与原分辨率 PNG | 批量导出、真实客户端数据与视觉核对 |
-| P1 | Data/DB2 | WDBC、WDC2–5 固定记录、WDC2/1SLC/WDC3–5 无压缩稀疏、DBD typed CSV、分页筛选与当前页选择 CSV/SQL、整表 SQL | 更多稀疏压缩/加密与不一致记录计数；跨页选择、正则、可选 DDL；真实表/版本 |
+| P1 | Data/DB2 | WDBC、WDC2–5 固定记录、WDC2/1SLC/WDC3–5 无压缩稀疏、DBD typed CSV、分页筛选与跨页选择 CSV/SQL、整表 SQL | 更多稀疏压缩/加密与不一致记录计数；正则、可选 DDL；真实表/版本 |
 | P1 | Textures/Legacy | BLP1 JPEG/调色板、BLP2 常用压缩与透明通道、mip 与 PNG/WebP/RAW、Atlas 裁切；旧 MPQ/M2/WMO、MDX/M3 基础 | 旧版复杂材质/动画/alpha WMO、BLP0 和更多异常压缩；真实资源 |
 | P1 | Blender | OBJ/GLB/glTF/STL、布局 CSV、液体、0.3.19 插件分块/整图 Alpha Maps、静态契约与可安装 ZIP | 实际 Blender 节点/渲染及 UE 导入；一键安装和完整材质支持 |
 | P2 | Audio/Video/Fonts/Text | 资源签名、授权本地系统查看器、RAW；Text 分页复制、Fonts 实际字形及进程内预览 | 应用内音视频、VP9 AVI 解码、完整输入法和字体覆盖（不下载受保护音乐） |
 | P2 | 发行 | Windows 本地便携 ZIP、CI、第三方依赖清单、双语持久偏好、自适应布局 | 最新候选打包验收、签名、更新机制、真实高清/窄窗视觉验收 |
 
-**后续优先级**：补齐可用设置入口，其次 Data 跨页选择/DDL 和 Zones 批量导出；持续按 AGENTS.md/Ponytail 逐片测试并本地提交。CPU 渲染不是原版 WebGL 像素级替代；真实验收须使用用户合法提供的客户端与 Blender/UE，检查坐标、纹理、几何、动画、连续性与性能，不把游戏资产提交到仓库。
+**后续优先级**：补齐可用设置入口，其次 Data 正则/DDL 和 Zones 批量导出；持续按 AGENTS.md/Ponytail 逐片测试并本地提交。CPU 渲染不是原版 WebGL 像素级替代；真实验收须使用用户合法提供的客户端与 Blender/UE，检查坐标、纹理、几何、动画、连续性与性能，不把游戏资产提交到仓库。
 ### 自动 DBD（目录与角色/NPC）
 
 - 目录、角色自定义和 NPC 装备使用与游戏版本或 DB2 layout 匹配的 WoWDBDefs。先读取用户选择的目录（或安装目录 definitions），再读取独立缓存，缺失时后台请求原版项目配置的公开元数据源；最大 4 MiB，安全表名、取消请求、验证后原子写入缓存。
@@ -128,3 +128,5 @@
 - WDC2/1SLC 稀疏 DB2：按绝对偏移表位置与 header min/max ID 的密集索引，跳过空槽、有效记录位置/长度校验、外部 ID 顺序或索引派生 ID，保留关系、复制记录和 DBD 内联字符串/数值；范围/重复 ID/截断拒绝，维持 WDC3–5 原路径。参考原版 WDCReader 与 [Erorus DB2 reader](https://github.com/erorus/db2/blob/master/src/Erorus/DB2/Reader.php)。108 项 Rust 测试、Clippy、10 资源 WDC2 稀疏 Map.db2 实际合成 GPUI 地图目录、扩展筛选、小地图与拼接回归通过；未验证实际历史客户端及非一致记录计数/压缩稀疏布局。
 
 - Help/Changelog：顶部恢复原版入口，离线内嵌 11 篇原版 KB（按 KB ID/标题/标签搜索）及原版更新日志，提供独立 Rust 双语快速开始和明确原版 JavaScript 参考提示，分页及窄窗自适应，返回原资源状态。109 项 Rust 测试、Clippy、GPUI 支持页面切换和 WDC2 地图目录/导出回归通过；原文 Markdown 图片/网页交互未复刻。
+
+- Data 跨页选择：按 DBC 原始记录序号、WDC 稳定记录 ID 保存选择，换页/筛选保留并高亮当前可见记录，显示总选择数与清除按钮。8192 行或 16 MiB 上限，CSV/SQL 导出涵盖所有已选记录而非仅当前页。109 项 Rust 测试、Clippy、真实合成 65 记录 GPUI HouseDecor 分页筛选、双页 CSV/SQL 文件及清空验收通过。
