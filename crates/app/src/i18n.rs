@@ -53,6 +53,7 @@ impl Language {
             "Texture export format" => "纹理导出格式",
             "Export raw WMO groups" => "导出原始 WMO 组",
             "Export raw WMO doodads" => "导出原始 WMO 子模型",
+            "Legacy model archive filename unavailable" => "旧版模型缺少原始归档文件名",
             "Export raw skins" => "导出原始皮肤文件",
             "Export raw skeleton" => "导出原始骨架文件",
             "Export raw bones" => "导出原始骨骼文件",

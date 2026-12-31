@@ -465,6 +465,11 @@ impl Rig {
         Ok(())
     }
 
+    /// Unique external animation sources used by the WotLK named ANIM convention.
+    pub(super) fn legacy_animation_sources(&self) -> std::collections::BTreeSet<(u16, u16)> {
+        self.pending.iter().map(|pending| pending.source).collect()
+    }
+
     /// Bind WotLK named .anim files without loading their keys until preview/export.
     pub(super) fn bind_legacy_names(
         &mut self,

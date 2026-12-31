@@ -1,7 +1,7 @@
 //! Name-based legacy M2 and WMO geometry, sharing the modern mesh pipeline.
 use super::{
-    M2, MAX_INDICES, MAX_VERTICES, MaterialLayer, Mesh, Rig, Wmo, array, check_wmo_version, chunks,
-    invalid, read_vertices, required, u16_at, u16s, u32_at,
+    M2, MAX_INDICES, MAX_VERTICES, MaterialLayer, Mesh, RawReference, Rig, Wmo, array,
+    check_wmo_version, chunks, invalid, read_vertices, required, u16_at, u16s, u32_at,
 };
 use std::io;
 
@@ -20,6 +20,140 @@ fn name_at(bytes: &[u8], offset: usize) -> io::Result<&str> {
         .position(|&b| b == 0)
         .ok_or_else(|| invalid("unterminated legacy texture name"))?;
     std::str::from_utf8(&tail[..end]).map_err(io::Error::other)
+}
+
+fn m2_texture_names(data: &[u8], textures: usize) -> io::Result<Vec<Option<&str>>> {
+    array(data, textures, 16, MAX_VERTICES)?
+        .as_chunks::<16>()
+        .0
+        .iter()
+        .map(|tex| {
+            let len = u32_at(tex, 8) as usize;
+            let ofs = u32_at(tex, 12) as usize;
+            if u32_at(tex, 0) != 0 || len == 0 {
+                return Ok(None);
+            }
+            if len > 4096 {
+                return Err(invalid("legacy M2 texture path too long"));
+            }
+            let bytes = data
+                .get(
+                    ofs..ofs
+                        .checked_add(len)
+                        .ok_or_else(|| invalid("legacy texture path overflow"))?,
+                )
+                .ok_or_else(|| invalid("legacy M2 texture outside data"))?;
+            Ok(Some(
+                std::str::from_utf8(bytes)
+                    .map_err(io::Error::other)?
+                    .trim_end_matches('\0'),
+            ))
+        })
+        .collect()
+}
+
+/// Original name-based RAW references, without loading mesh geometry.
+pub fn legacy_raw_references(
+    data: &[u8],
+    name: &str,
+    animations: bool,
+) -> io::Result<Vec<RawReference>> {
+    let mut refs = Vec::new();
+    let mut add = |name: String, group, extension, animation| {
+        if !name.is_empty() {
+            refs.push(RawReference {
+                id: 0,
+                group,
+                extension,
+                animation,
+                source_path: Some(name),
+            });
+        }
+    };
+    if data.starts_with(b"MD20") {
+        if data.len() < 156 {
+            return Err(invalid("truncated legacy M2 header"));
+        }
+        let version = u32_at(data, 4);
+        if !matches!(version, 256 | 257 | 260..=264) {
+            return Err(invalid("unsupported legacy M2 version"));
+        }
+        let views = if version <= 257 { 76 } else { 68 };
+        let textures = views + if version < 264 { 16 } else { 12 };
+        if u32_at(data, textures) > 8192 {
+            return Err(invalid("legacy RAW texture budget exceeded"));
+        }
+        for texture in m2_texture_names(data, textures)?.into_iter().flatten() {
+            add(texture.to_owned(), "textures", "blp", None);
+        }
+        if version == 264 {
+            let count = u32_at(data, views) as usize;
+            if count > 32 {
+                return Err(invalid("legacy M2 skin count exceeds budget"));
+            }
+            for i in 0..count {
+                add(format!("{}{i:02}.skin", stem(name)?), "skins", "skin", None);
+            }
+            if animations {
+                let rig = Rig::parse(data, 44, data, 28)?;
+                for (animation, variation) in rig.legacy_animation_sources() {
+                    add(
+                        format!("{}{animation:04}-{variation:02}.anim", stem(name)?),
+                        "anims",
+                        "anim",
+                        Some((animation, variation)),
+                    );
+                }
+            }
+        }
+    } else {
+        let tables = chunks(data)?;
+        check_wmo_version(&tables)?;
+        let header = required(&tables, b"DHOM")?;
+        if header.len() < 64 {
+            return Err(invalid("truncated legacy WMO header"));
+        }
+        let count = u32_at(header, 4) as usize;
+        if count == 0 || count > 4096 {
+            return Err(invalid("legacy WMO group limit"));
+        }
+        for i in 0..count {
+            add(format!("{}_{i:03}.wmo", stem(name)?), "groups", "wmo", None);
+        }
+        let names = required(&tables, b"XTOM")?;
+        for (i, text) in names
+            .split(|&byte| byte == 0)
+            .filter(|s| !s.is_empty())
+            .enumerate()
+        {
+            if i + count >= 8192 {
+                return Err(invalid("legacy RAW dependency budget exceeded"));
+            }
+            if text.len() > 4096 {
+                return Err(invalid("legacy WMO texture path too long"));
+            }
+            add(
+                std::str::from_utf8(text)
+                    .map_err(io::Error::other)?
+                    .to_owned(),
+                "textures",
+                "blp",
+                None,
+            );
+        }
+    }
+    if refs.len() > 8192 {
+        return Err(invalid("legacy RAW dependency budget exceeded"));
+    }
+    let mut unique = std::collections::BTreeSet::new();
+    refs.retain(|r| {
+        unique.insert((
+            r.group,
+            r.source_path.as_deref().unwrap_or("").to_ascii_lowercase(),
+            r.animation,
+        ))
+    });
+    Ok(refs)
 }
 
 pub fn legacy_mesh(
@@ -57,30 +191,10 @@ pub fn legacy_mesh(
             return Err(invalid("truncated legacy M2 arrays"));
         }
         let vertices = read_vertices(data, vertex_header)?;
-        let mut texture_ids = Vec::new();
-        for tex in array(data, textures, 16, MAX_VERTICES)?.as_chunks::<16>().0 {
-            let len = u32_at(tex, 8) as usize;
-            let ofs = u32_at(tex, 12) as usize;
-            let id = if u32_at(tex, 0) == 0 && len > 0 {
-                if len > 4096 {
-                    return Err(invalid("legacy M2 texture path too long"));
-                }
-                let s = data
-                    .get(
-                        ofs..ofs
-                            .checked_add(len)
-                            .ok_or_else(|| invalid("legacy texture path overflow"))?,
-                    )
-                    .ok_or_else(|| invalid("legacy M2 texture outside data"))?;
-                let s = std::str::from_utf8(s)
-                    .map_err(io::Error::other)?
-                    .trim_end_matches('\0');
-                texture(s)
-            } else {
-                0
-            };
-            texture_ids.push(id);
-        }
+        let texture_ids = m2_texture_names(data, textures)?
+            .into_iter()
+            .map(|name| name.map_or(0, &mut texture))
+            .collect();
         let texture_lookup = u16s(array(data, combos, 2, MAX_INDICES)?)?;
         let material_flags = array(data, materials, 4, MAX_VERTICES)?
             .as_chunks::<4>()
@@ -312,6 +426,27 @@ mod tests {
     }
 
     #[test]
+    fn legacy_raw_paths_follow_model_versions_and_texture_names() {
+        for version in [256, 257, 260, 261, 262, 263, 264] {
+            let (mut body, _) = m2(version);
+            let refs = legacy_raw_references(&body, "art/test.m2", false).unwrap();
+            assert_eq!(refs[0].source_path.as_deref(), Some("art\\red.blp"));
+            assert_eq!(refs[0].extension, "blp");
+            assert_eq!(refs.len(), if version == 264 { 2 } else { 1 });
+            if version == 264 {
+                assert_eq!(refs[1].source_path.as_deref(), Some("art/test00.skin"));
+                put(&mut body, 68, 2);
+                assert_eq!(
+                    legacy_raw_references(&body, "art/test.m2", false).unwrap()[2]
+                        .source_path
+                        .as_deref(),
+                    Some("art/test01.skin")
+                );
+            }
+        }
+    }
+
+    #[test]
     fn wotlk_embedded_and_named_external_animation() {
         let (mut body, skin) = m2(264);
         let mut sequences = [0; 128];
@@ -365,6 +500,12 @@ mod tests {
         assert_eq!(mesh.rig.bones.len(), 1);
         assert_eq!(mesh.rig.clips[0].channels[0].values[1], [1., 3., -2., 0.]);
         assert_eq!(mesh.rig.pending_count(), 1);
+        let refs = legacy_raw_references(&body, "test.m2", true).unwrap();
+        assert!(
+            refs.iter()
+                .any(|r| r.source_path.as_deref() == Some("test0005-02.anim")
+                    && r.animation == Some((5, 2)))
+        );
         let mut external = Vec::new();
         external.extend([0u32, 1000].into_iter().flat_map(u32::to_le_bytes));
         external.extend(

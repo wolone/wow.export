@@ -91,6 +91,8 @@ pub fn export_raw_model(
     cancel: &AtomicBool,
     mut read: impl FnMut(u32) -> io::Result<Vec<u8>>,
     mut resolve_name: impl FnMut(&str) -> Option<u32>,
+    root_name: Option<&str>,
+    mut name_of: impl FnMut(u32) -> Option<String>,
 ) -> io::Result<(usize, usize)> {
     use serde_json::json;
     use std::collections::VecDeque;
@@ -99,7 +101,15 @@ pub fn export_raw_model(
         doodads::{Doodads, Reference},
     };
     let wmo = bytes.starts_with(b"REVM");
-    let mut refs = if wmo {
+    let legacy = bytes.starts_with(b"MD20") || (wmo && Wmo::parse(bytes).is_err());
+    let mut refs = if legacy {
+        wow_export_core::model::legacy_raw_references(
+            bytes,
+            root_name
+                .ok_or_else(|| io::Error::other("Legacy model archive filename unavailable"))?,
+            options.animations,
+        )?
+    } else if wmo {
         Wmo::raw_references(bytes)?
     } else {
         wow_export_core::model::raw_references(bytes, false)?
@@ -113,15 +123,15 @@ pub fn export_raw_model(
         for set in &doodads.sets {
             instances.extend(set.instances.clone());
         }
-        let mut children = BTreeSet::new();
+        let mut children = BTreeMap::new();
         for index in instances {
             match &doodads.placements[index].model {
                 Some(Reference::File(id)) => {
-                    children.insert(*id);
+                    children.entry(*id).or_insert(None);
                 }
                 Some(Reference::Name(name)) => {
                     if let Some(id) = resolve_name(name) {
-                        children.insert(id);
+                        children.insert(id, Some(name.clone()));
                     } else {
                         unresolved.insert(name.clone());
                     }
@@ -131,11 +141,12 @@ pub fn export_raw_model(
                 }
             }
         }
-        refs.extend(children.into_iter().map(|id| RawReference {
+        refs.extend(children.into_iter().map(|(id, source_path)| RawReference {
             id,
             group: "doodads",
             extension: "m2",
             animation: None,
+            source_path,
         }));
     }
     let directory = path.parent().unwrap_or_else(|| Path::new("."));
@@ -148,7 +159,7 @@ pub fn export_raw_model(
     }
     let mut pending: VecDeque<_> = refs
         .into_iter()
-        .filter(|r| options.includes(r.extension, textures, wmo))
+        .filter(|r| options.includes(r.extension, textures, wmo || legacy))
         .map(|reference| (id, reference))
         .collect();
     if pending.len() > 8192 {
@@ -159,19 +170,40 @@ pub fn export_raw_model(
     let mut records = Vec::new();
     let mut skeletons = 0;
     let mut processed = 0;
-    while let Some((parent, reference)) = pending.pop_front() {
+    let mut unresolved_paths = BTreeSet::new();
+    while let Some((parent, mut reference)) = pending.pop_front() {
         if cancel.load(Ordering::Relaxed) {
             return Err(io::Error::new(
                 io::ErrorKind::Interrupted,
                 "raw model export cancelled",
             ));
         }
-        if !options.includes(reference.extension, textures, wmo && parent == id) {
+        if !options.includes(
+            reference.extension,
+            textures,
+            ((wmo || legacy) && parent == id) || reference.source_path.is_some(),
+        ) {
             continue;
         }
         processed += 1;
         if processed > 8192 {
             return Err(io::Error::other("raw model dependency budget exceeded"));
+        }
+        if reference.id == 0
+            && let Some(name) = &reference.source_path
+        {
+            if let Some(id) = resolve_name(name).filter(|&id| id != 0) {
+                reference.id = id;
+            } else {
+                unresolved_paths.insert(name.clone());
+                let mut record = json!({"fileDataID":null,"parentFileDataID":parent,"kind":reference.group,"path":name,"file":null});
+                if let Some((animation, variation)) = reference.animation {
+                    record["animID"] = json!(animation);
+                    record["subAnimID"] = json!(variation);
+                }
+                records.push(record);
+                continue;
+            }
         }
         let key = (reference.id, reference.extension);
         let file = if let Some(file) = saved.get(&key) {
@@ -213,6 +245,24 @@ pub fn export_raw_model(
                         && options.enabled()
                     {
                         wow_export_core::model::raw_references(&data, false)?
+                    } else if reference.extension == "m2"
+                        && data.starts_with(b"MD20")
+                        && (textures || options.enabled())
+                    {
+                        if let Some(name) = reference
+                            .source_path
+                            .clone()
+                            .or_else(|| name_of(reference.id))
+                        {
+                            wow_export_core::model::legacy_raw_references(
+                                &data,
+                                &name,
+                                options.animations,
+                            )?
+                        } else {
+                            unresolved_paths.insert(format!("model_{}_source_name", reference.id));
+                            Vec::new()
+                        }
                     } else if reference.extension == "skel" {
                         skeletons += 1;
                         if !wmo && skeletons > 16 {
@@ -224,10 +274,9 @@ pub fn export_raw_model(
                     } else {
                         Vec::new()
                     };
-                    for child in children
-                        .into_iter()
-                        .filter(|child| options.includes(child.extension, textures, false))
-                    {
+                    for child in children.into_iter().filter(|child| {
+                        options.includes(child.extension, textures, child.source_path.is_some())
+                    }) {
                         if pending.len() + processed >= 8192 {
                             return Err(io::Error::other("raw model dependency budget exceeded"));
                         }
@@ -242,6 +291,9 @@ pub fn export_raw_model(
             file
         };
         let mut record = json!({"fileDataID":reference.id,"parentFileDataID":parent,"kind":reference.group,"file":file});
+        if let Some(name) = reference.source_path {
+            record["path"] = json!(name);
+        }
         if let Some((animation, variation)) = reference.animation {
             record["animID"] = json!(animation);
             record["subAnimID"] = json!(variation);
@@ -249,8 +301,15 @@ pub fn export_raw_model(
         records.push(record);
     }
     let missing_files = saved.values().filter(|file| file.is_none()).count();
-    let missing = missing_files + unresolved.len();
+    let missing = missing_files + unresolved.len() + unresolved_paths.len();
     let mut document = json!({"fileDataID":id,"missing":missing});
+    if legacy {
+        document["filePath"] = json!(root_name);
+        document["idKind"] = json!("sourceCatalog");
+    }
+    if !unresolved_paths.is_empty() {
+        document["unresolvedPaths"] = json!(unresolved_paths);
+    }
     let root_skeleton = records
         .iter()
         .find(|r| r["kind"] == "skeleton" && r["parentFileDataID"] == id)
@@ -259,13 +318,30 @@ pub fn export_raw_model(
         .iter()
         .find(|r| r["kind"] == "parentSkeleton" && r["parentFileDataID"].as_u64() == root_skeleton)
         .and_then(|r| r["fileDataID"].as_u64());
+    let mut legacy_group_index = 0;
     for record in &records {
         let kind = record["kind"].as_str().unwrap_or_default();
         let parent = record["parentFileDataID"].as_u64();
+        let group_index = if legacy && kind == "groups" && parent == Some(u64::from(id)) {
+            let index = legacy_group_index;
+            legacy_group_index += 1;
+            Some(index)
+        } else {
+            None
+        };
         if record["file"].is_null() {
             continue;
         }
         let mut entry = json!({"fileDataID":record["fileDataID"],"file":record["file"]});
+        if let Some(name) = record["path"].as_str() {
+            entry["path"] = json!(name);
+        }
+        if let Some(index) = group_index {
+            entry["index"] = json!(index);
+        }
+        if legacy && !wmo && kind == "textures" {
+            entry["type"] = json!("embedded");
+        }
         if kind == "anims" {
             entry["animID"] = record["animID"].clone();
             entry["subAnimID"] = record["subAnimID"].clone();
@@ -476,6 +552,53 @@ mod raw_tests {
     }
 
     #[test]
+    fn legacy_wmo_raw_keeps_archive_paths_and_missing_group_indices() {
+        let mut root = Vec::new();
+        chunk(&mut root, b"REVM", &words(&[17]));
+        let mut header = vec![0; 64];
+        header[4..8].copy_from_slice(&2u32.to_le_bytes());
+        chunk(&mut root, b"DHOM", &header);
+        chunk(&mut root, b"XTOM", b"art\\test.blp\0ART\\TEST.BLP\0");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.wmo");
+        let token = AtomicBool::new(false);
+        let result = export_raw_model(
+            &path,
+            1,
+            &root,
+            RawModelOptions {
+                wmo_groups: true,
+                ..Default::default()
+            },
+            true,
+            false,
+            &token,
+            |id| Ok(vec![id as u8]),
+            |name| match name {
+                "world/asset_001.wmo" => Some(2),
+                "art\\test.blp" => Some(3),
+                _ => None,
+            },
+            Some("world/asset.wmo"),
+            |_| None,
+        )
+        .unwrap();
+        assert_eq!(result, (2, 1));
+        assert_eq!(std::fs::read(&path).unwrap(), root);
+        assert_eq!(std::fs::read(dir.path().join("file_2.wmo")).unwrap(), [2]);
+        assert_eq!(std::fs::read(dir.path().join("file_3.blp")).unwrap(), [3]);
+        let doc: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path.with_extension("manifest.json")).unwrap())
+                .unwrap();
+        assert_eq!(doc["filePath"], "world/asset.wmo");
+        assert_eq!(doc["groups"][0]["index"], 1);
+        assert_eq!(doc["groups"][0]["path"], "world/asset_001.wmo");
+        assert_eq!(doc["textures"].as_array().unwrap().len(), 1);
+        assert_eq!(doc["unresolvedPaths"][0], "world/asset_000.wmo");
+        assert_eq!(doc["missing"], 1);
+    }
+
+    #[test]
     fn raw_wmo_keeps_lods_and_nested_child_dependencies() {
         let mut root = Vec::new();
         chunk(&mut root, b"REVM", &words(&[17]));
@@ -533,6 +656,8 @@ mod raw_tests {
                     .ok_or_else(|| io::Error::other("unexpected"))
             },
             |_| None,
+            None,
+            |_| None,
         )
         .unwrap();
         assert_eq!(count, (5, 0));
@@ -576,6 +701,8 @@ mod raw_tests {
                     .cloned()
                     .ok_or_else(|| io::Error::other("unexpected"))
             },
+            |_| None,
+            None,
             |_| None,
         )
         .unwrap();
@@ -647,6 +774,8 @@ mod raw_tests {
                     .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "missing"))
             },
             |_| None,
+            None,
+            |_| None,
         )
         .unwrap();
         assert_eq!(result, (7, 1));
@@ -693,6 +822,8 @@ mod raw_tests {
                 false,
                 &token,
                 |_| panic!(),
+                |_| None,
+                None,
                 |_| None
             )
             .unwrap_err()
@@ -711,6 +842,8 @@ mod raw_tests {
                 false,
                 &token,
                 |_| panic!(),
+                |_| None,
+                None,
                 |_| None
             )
             .unwrap_err()
@@ -736,6 +869,8 @@ mod raw_tests {
                     .get(&id)
                     .cloned()
                     .ok_or_else(|| io::Error::other("unexpected")),
+                |_| None,
+                None,
                 |_| None
             )
             .unwrap(),

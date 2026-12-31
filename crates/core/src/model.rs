@@ -10,7 +10,7 @@ mod mdx;
 pub use m3::m3_mesh;
 pub use mdx::mdx_mesh;
 mod rig;
-pub use legacy::legacy_mesh;
+pub use legacy::{legacy_mesh, legacy_raw_references};
 pub use rig::{Bone, Channel, Clip, Rig, TrackPath};
 
 const MAX_VERTICES: usize = 2_000_000;
@@ -159,12 +159,14 @@ pub fn m2_collision_mesh(data: &[u8]) -> io::Result<Option<Mesh>> {
     }))
 }
 /// One raw FileDataID dependency, without decoding mesh or animation data.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RawReference {
     pub id: u32,
     pub group: &'static str,
     pub extension: &'static str,
     pub animation: Option<(u16, u16)>,
+    /// Original archive path for name-based dependencies (ID is resolved by the source).
+    pub source_path: Option<String>,
 }
 
 /// Enumerate raw modern M2 or SKEL references, including extra SFID LODs.
@@ -178,6 +180,7 @@ pub fn raw_references(data: &[u8], skeleton: bool) -> io::Result<Vec<RawReferenc
                 group,
                 extension,
                 animation,
+                source_path: None,
             });
         }
     };
@@ -552,6 +555,7 @@ impl Wmo {
                 group: "groups",
                 extension: "wmo",
                 animation: None,
+                source_path: None,
             })
             .chain(
                 model
@@ -566,6 +570,7 @@ impl Wmo {
                         group: "textures",
                         extension: "blp",
                         animation: None,
+                        source_path: None,
                     }),
             )
             .take(8193)

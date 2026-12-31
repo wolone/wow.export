@@ -294,8 +294,7 @@ impl SourceView {
         });
         let raw_wmo = format.is_none()
             && self.inspected.as_ref().is_some_and(|asset| {
-                asset.bytes.starts_with(b"REVM")
-                    && wow_export_core::model::Wmo::parse(&asset.bytes).is_ok()
+                asset.bytes.starts_with(b"REVM") || asset.bytes.starts_with(b"MD20")
             });
         div().flex().flex_wrap().gap_1().children(
             [
@@ -354,7 +353,12 @@ impl SourceView {
             }),
         )
     }
-    fn raw_model_controls(&self, wmo: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn raw_model_controls(
+        &self,
+        wmo: bool,
+        legacy_m2: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let options = self.prefs.raw_model_options;
         div().flex().flex_wrap().gap_1().children(
             [
@@ -366,12 +370,12 @@ impl SourceView {
                 (
                     "Export raw skeleton",
                     options.skeleton,
-                    !wmo || options.wmo_doodads,
+                    !legacy_m2 && (!wmo || options.wmo_doodads),
                 ),
                 (
                     "Export raw bones",
                     options.bones,
-                    !wmo || options.wmo_doodads,
+                    !legacy_m2 && (!wmo || options.wmo_doodads),
                 ),
                 (
                     "Export raw animations",
@@ -622,8 +626,9 @@ impl SourceView {
                                         }),
                                     )),
                             )
-                            .when(selected_format.is_none() && asset.bytes.starts_with(b"MD21"),|p|p.child(self.raw_model_controls(false,cx)))
-                            .when(selected_format.is_none() && asset.bytes.starts_with(b"REVM")&&wow_export_core::model::Wmo::parse(&asset.bytes).is_ok(),|p|p.child(self.raw_model_controls(true,cx)))
+                            .when(selected_format.is_none() && asset.bytes.starts_with(b"MD21"),|p|p.child(self.raw_model_controls(false,false,cx)))
+                            .when(selected_format.is_none() && asset.bytes.starts_with(b"MD20")&&asset.bytes.get(4..8)==Some(&264u32.to_le_bytes()),|p|p.child(self.raw_model_controls(false,true,cx)))
+                            .when(selected_format.is_none() && asset.bytes.starts_with(b"REVM"),|p|p.child(self.raw_model_controls(true,false,cx)))
                             .child(self.model_export_option_controls(selected_format,false,cx))
                              .when((asset.bytes.starts_with(b"MD21")||asset.bytes.starts_with(b"MD20"))&&matches!(selected_format,Some(ModelFormat::Obj|ModelFormat::Stl)),|p|p.child(
                                 button("model-export-collision",if self.model_export_collision{"☑ Export collision OBJ"}else{"☐ Export collision OBJ"},self.model_export_collision)
