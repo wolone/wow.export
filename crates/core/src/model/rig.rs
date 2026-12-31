@@ -100,14 +100,7 @@ impl Rig {
         let mut total = 0usize;
         let mut pending = Vec::new();
         for (bone_index, bone) in bone_data.iter().enumerate() {
-            let parent = i16::from_le_bytes(bone[8..10].try_into().unwrap());
-            let parent = match parent {
-                -1 => None,
-                p if p >= 0 && (p as usize) < bone_data.len() && p as usize != bone_index => {
-                    Some(p as usize)
-                }
-                _ => return Err(invalid("M2 bone parent out of range")),
-            };
+            let parent = bone_parent(bone, bone_index, bone_data.len())?;
             bones.push(Bone {
                 name_crc: u32_at(bone, 12),
                 parent,
@@ -166,18 +159,7 @@ impl Rig {
                 }
             }
         }
-        for index in 0..bones.len() {
-            let mut parent = bones[index].parent;
-            for _ in 0..bones.len() {
-                match parent {
-                    Some(p) => parent = bones[p].parent,
-                    None => break,
-                }
-            }
-            if parent.is_some() {
-                return Err(invalid("cyclic M2 bone hierarchy"));
-            }
-        }
+        validate_hierarchy(&bones)?;
         Ok(Self {
             bones,
             clips,
@@ -185,6 +167,132 @@ impl Rig {
             unsupported_tracks: unsupported,
             pending,
         })
+    }
+
+    /// Vanilla/TBC use inclusive key ranges on one absolute timeline.
+    pub(super) fn parse_legacy(body: &[u8], vanilla: bool) -> io::Result<Self> {
+        let bone_header = if vanilla { 52 } else { 44 };
+        let first_track = if vanilla { 12 } else { 16 };
+        let stride = first_track + 84 + 12;
+        let bone_data = array(body, bone_header, stride, MAX_BONES)?;
+        let sequences = array(body, 28, 68, MAX_CLIPS)?.as_chunks::<68>().0;
+        let mut rig = Self::default();
+        let mut spans = Vec::with_capacity(sequences.len());
+        for seq in sequences {
+            let start = u32_at(seq, 4);
+            let end = u32_at(seq, 8);
+            let duration_ms = end
+                .checked_sub(start)
+                .ok_or_else(|| invalid("legacy M2 animation ends before start"))?;
+            spans.push((start, end));
+            rig.clips.push(Clip {
+                id: u16_at(seq, 0),
+                variation: u16_at(seq, 2),
+                duration_ms,
+                flags: u32_at(seq, 16),
+                channels: Vec::new(),
+            });
+        }
+        let mut total = 0usize;
+        for (bone_index, bone) in bone_data.chunks_exact(stride).enumerate() {
+            rig.bones.push(Bone {
+                name_crc: if vanilla { 0 } else { u32_at(bone, 12) },
+                parent: bone_parent(bone, bone_index, bone_data.len() / stride)?,
+                pivot: vector(bone, first_track + 84)?,
+            });
+            for (index, path) in [
+                TrackPath::Translation,
+                TrackPath::Rotation,
+                TrackPath::Scale,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let offset = first_track + index * 28;
+                let track = &bone[offset..offset + 28];
+                let interpolation = u16_at(track, 0);
+                let count = u32_at(track, 12) as usize;
+                if count != u32_at(track, 20) as usize
+                    || count > MAX_KEYS
+                    || u32_at(track, 4) as usize > MAX_CLIPS
+                {
+                    return Err(invalid("invalid legacy M2 keyframe count"));
+                }
+                if count == 0 {
+                    continue;
+                }
+                if interpolation > 1 || u16_at(track, 2) != u16::MAX {
+                    rig.unsupported_tracks += 1;
+                    continue;
+                }
+                let ranges = range(body, &track[4..12], 8)?.as_chunks::<8>().0;
+                let timestamps = range(body, &track[12..20], 4)?.as_chunks::<4>().0;
+                let values = range(body, &track[20..28], path.stride())?;
+                let times: Vec<_> = timestamps.iter().map(|t| u32::from_le_bytes(*t)).collect();
+                if times.windows(2).any(|pair| pair[0] > pair[1]) {
+                    return Err(invalid("legacy M2 keyframes not ordered"));
+                }
+                for (clip_index, (&(start, end), clip)) in
+                    spans.iter().zip(&mut rig.clips).enumerate()
+                {
+                    let (first, last) = if let Some(range) = ranges.get(clip_index) {
+                        let first = u32_at(range, 0) as usize;
+                        let last = u32_at(range, 4) as usize;
+                        if first > last || last >= count {
+                            return Err(invalid("legacy M2 key range outside track"));
+                        }
+                        (first, last + 1)
+                    } else {
+                        (0, count)
+                    };
+                    let selected = &times[first..last];
+                    let (from, to) = if selected.len() == 1 {
+                        (first, last)
+                    } else {
+                        (
+                            first + selected.partition_point(|&time| time < start),
+                            first + selected.partition_point(|&time| time <= end),
+                        )
+                    };
+                    if from == to {
+                        // ponytail: no invented boundary keys; report tracks with no keys in the clip.
+                        rig.unsupported_tracks += 1;
+                        continue;
+                    }
+                    total = total
+                        .checked_add(to - from)
+                        .filter(|&n| n <= MAX_KEYS)
+                        .ok_or_else(|| invalid("M2 keyframe budget exceeded"))?;
+                    let mut channel = Channel {
+                        bone: bone_index,
+                        path,
+                        step: interpolation == 0,
+                        times: Vec::new(),
+                        values: Vec::new(),
+                    };
+                    for (i, &absolute) in times.iter().enumerate().take(to).skip(from) {
+                        let time = if selected.len() == 1 {
+                            0
+                        } else {
+                            absolute - start
+                        };
+                        let value = decode_value(
+                            &values[i * path.stride()..(i + 1) * path.stride()],
+                            path,
+                        )?;
+                        if channel.times.last() == Some(&time) {
+                            *channel.values.last_mut().unwrap() = value;
+                        } else {
+                            channel.times.push(time);
+                            channel.values.push(value);
+                        }
+                    }
+                    clip.channels.push(channel);
+                }
+            }
+        }
+        validate_hierarchy(&rig.bones)?;
+        Ok(rig)
     }
 
     pub fn from_skel(bytes: &[u8]) -> io::Result<Self> {
@@ -334,6 +442,30 @@ impl Rig {
             .map_or([0.; 3], |parent| self.bones[parent].pivot);
         std::array::from_fn(|i| bone.pivot[i] - parent[i])
     }
+}
+
+fn bone_parent(bone: &[u8], index: usize, count: usize) -> io::Result<Option<usize>> {
+    match i16::from_le_bytes(bone[8..10].try_into().unwrap()) {
+        -1 => Ok(None),
+        p if p >= 0 && (p as usize) < count && p as usize != index => Ok(Some(p as usize)),
+        _ => Err(invalid("M2 bone parent out of range")),
+    }
+}
+
+fn validate_hierarchy(bones: &[Bone]) -> io::Result<()> {
+    for index in 0..bones.len() {
+        let mut parent = bones[index].parent;
+        for _ in 0..bones.len() {
+            match parent {
+                Some(p) => parent = bones[p].parent,
+                None => break,
+            }
+        }
+        if parent.is_some() {
+            return Err(invalid("cyclic M2 bone hierarchy"));
+        }
+    }
+    Ok(())
 }
 
 fn decode_channel(data: &[u8], track: &Pending) -> io::Result<Channel> {

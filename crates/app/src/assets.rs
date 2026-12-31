@@ -228,9 +228,7 @@ impl Asset {
                 &mut read,
             ) {
                 Ok((mesh, missing)) => {
-                    let status = if bytes.starts_with(b"MD20")
-                        && bytes.get(4..8) == Some(&264u32.to_le_bytes())
-                    {
+                    let status = if bytes.starts_with(b"MD20") {
                         format!(
                             "Legacy M2 mesh | Unresolved texture names: {missing} | Animation clips: {}",
                             mesh.rig.clips.len()

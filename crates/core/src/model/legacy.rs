@@ -95,7 +95,7 @@ pub fn legacy_mesh(
             }
             rig
         } else {
-            Rig::default()
+            Rig::parse_legacy(data, vanilla)?
         };
         let model = M2 {
             vertices,
@@ -252,6 +252,62 @@ mod tests {
             assert_eq!(mesh.vertices.len(), 3);
             assert_eq!(mesh.primitives[0].materials[0].texture_ids, [3]);
             assert_eq!(missing, 0);
+        }
+    }
+
+    #[test]
+    fn vanilla_and_tbc_absolute_animation_ranges() {
+        for version in [256, 257, 260, 261, 262, 263] {
+            let (mut body, _) = m2(version);
+            let mut seq = [0; 136];
+            put(&mut seq, 4, 100);
+            put(&mut seq, 8, 1100);
+            seq[68..70].copy_from_slice(&5u16.to_le_bytes());
+            put(&mut seq, 72, 2000);
+            put(&mut seq, 76, 3000);
+            pair(&mut body, 28, &seq, 2);
+            let first_track = if version <= 257 { 12 } else { 16 };
+            let mut bone = vec![0; first_track + 96];
+            bone[8..10].copy_from_slice(&(-1i16).to_le_bytes());
+            bone[first_track..first_track + 2].copy_from_slice(&1u16.to_le_bytes());
+            bone[first_track + 2..first_track + 4].copy_from_slice(&u16::MAX.to_le_bytes());
+            let ranges = [0u32, 1, 2, 3]
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .collect::<Vec<_>>();
+            let times = [100u32, 1100, 2000, 3000]
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .collect::<Vec<_>>();
+            let values = [0f32, 0., 0., 1., 2., 3., 0., 0., 0., 4., 5., 6.]
+                .into_iter()
+                .flat_map(f32::to_le_bytes)
+                .collect::<Vec<_>>();
+            for (offset, data, count) in [(4, ranges, 2), (12, times, 4), (20, values, 4)] {
+                put(&mut bone, first_track + offset, count);
+                put(&mut bone, first_track + offset + 4, body.len() as u32);
+                body.extend(data);
+            }
+            pair(&mut body, if version <= 257 { 52 } else { 44 }, &bone, 1);
+            let (mesh, _) = legacy_mesh(
+                &body,
+                "test.m2",
+                |n| (n == "art\\red.blp").then_some(3),
+                |_| unreachable!(),
+            )
+            .unwrap();
+            assert_eq!(mesh.rig.bones.len(), 1);
+            assert_eq!(mesh.rig.clips[0].duration_ms, 1000);
+            assert_eq!(mesh.rig.clips[0].channels[0].times, [0, 1000]);
+            assert_eq!(mesh.rig.clips[0].channels[0].values[1], [1., 3., -2., 0.]);
+            assert_eq!(mesh.rig.clips[1].channels[0].times, [0, 1000]);
+            assert_eq!(mesh.rig.clips[1].channels[0].values[1], [4., 6., -5., 0.]);
+            assert_eq!(mesh.rig.unsupported_tracks, 0);
+            // A malformed inclusive range must not read past the source key table.
+            let bone_ofs = u32_at(&body, if version <= 257 { 56 } else { 48 }) as usize;
+            let ranges_ofs = u32_at(&body, bone_ofs + first_track + 8) as usize;
+            put(&mut body, ranges_ofs + 4, 99);
+            assert!(Rig::parse_legacy(&body, version <= 257).is_err());
         }
     }
 
