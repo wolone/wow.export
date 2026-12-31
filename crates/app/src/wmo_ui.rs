@@ -13,7 +13,9 @@ use wow_export_core::model::{
 
 use crate::{
     assets::write_atomic,
-    model_export::{ModelExportOptions, ModelFormat, export_model, export_optional_collision},
+    model_export::{
+        ModelExportOptions, ModelFormat, export_model, export_optional_collision, export_wmo_groups,
+    },
     model_preview::selected_mesh,
     sources::ActiveBuild,
 };
@@ -227,6 +229,7 @@ impl SourceView {
         let overwrite = self.overwrite;
         let include_collision = self.model_export_collision;
         let model_options = self.prefs.model_options;
+        let split = self.prefs.split_wmo_groups;
         let token = Arc::new(AtomicBool::new(false));
         self.cancel_token = Some(token.clone());
         let directory = directory.or_else(|| self.prefs.configured_export_directory());
@@ -249,7 +252,7 @@ impl SourceView {
             };
             let result=match picked{
                 Ok(Some(directory))=>cx.background_spawn(async move{
-                    export_scene(&directory,id,&base,&data,&selected,&build,list.as_deref(),locale,overwrite,include_collision,model_options,&token)
+                    export_scene(&directory,id,&base,&data,&selected,&build,list.as_deref(),locale,overwrite,include_collision,model_options,split,&token)
                     .map(Some).map_err(|e|e.to_string())
                 }).await,
                 Ok(None)=>Ok(None),Err(e)=>Err(e),
@@ -396,6 +399,7 @@ pub(super) fn export_scene(
     overwrite: bool,
     include_collision: bool,
     model_options: ModelExportOptions,
+    split: bool,
     token: &AtomicBool,
 ) -> io::Result<(PathBuf, usize, usize, usize, usize)> {
     let csv = directory.join(format!("file_{id}_ModelPlacementInformation.csv"));
@@ -417,16 +421,20 @@ pub(super) fn export_scene(
     };
     let read = |file| build.read_file(file, locale, token);
     check()?;
-    let root = export_model(
-        directory,
-        id,
-        base,
-        ModelFormat::Obj,
-        model_options,
-        overwrite,
-        token,
-        read,
-    )?;
+    let root = if split {
+        export_wmo_groups(directory, id, base, model_options, overwrite, token, read)
+    } else {
+        export_model(
+            directory,
+            id,
+            base,
+            ModelFormat::Obj,
+            model_options,
+            overwrite,
+            token,
+            read,
+        )
+    }?;
     let mut missing = root.missing_textures;
     let child_dir = directory.join("models");
     std::fs::create_dir_all(&child_dir)?;

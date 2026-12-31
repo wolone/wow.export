@@ -8,7 +8,7 @@ use std::{
 };
 use wow_export_core::{
     blp::{Blp, write_png},
-    mesh_export::{Gltf, write_mtl, write_obj, write_stl},
+    mesh_export::{Gltf, write_mtl, write_obj, write_obj_named, write_stl},
     model::Mesh,
 };
 
@@ -383,6 +383,7 @@ pub struct ModelReport {
     pub path: PathBuf,
     pub missing_textures: usize,
     pub missing_animation_tracks: usize,
+    pub split_groups: usize,
 }
 
 fn sidecar(path: &Path, bytes: &[u8], overwrite: bool, cancel: &AtomicBool) -> io::Result<()> {
@@ -432,11 +433,104 @@ pub fn export_model(
     options: ModelExportOptions,
     overwrite: bool,
     cancel: &AtomicBool,
+    read: impl FnMut(u32) -> io::Result<Vec<u8>>,
+) -> io::Result<ModelReport> {
+    export_model_impl(
+        directory, id, mesh, format, options, false, overwrite, cancel, read,
+    )
+}
+
+/// Export each visible WMO group as a compact OBJ with one shared material library.
+#[allow(clippy::too_many_arguments)]
+pub fn export_wmo_groups(
+    directory: &Path,
+    id: u32,
+    mesh: &Mesh,
+    options: ModelExportOptions,
+    overwrite: bool,
+    cancel: &AtomicBool,
+    read: impl FnMut(u32) -> io::Result<Vec<u8>>,
+) -> io::Result<ModelReport> {
+    export_model_impl(
+        directory,
+        id,
+        mesh,
+        ModelFormat::Obj,
+        options,
+        true,
+        overwrite,
+        cancel,
+        read,
+    )
+}
+fn wmo_groups(mesh: &Mesh) -> io::Result<BTreeMap<usize, Vec<usize>>> {
+    let mut groups = BTreeMap::<usize, Vec<usize>>::new();
+    for (index, primitive) in mesh.primitives.iter().enumerate() {
+        let group = primitive
+            .name
+            .strip_prefix("group_")
+            .and_then(|s| s.split_once("_batch_"))
+            .and_then(|(i, _)| i.parse::<usize>().ok())
+            .ok_or_else(|| io::Error::other("Invalid WMO group name"))?;
+        groups.entry(group).or_default().push(index);
+    }
+    if groups.is_empty() {
+        return Err(io::Error::other("No visible WMO groups"));
+    }
+    Ok(groups)
+}
+fn compact_group(mesh: &Mesh, indices: &[usize]) -> io::Result<Mesh> {
+    let mut compact = Mesh {
+        vertices: Vec::new(),
+        primitives: Vec::new(),
+        rig: Default::default(),
+    };
+    let mut remap = BTreeMap::new();
+    for &index in indices {
+        let mut primitive = mesh.primitives[index].clone();
+        for vertex in &mut primitive.indices {
+            if let Some(&local) = remap.get(vertex) {
+                *vertex = local;
+            } else {
+                let local = compact.vertices.len() as u32;
+                compact.vertices.push(
+                    mesh.vertices
+                        .get(*vertex as usize)
+                        .ok_or_else(|| io::Error::other("WMO group vertex outside mesh"))?
+                        .clone(),
+                );
+                remap.insert(*vertex, local);
+                *vertex = local;
+            }
+        }
+        compact.primitives.push(primitive);
+    }
+    Ok(compact)
+}
+#[allow(clippy::too_many_arguments)]
+fn export_model_impl(
+    directory: &Path,
+    id: u32,
+    mesh: &Mesh,
+    format: ModelFormat,
+    options: ModelExportOptions,
+    split: bool,
+    overwrite: bool,
+    cancel: &AtomicBool,
     mut read: impl FnMut(u32) -> io::Result<Vec<u8>>,
 ) -> io::Result<ModelReport> {
     let stem = format!("file_{id}");
-    let path = directory.join(format!("{stem}.{}", format.extension()));
-    if !overwrite && path.exists() {
+    let groups = if split {
+        wmo_groups(mesh)?
+    } else {
+        BTreeMap::new()
+    };
+    let group_path = |group| directory.join(format!("{stem}_group_{group:03}.obj"));
+    let path = groups.keys().next().map_or_else(
+        || directory.join(format!("{stem}.{}", format.extension())),
+        |&group| group_path(group),
+    );
+    if !overwrite && (path.exists() || groups.keys().any(|&group| group_path(group).exists())) {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             "model file already exists",
@@ -511,13 +605,37 @@ pub fn export_model(
     };
     match format {
         ModelFormat::Obj => {
-            let mtl = format!("{stem}.mtl");
+            let mtl = if split {
+                format!("{stem}_groups.mtl")
+            } else {
+                format!("{stem}.mtl")
+            };
             let mut bytes = Vec::new();
             write_mtl(mesh, &textures, &mut bytes)?;
             sidecar(&directory.join(&mtl), &bytes, overwrite, cancel)?;
-            write_atomic(&path, overwrite, cancel, |file| {
-                write_obj(mesh, Some(&mtl), file)
-            })?;
+            if split {
+                for (&group, indices) in &groups {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(io::Error::new(
+                            io::ErrorKind::Interrupted,
+                            "WMO group export cancelled",
+                        ));
+                    }
+                    let compact = compact_group(mesh, indices)?;
+                    write_atomic(&group_path(group), overwrite, cancel, |file| {
+                        write_obj_named(
+                            &compact,
+                            Some(&mtl),
+                            |local| format!("material_{}", indices[local]),
+                            file,
+                        )
+                    })?;
+                }
+            } else {
+                write_atomic(&path, overwrite, cancel, |file| {
+                    write_obj(mesh, Some(&mtl), file)
+                })?;
+            }
         }
         ModelFormat::Gltf => {
             let bin = format!("{stem}.bin");
@@ -535,6 +653,7 @@ pub fn export_model(
         path,
         missing_textures,
         missing_animation_tracks,
+        split_groups: groups.len(),
     })
 }
 
@@ -549,6 +668,71 @@ mod raw_tests {
     }
     fn words(values: &[u32]) -> Vec<u8> {
         values.iter().flat_map(|v| v.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn split_wmo_compacts_indices_and_shares_material_library() {
+        use wow_export_core::model::{Primitive, Vertex};
+        let vertices = (0..6)
+            .map(|i| Vertex {
+                position: [i as f32, 0., 0.],
+                normal: [0., 0., 1.],
+                uv: [0.; 2],
+                uv2: [0.; 2],
+                weights: [0; 4],
+                joints: [0; 4],
+            })
+            .collect();
+        let mesh = Mesh {
+            vertices,
+            primitives: vec![
+                Primitive {
+                    name: "group_2_batch_0".into(),
+                    indices: vec![0, 1, 2],
+                    materials: Vec::new(),
+                },
+                Primitive {
+                    name: "group_2_batch_1".into(),
+                    indices: vec![0, 2, 1],
+                    materials: Vec::new(),
+                },
+                Primitive {
+                    name: "group_4_batch_0".into(),
+                    indices: vec![3, 4, 5],
+                    materials: Vec::new(),
+                },
+            ],
+            rig: Default::default(),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let token = AtomicBool::new(false);
+        let options = ModelExportOptions {
+            textures: false,
+            ..Default::default()
+        };
+        let report =
+            export_wmo_groups(dir.path(), 42, &mesh, options, false, &token, |_| panic!()).unwrap();
+        assert_eq!(report.split_groups, 2);
+        assert_eq!(report.path, dir.path().join("file_42_group_002.obj"));
+        let first = std::fs::read_to_string(&report.path).unwrap();
+        let second = std::fs::read_to_string(dir.path().join("file_42_group_004.obj")).unwrap();
+        for obj in [&first, &second] {
+            assert_eq!(obj.lines().filter(|l| l.starts_with("v ")).count(), 3);
+            assert!(obj.contains("mtllib file_42_groups.mtl"));
+            assert!(obj.contains("f 1/1/1 2/2/2 3/3/3"));
+        }
+        assert!(first.contains("usemtl material_0") && first.contains("usemtl material_1"));
+        assert!(second.contains("usemtl material_2") && second.contains("v 3 0 0"));
+        let mtl = std::fs::read_to_string(dir.path().join("file_42_groups.mtl")).unwrap();
+        assert_eq!(mtl.lines().filter(|l| l.starts_with("newmtl ")).count(), 3);
+        assert!(!dir.path().join("file_42.obj").exists());
+        assert_eq!(
+            export_wmo_groups(dir.path(), 42, &mesh, options, false, &token, |_| panic!())
+                .err()
+                .unwrap()
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
     }
 
     #[test]

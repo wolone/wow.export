@@ -629,6 +629,11 @@ impl SourceView {
                             .when(selected_format.is_none() && asset.bytes.starts_with(b"MD21"),|p|p.child(self.raw_model_controls(false,false,cx)))
                             .when(selected_format.is_none() && asset.bytes.starts_with(b"MD20")&&asset.bytes.get(4..8)==Some(&264u32.to_le_bytes()),|p|p.child(self.raw_model_controls(false,true,cx)))
                             .when(selected_format.is_none() && asset.bytes.starts_with(b"REVM"),|p|p.child(self.raw_model_controls(true,false,cx)))
+                            .when(selected_format==Some(ModelFormat::Obj)&&asset.bytes.starts_with(b"REVM"),|p|p.child(
+                                button("split-wmo-groups","Split WMO Groups",self.prefs.split_wmo_groups).on_click(cx.listener(|view,_,_,cx|{
+                                    if !view.loading{view.prefs.remember_split_wmo_groups(!view.prefs.split_wmo_groups);cx.notify();}
+                                }))
+                            ))
                             .child(self.model_export_option_controls(selected_format,false,cx))
                              .when((asset.bytes.starts_with(b"MD21")||asset.bytes.starts_with(b"MD20"))&&matches!(selected_format,Some(ModelFormat::Obj|ModelFormat::Stl)),|p|p.child(
                                 button("model-export-collision",if self.model_export_collision{"☑ Export collision OBJ"}else{"☐ Export collision OBJ"},self.model_export_collision)

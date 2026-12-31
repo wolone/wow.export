@@ -24,6 +24,7 @@ pub(super) struct Preferences {
     pub model_format: Option<ModelFormat>,
     pub model_options: ModelExportOptions,
     pub raw_model_options: RawModelOptions,
+    pub split_wmo_groups: bool,
     pub regex_filters: bool,
 }
 impl Default for Preferences {
@@ -42,6 +43,7 @@ impl Default for Preferences {
             model_format: Some(ModelFormat::Obj),
             model_options: ModelExportOptions::default(),
             raw_model_options: RawModelOptions::default(),
+            split_wmo_groups: false,
             regex_filters: false,
         }
     }
@@ -109,6 +111,7 @@ impl Preferences {
                     animations: data["model_animations"].as_bool().unwrap_or(true),
                     apply_pose: data["model_apply_pose"].as_bool().unwrap_or(true),
                 },
+                split_wmo_groups: data["model_split_wmo_groups"].as_bool().unwrap_or(false),
                 raw_model_options: RawModelOptions {
                     skins: data["model_raw_skins"].as_bool().unwrap_or(false),
                     skeleton: data["model_raw_skeleton"].as_bool().unwrap_or(false),
@@ -186,6 +189,10 @@ impl Preferences {
         self.model_options = options;
         self.save();
     }
+    pub fn remember_split_wmo_groups(&mut self, split: bool) {
+        self.split_wmo_groups = split;
+        self.save();
+    }
     pub fn remember_raw_model_options(&mut self, options: RawModelOptions) {
         self.raw_model_options = options;
         self.save();
@@ -245,7 +252,7 @@ impl Preferences {
             .ok_or_else(|| io::Error::other("Missing preference parent"))?;
         std::fs::create_dir_all(dir)?;
         let mut temporary = tempfile::NamedTempFile::new_in(dir)?;
-        let document = json!({"version":1,"recent":self.recent,"schema_dir":self.schema_dir,"ui_language":self.language.code(),"terrain_quality":self.terrain.texture.code(),"height_resolution":self.terrain.height_resolution,"listfile_path":self.listfile_path,"tact_keys_path":self.tact_keys_path,"export_dir":self.export_dir,"game_locale":self.locale,"regex_filters":self.regex_filters,"texture_format":match self.texture_format{ExportFormat::Webp=>"webp",ExportFormat::Raw=>"raw",_=>"png"},"model_format":self.model_format.map_or("raw",|format|format.extension()),"model_textures":self.model_options.textures,"model_alpha":self.model_options.alpha,"model_animations":self.model_options.animations,"model_apply_pose":self.model_options.apply_pose,"model_raw_skins":self.raw_model_options.skins,"model_raw_skeleton":self.raw_model_options.skeleton,"model_raw_bones":self.raw_model_options.bones,"model_raw_animations":self.raw_model_options.animations,"model_raw_wmo_groups":self.raw_model_options.wmo_groups,"model_raw_wmo_doodads":self.raw_model_options.wmo_doodads});
+        let document = json!({"version":1,"recent":self.recent,"schema_dir":self.schema_dir,"ui_language":self.language.code(),"terrain_quality":self.terrain.texture.code(),"height_resolution":self.terrain.height_resolution,"listfile_path":self.listfile_path,"tact_keys_path":self.tact_keys_path,"export_dir":self.export_dir,"game_locale":self.locale,"regex_filters":self.regex_filters,"texture_format":match self.texture_format{ExportFormat::Webp=>"webp",ExportFormat::Raw=>"raw",_=>"png"},"model_format":self.model_format.map_or("raw",|format|format.extension()),"model_textures":self.model_options.textures,"model_alpha":self.model_options.alpha,"model_animations":self.model_options.animations,"model_apply_pose":self.model_options.apply_pose,"model_raw_skins":self.raw_model_options.skins,"model_raw_skeleton":self.raw_model_options.skeleton,"model_raw_bones":self.raw_model_options.bones,"model_raw_animations":self.raw_model_options.animations,"model_raw_wmo_groups":self.raw_model_options.wmo_groups,"model_raw_wmo_doodads":self.raw_model_options.wmo_doodads,"model_split_wmo_groups":self.split_wmo_groups});
         serde_json::to_writer_pretty(&mut temporary, &document)?;
         temporary.flush()?;
         temporary.as_file().sync_all()?;
@@ -281,6 +288,7 @@ mod tests {
             wmo_groups: true,
             wmo_doodads: true,
         });
+        prefs.remember_split_wmo_groups(true);
         prefs.remember_schema(dir.path());
         assert_eq!(prefs.language, Language::English);
         prefs.remember_language(Language::Chinese);
@@ -313,6 +321,7 @@ mod tests {
             }
         );
         assert_eq!(loaded.raw_model_options, prefs.raw_model_options);
+        assert!(loaded.split_wmo_groups);
         assert_eq!(loaded.schema_dir, prefs.schema_dir);
         assert_eq!(loaded.language, Language::Chinese);
         assert_eq!(

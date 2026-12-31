@@ -1382,10 +1382,35 @@ impl SourceView {
         let Some(build) = self.active_build.clone() else {
             return;
         };
-        let mesh = model.mesh.clone();
+        let split = format == ModelFormat::Obj
+            && self.prefs.split_wmo_groups
+            && (asset.bytes.starts_with(b"REVM") || asset.global_wmo_id.is_some());
+        if split
+            && asset.global_wmo_id.is_none()
+            && asset
+                .wmo_doodads
+                .as_ref()
+                .is_some_and(|wmo| !wmo.selected.is_empty())
+        {
+            self.export_wmo_scene(directory, cx);
+            return;
+        }
+        let mesh = if split {
+            asset
+                .wmo_doodads
+                .as_ref()
+                .map_or_else(|| model.mesh.clone(), |wmo| wmo.base.clone())
+        } else {
+            model.mesh.clone()
+        };
         let generated = asset.generated_textures.clone();
         let hidden = model.hidden.clone();
-        if hidden.len() == mesh.primitives.len() {
+        if mesh
+            .primitives
+            .iter()
+            .enumerate()
+            .all(|(i, _)| hidden.contains(&i))
+        {
             self.error = Some("Select at least one model group to export".into());
             cx.notify();
             return;
@@ -1439,17 +1464,8 @@ impl SourceView {
                         }
                         let collision=if collision_requested{wow_export_core::model::m2_collision_mesh(&build.read_file(id,locale,&token).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?}else{None};
                         if collision.is_some()&&!overwrite&&path.join(format!("file_{id}.phys.obj")).exists(){return Err("Collision file already exists".into());}
-                        let report = model_export::export_model(
-                            &path,
-                            id,
-                            &mesh,
-                            format,
-                            model_options,
-                            overwrite,
-                            &token,
-                            |id| if let Some(texture)=generated.get(&id) {Ok((*texture.bytes).clone())} else {build.read_file(id, locale, &token)},
-                        )
-                        .map_err(|error| error.to_string())?;
+                        let read=|id|if let Some(texture)=generated.get(&id){Ok((*texture.bytes).clone())}else{build.read_file(id,locale,&token)};
+                        let report=if split{model_export::export_wmo_groups(&path,id,&mesh,model_options,overwrite,&token,read)}else{model_export::export_model(&path,id,&mesh,format,model_options,overwrite,&token,read)}.map_err(|error|error.to_string())?;
                         let collision=collision.as_ref().map(|mesh|model_export::export_collision(&path,id,mesh,overwrite,&token)).transpose().map_err(|e|e.to_string())?;
                         Ok(Some((report,collision)))
                     })
@@ -1463,7 +1479,11 @@ impl SourceView {
                 view.cancel_token = None;
                 match result {
                     Ok(Some((report,collision))) => {
+                        if report.split_groups>0{
+                            view.export_status=Some(i18n::Notice::new("Exported {0} WMO groups | Directory: {1} | Missing textures: {2}",&[&report.split_groups,&report.path.parent().unwrap_or_else(||std::path::Path::new(".")).display(),&report.missing_textures]));
+                        }else{
                         view.export_status = Some(i18n::Notice::new(if collision.is_some() {"Exported {0} and collision OBJ | Missing textures: {1} | Missing/unsupported animation tracks: {2}"} else if collision_requested {"Exported {0} | Collision mesh unavailable | Missing textures: {1} | Missing/unsupported animation tracks: {2}"} else {"Exported {0} | Missing textures: {1} | Missing/unsupported animation tracks: {2}"}, &[&report.path.display(), &report.missing_textures, &report.missing_animation_tracks]))
+                        }
                     }
                     Ok(None) => {}
                     Err(error) => view.error = Some(error),
@@ -3745,6 +3765,27 @@ fn verify_source(
                             }
                             catalog_step+=1;
                             if catalog_step<=if minimap_fixture{4}else{3}{return false;}
+                        } else if view.installation.as_ref().is_some_and(|p|p.join("split-wmo.fixture").is_file()) {
+                            match catalog_step{
+                                0=>view.inspect_variant(45,None,Vec::new(),None,None,_cx),
+                                1=>{let model=view.inspected.as_ref().unwrap().model.as_ref().unwrap();assert_eq!(model.mesh.primitives.len(),2);view.prefs.remember_split_wmo_groups(true);view.export_model(ModelFormat::Obj,Some(path.clone()),_cx);}
+                                2=>{let first=std::fs::read_to_string(path.join("file_45_group_000.obj")).unwrap();let second=std::fs::read_to_string(path.join("file_45_group_001.obj")).unwrap();for obj in [&first,&second]{assert_eq!(obj.lines().filter(|l|l.starts_with("v ")).count(),3);assert!(obj.contains("mtllib file_45_groups.mtl"));assert_eq!(obj.lines().filter(|l|l.starts_with("f ")).count(),1);}assert!(first.contains("usemtl material_0"));assert!(second.contains("usemtl material_1"));assert!(path.join("texture_44.png").exists());assert_eq!(std::fs::read_to_string(path.join("file_45_groups.mtl")).unwrap().lines().filter(|l|l.starts_with("newmtl ")).count(),2);view.toggle_group(0,_cx);}
+                                3=>{let out=path.join("visible");std::fs::create_dir(&out).unwrap();view.export_model(ModelFormat::Obj,Some(out),_cx);}
+                                4=>{assert!(!path.join("visible/file_45_group_000.obj").exists());assert!(path.join("visible/file_45_group_001.obj").exists());view.toggle_group(0,_cx);}
+                                5=>{view.prefs.remember_split_wmo_groups(false);view.export_model(ModelFormat::Obj,Some(path.clone()),_cx);}
+                                _=>{assert_eq!(std::fs::read_to_string(path.join("file_45.obj")).unwrap().lines().filter(|l|l.starts_with("f ")).count(),2);println!("SPLIT WMO SMOKE PASS: two compact group OBJs, shared MTL/texture, visible mask and combined regression");}
+                            }
+                            catalog_step+=1;
+                            if catalog_step<=6{return false;}
+                        } else if view.installation.as_ref().is_some_and(|p|p.join("split-wmo-scene.fixture").is_file()) {
+                            match catalog_step{
+                                0=>view.inspect_variant(42,None,Vec::new(),None,None,_cx),
+                                1=>view.toggle_wmo_doodad_set(1,_cx),
+                                2=>{view.prefs.remember_split_wmo_groups(true);view.export_model(ModelFormat::Obj,Some(path.clone()),_cx);}
+                                _=>{assert!(path.join("file_42_group_000.obj").is_file());assert!(path.join("file_42_groups.mtl").is_file());assert!(!path.join("file_42.obj").exists());assert!(path.join("models/file_45.obj").is_file());let csv=std::fs::read_to_string(path.join("file_42_ModelPlacementInformation.csv")).unwrap();assert_eq!(csv.lines().count(),2);assert!(csv.contains("models/file_45.obj"));assert!(csv.contains("Second"));println!("SPLIT WMO SCENE SMOKE PASS: split root, shared material, child OBJ and selected native CSV");}
+                            }
+                            catalog_step+=1;
+                            if catalog_step<=3{return false;}
                         } else if view.installation.as_ref().is_some_and(|p|p.join("legacy-raw.fixture").is_file()||p.join("legacy-wmo-raw.fixture").is_file()) {
                             let wmo=view.installation.as_ref().is_some_and(|p|p.join("legacy-wmo-raw.fixture").is_file());
                             let ext=if wmo{"wmo"}else{"m2"};

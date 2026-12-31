@@ -51,6 +51,10 @@ impl Language {
                 "已导出 {0} | 碰撞网格不可用 | 缺失纹理：{1} | 缺失/不支持的动画轨道：{2}"
             }
             "Texture export format" => "纹理导出格式",
+            "Split WMO Groups" => "按组拆分 WMO",
+            "Exported {0} WMO groups | Directory: {1} | Missing textures: {2}" => {
+                "已导出 {0} 个 WMO 组 | 目录：{1} | 缺失纹理：{2}"
+            }
             "Export raw WMO groups" => "导出原始 WMO 组",
             "Export raw WMO doodads" => "导出原始 WMO 子模型",
             "Legacy model archive filename unavailable" => "旧版模型缺少原始归档文件名",

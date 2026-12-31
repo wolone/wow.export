@@ -822,6 +822,7 @@ pub fn export_tiles(
                                     overwrite,
                                     include_collision,
                                     model_options,
+                                    false,
                                     cancel,
                                 )?;
                                 missing += skipped + textures;
