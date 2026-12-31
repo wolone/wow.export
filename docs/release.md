@@ -49,3 +49,10 @@ The extracted archive includes a dependency inventory and 393 packages' availabl
 - ZIP SHA-256: ac4af5ba0afd26221f4cbae305b1ebcb5b7a702ce94ff911ce2458f7b2c406a6
 - Executable 24,038,400 bytes; SHA-256 3f3d78a05b2a950d24e543181282afdfce348d3c1edcc09f7a3ed0c0a28f9b5e
 - 115 passing Rust workspace tests, one live network test ignored; extracted archive EXE and Blender 0.3.19 ZIP verified. Seven current regression scenarios passed: Data column/regex/DDL and cross-page, model navigation/export, modern M2 PHY OBJ, actual synthetic DB2 GameObjects/two tiles, terrain hole/liquid/child collision options, nested WMO, and Zones batch. Prior candidate's broader 17-scenario suite was verified at a753291a. No public distribution, signing, real-client or Blender/UE validation.
+
+## Refreshed legacy animation candidate
+
+- Package: target/dist/wow-export-rust-0.1.0-win-x64-5a39309d.zip (10,824,783 bytes), commit 5a39309d12d771d469d9559a8fe298b3c5353ea7.
+- ZIP SHA-256: 7c8d11c0f5e12af6fc16aa229262ae2fe248e51bfd7d9d459d0ba6be49694ea2
+- Executable 24,092,160 bytes; SHA-256 0aee91bc27757e24632a0b53882efee7f9e044008f850894c9bec5def5244e10.
+- 118 passing Rust workspace tests, one live test ignored. Seven extracted GPUI scenarios passed: Vanilla 256, TBC 260, WotLK 264, modern AFID animations; standalone WMO and nested ADT-WMO child collision; WotLK catalog/GLB/data. Extracted GLB contains one skin and two animations; Blender 0.3.19 ZIP verified. Development package only; real game assets, actual Blender/UE rendering, and GPU fidelity remain unverified.
