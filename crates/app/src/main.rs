@@ -1396,6 +1396,11 @@ impl SourceView {
             .map_or(asset.global_wmo_id.unwrap_or(asset.id), |(id, _)| *id);
         let locale = self.locale;
         let model_options = self.prefs.model_options;
+        let pose = (model_options.apply_pose
+            && matches!(format, ModelFormat::Obj | ModelFormat::Stl)
+            && (asset.bytes.starts_with(b"MD20") || asset.bytes.starts_with(b"MD21")))
+        .then_some(model.pose)
+        .flatten();
         let collision_requested = self.model_export_collision
             && matches!(format, ModelFormat::Obj | ModelFormat::Stl)
             && (asset.bytes.starts_with(b"MD21") || asset.bytes.starts_with(b"MD20"));
@@ -1428,7 +1433,10 @@ impl SourceView {
             let result = match picked {
                 Ok(Some(path)) => {
                     cx.background_spawn(async move {
-                        let mesh = model_preview::selected_mesh(mesh, &hidden);
+                        let mut mesh = model_preview::selected_mesh(mesh, &hidden);
+                        if let Some((clip,time))=pose {
+                            pose::bake_pose(Arc::make_mut(&mut mesh),clip,time).ok_or_else(|| "Current animation pose cannot be applied; disable Apply pose to export bind geometry".to_owned())?;
+                        }
                         let collision=if collision_requested{wow_export_core::model::m2_collision_mesh(&build.read_file(id,locale,&token).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?}else{None};
                         if collision.is_some()&&!overwrite&&path.join(format!("file_{id}.phys.obj")).exists(){return Err("Collision file already exists".into());}
                         let report = model_export::export_model(
@@ -1598,7 +1606,7 @@ impl SourceView {
                 ),
             )
             .when(show_export, |p| {
-                p.child(self.model_export_option_controls(Some(ModelFormat::Glb), cx))
+                p.child(self.model_export_option_controls(Some(ModelFormat::Glb), true, cx))
                     .child(
                         div().flex().flex_wrap().gap_1().children(
                             [
@@ -3675,11 +3683,23 @@ fn verify_source(
                             }
                             catalog_step+=1;
                             if catalog_step<=if minimap_fixture{4}else{3}{return false;}
+                        } else if view.installation.as_ref().is_some_and(|p|p.join("pose-export.fixture").is_file()) {
+                            match catalog_step {
+                                0=>{view.inspect_variant(42,None,Vec::new(),None,None,_cx);}
+                                1=>{let model=view.inspected.as_ref().unwrap().model.as_ref().unwrap();assert_eq!(model.mesh.vertices[0].position,[0.,0.,0.]);assert_eq!(model.mesh.vertices[0].normal,[0.,0.,1.]);view.preview_pose(Some((0,500)),_cx);}
+                                2=>{assert!(view.inspected.as_ref().unwrap().model.as_ref().unwrap().pose.is_some());view.prefs.remember_model_options(model_export::ModelExportOptions::default());let out=path.join("posed");std::fs::create_dir(&out).unwrap();view.export_model(ModelFormat::Obj,Some(out),_cx);}
+                                3=>{let obj=std::fs::read_to_string(path.join("posed/file_42.obj")).unwrap();for (prefix,expected) in [("v ",[0.5,1.5,-1.]),("vn ",[0.,-1.,0.])]{let line=obj.lines().find_map(|line|line.strip_prefix(prefix)).unwrap();let values:Vec<f32>=line.split_whitespace().map(|s|s.parse().unwrap()).collect();for (a,b) in values.into_iter().zip(expected){assert!((a-b).abs()<0.0001);}}view.prefs.remember_model_options(model_export::ModelExportOptions{apply_pose:false,..Default::default()});let out=path.join("bind");std::fs::create_dir(&out).unwrap();view.export_model(ModelFormat::Obj,Some(out),_cx);}
+                                4=>{let obj=std::fs::read_to_string(path.join("bind/file_42.obj")).unwrap();assert!(obj.lines().any(|line|line=="v 0 0 -0"||line=="v 0 0 0"));assert!(obj.lines().any(|line|line=="vn 0 0 1"||line=="vn 0 -0 1"));view.prefs.remember_model_options(model_export::ModelExportOptions::default());view.export_model(ModelFormat::Stl,Some(path.clone()),_cx);}
+                                5=>{let stl=std::fs::read(path.join("file_42.stl")).unwrap();let position=std::array::from_fn::<_,3,_>(|i|f32::from_le_bytes(stl[96+4*i..100+4*i].try_into().unwrap()));for (actual,expected) in position.into_iter().zip([0.5,1.5,-1.]){assert!((actual-expected).abs()<0.0001);}view.export_model(ModelFormat::Glb,Some(path.clone()),_cx);}
+                                _=>{let bytes=std::fs::read(path.join("file_42.glb")).unwrap();let n=u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;let json:serde_json::Value=serde_json::from_slice(&bytes[20..20+n]).unwrap();assert_eq!(json["animations"].as_array().unwrap().len(),2);assert_eq!(json["skins"].as_array().unwrap().len(),1);let position=std::array::from_fn::<_,3,_>(|i|f32::from_le_bytes(bytes[28+n+4*i..32+n+4*i].try_into().unwrap()));assert_eq!(position,[0.,0.,0.]);let model=view.inspected.as_ref().unwrap().model.as_ref().unwrap();assert_eq!(model.mesh.vertices[0].position,[0.,0.,0.]);assert_eq!(model.pose,Some((0,500)));println!("APPLY POSE SMOKE PASS: posed OBJ position/normal, STL, disabled bind OBJ and unchanged animated GLB");}
+                            }
+                            catalog_step+=1;
+                            if catalog_step<=6{return false;}
                         } else if view.installation.as_ref().is_some_and(|p|p.join("model-options.fixture").is_file()) {
                             match catalog_step {
                                 0=>{view.inspect_variant(42,None,Vec::new(),None,None,_cx);}
-                                1=>{view.prefs.remember_model_options(model_export::ModelExportOptions{textures:false,alpha:true,animations:false});let out=path.join("geometry");std::fs::create_dir(&out).unwrap();view.export_model(ModelFormat::Glb,Some(out),_cx);}
-                                2=>{let bytes=std::fs::read(path.join("geometry/file_42.glb")).unwrap();let n=u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;let doc:serde_json::Value=serde_json::from_slice(&bytes[20..20+n]).unwrap();assert_eq!(doc["skins"].as_array().unwrap().len(),1);assert!(doc["animations"].as_array().is_none_or(|a|a.is_empty()));assert!(doc["images"].as_array().is_none_or(|a|a.is_empty()));assert!(!path.join("geometry/texture_44.png").exists());view.prefs.remember_model_options(model_export::ModelExportOptions{textures:true,alpha:false,animations:false});let out=path.join("opaque");std::fs::create_dir(&out).unwrap();view.export_model(ModelFormat::Obj,Some(out),_cx);}
+                                1=>{view.prefs.remember_model_options(model_export::ModelExportOptions{textures:false,alpha:true,animations:false,..Default::default()});let out=path.join("geometry");std::fs::create_dir(&out).unwrap();view.export_model(ModelFormat::Glb,Some(out),_cx);}
+                                2=>{let bytes=std::fs::read(path.join("geometry/file_42.glb")).unwrap();let n=u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;let doc:serde_json::Value=serde_json::from_slice(&bytes[20..20+n]).unwrap();assert_eq!(doc["skins"].as_array().unwrap().len(),1);assert!(doc["animations"].as_array().is_none_or(|a|a.is_empty()));assert!(doc["images"].as_array().is_none_or(|a|a.is_empty()));assert!(!path.join("geometry/texture_44.png").exists());view.prefs.remember_model_options(model_export::ModelExportOptions{textures:true,alpha:false,animations:false,..Default::default()});let out=path.join("opaque");std::fs::create_dir(&out).unwrap();view.export_model(ModelFormat::Obj,Some(out),_cx);}
                                 3=>{assert_eq!(image::open(path.join("opaque/texture_44.png")).unwrap().into_rgba8().as_raw(),&[230,20,10,255]);view.prefs.remember_model_options(model_export::ModelExportOptions::default());let out=path.join("alpha");std::fs::create_dir(&out).unwrap();view.export_model(ModelFormat::Obj,Some(out),_cx);}
                                 4=>{assert_eq!(image::open(path.join("alpha/texture_44.png")).unwrap().into_rgba8().as_raw(),&[230,20,10,128]);view.export_model(ModelFormat::Glb,Some(path.clone()),_cx);}
                                 _=>{let bytes=std::fs::read(path.join("file_42.glb")).unwrap();let n=u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;let doc:serde_json::Value=serde_json::from_slice(&bytes[20..20+n]).unwrap();assert_eq!(doc["animations"].as_array().unwrap().len(),2);assert_eq!(doc["images"].as_array().unwrap().len(),1);println!("MODEL EXPORT OPTIONS SMOKE PASS: texture/animation omission, opaque/alpha PNG, preserved skeleton and full GLB");}

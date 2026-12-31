@@ -36,6 +36,7 @@ pub struct ModelExportOptions {
     pub textures: bool,
     pub alpha: bool,
     pub animations: bool,
+    pub apply_pose: bool,
 }
 impl Default for ModelExportOptions {
     fn default() -> Self {
@@ -43,6 +44,7 @@ impl Default for ModelExportOptions {
             textures: true,
             alpha: true,
             animations: true,
+            apply_pose: true,
         }
     }
 }

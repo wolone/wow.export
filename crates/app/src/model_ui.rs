@@ -279,9 +279,13 @@ impl SourceView {
     pub(super) fn model_export_option_controls(
         &self,
         format: Option<ModelFormat>,
+        all_formats: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let options = self.prefs.model_options;
+        let is_m2 = self.inspected.as_ref().is_some_and(|asset| {
+            asset.bytes.starts_with(b"MD20") || asset.bytes.starts_with(b"MD21")
+        });
         div().flex().flex_wrap().gap_1().children(
             [
                 (
@@ -298,6 +302,13 @@ impl SourceView {
                     "Export animations",
                     options.animations,
                     matches!(format, Some(ModelFormat::Gltf | ModelFormat::Glb)),
+                ),
+                (
+                    "Apply pose",
+                    options.apply_pose,
+                    is_m2
+                        && (all_formats
+                            || matches!(format, Some(ModelFormat::Obj | ModelFormat::Stl))),
                 ),
             ]
             .into_iter()
@@ -322,7 +333,8 @@ impl SourceView {
                             match index {
                                 0 => options.textures = !options.textures,
                                 1 => options.alpha = !options.alpha,
-                                _ => options.animations = !options.animations,
+                                2 => options.animations = !options.animations,
+                                _ => options.apply_pose = !options.apply_pose,
                             }
                             view.prefs.remember_model_options(options);
                             cx.notify();
@@ -542,7 +554,7 @@ impl SourceView {
                                         }),
                                     )),
                             )
-                            .child(self.model_export_option_controls(selected_format,cx))
+                            .child(self.model_export_option_controls(selected_format,false,cx))
                              .when((asset.bytes.starts_with(b"MD21")||asset.bytes.starts_with(b"MD20"))&&matches!(selected_format,Some(ModelFormat::Obj|ModelFormat::Stl)),|p|p.child(
                                 button("model-export-collision",if self.model_export_collision{"☑ Export collision OBJ"}else{"☐ Export collision OBJ"},self.model_export_collision)
                                     .on_click(cx.listener(|view,_,_,cx|{if !view.loading{view.model_export_collision = !view.model_export_collision;cx.notify();}}))

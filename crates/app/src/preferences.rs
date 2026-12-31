@@ -105,6 +105,7 @@ impl Preferences {
                     textures: data["model_textures"].as_bool().unwrap_or(true),
                     alpha: data["model_alpha"].as_bool().unwrap_or(true),
                     animations: data["model_animations"].as_bool().unwrap_or(true),
+                    apply_pose: data["model_apply_pose"].as_bool().unwrap_or(true),
                 },
                 language: Language::from_code(data["ui_language"].as_str().unwrap_or_default()),
                 terrain: TerrainOptions {
@@ -230,7 +231,7 @@ impl Preferences {
             .ok_or_else(|| io::Error::other("Missing preference parent"))?;
         std::fs::create_dir_all(dir)?;
         let mut temporary = tempfile::NamedTempFile::new_in(dir)?;
-        let document = json!({"version":1,"recent":self.recent,"schema_dir":self.schema_dir,"ui_language":self.language.code(),"terrain_quality":self.terrain.texture.code(),"height_resolution":self.terrain.height_resolution,"listfile_path":self.listfile_path,"tact_keys_path":self.tact_keys_path,"export_dir":self.export_dir,"game_locale":self.locale,"regex_filters":self.regex_filters,"texture_format":match self.texture_format{ExportFormat::Webp=>"webp",ExportFormat::Raw=>"raw",_=>"png"},"model_format":self.model_format.map_or("raw",|format|format.extension()),"model_textures":self.model_options.textures,"model_alpha":self.model_options.alpha,"model_animations":self.model_options.animations});
+        let document = json!({"version":1,"recent":self.recent,"schema_dir":self.schema_dir,"ui_language":self.language.code(),"terrain_quality":self.terrain.texture.code(),"height_resolution":self.terrain.height_resolution,"listfile_path":self.listfile_path,"tact_keys_path":self.tact_keys_path,"export_dir":self.export_dir,"game_locale":self.locale,"regex_filters":self.regex_filters,"texture_format":match self.texture_format{ExportFormat::Webp=>"webp",ExportFormat::Raw=>"raw",_=>"png"},"model_format":self.model_format.map_or("raw",|format|format.extension()),"model_textures":self.model_options.textures,"model_alpha":self.model_options.alpha,"model_animations":self.model_options.animations,"model_apply_pose":self.model_options.apply_pose});
         serde_json::to_writer_pretty(&mut temporary, &document)?;
         temporary.flush()?;
         temporary.as_file().sync_all()?;
@@ -256,6 +257,7 @@ mod tests {
             textures: false,
             alpha: false,
             animations: false,
+            apply_pose: false,
         });
         prefs.remember_schema(dir.path());
         assert_eq!(prefs.language, Language::English);
@@ -284,7 +286,8 @@ mod tests {
             ModelExportOptions {
                 textures: false,
                 alpha: false,
-                animations: false
+                animations: false,
+                apply_pose: false,
             }
         );
         assert_eq!(loaded.schema_dir, prefs.schema_dir);

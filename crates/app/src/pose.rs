@@ -9,6 +9,26 @@ pub struct PoseSample {
     pub joints: Vec<[f32; 3]>,
 }
 pub fn sample_pose(mesh: &Mesh, clip: usize, time: u32) -> Option<PoseSample> {
+    sample_skin(mesh, clip, time, None)
+}
+
+/// Apply the current pose without changing UVs, groups, or the bind model.
+pub fn bake_pose(mesh: &mut Mesh, clip: usize, time: u32) -> Option<()> {
+    let mut normals = Vec::with_capacity(mesh.vertices.len().min(MAX_ANIMATED_VERTICES));
+    let sample = sample_skin(mesh, clip, time, Some(&mut normals))?;
+    for ((vertex, position), normal) in mesh.vertices.iter_mut().zip(sample.vertices).zip(normals) {
+        vertex.position = position;
+        vertex.normal = normal;
+    }
+    Some(())
+}
+
+fn sample_skin(
+    mesh: &Mesh,
+    clip: usize,
+    time: u32,
+    mut normals: Option<&mut Vec<[f32; 3]>>,
+) -> Option<PoseSample> {
     if mesh.vertices.len() > MAX_ANIMATED_VERTICES || mesh.rig.bones.is_empty() {
         return None;
     }
@@ -79,6 +99,7 @@ pub fn sample_pose(mesh: &Mesh, clip: usize, time: u32) -> Option<PoseSample> {
         .iter()
         .map(|vertex| {
             let mut position = [0.; 3];
+            let mut normal = [0.; 3];
             let mut sum = 0.;
             for (&joint, &weight) in vertex.joints.iter().zip(&vertex.weights) {
                 if weight == 0 {
@@ -92,10 +113,33 @@ pub fn sample_pose(mesh: &Mesh, clip: usize, time: u32) -> Option<PoseSample> {
                 for (i, value) in [point.x, point.y, point.z].into_iter().enumerate() {
                     position[i] += value * weight;
                 }
+                // Match the original renderer's baked mat3 normal transform, with
+                // normalized weighted vectors and no translation.
+                if normals.is_some() {
+                    let [nx, ny, nz] = vertex.normal;
+                    let n = world[i]?.transform_vector3d(Vector3D::new(nx, ny, nz));
+                    for (j, value) in [n.x, n.y, n.z].into_iter().enumerate() {
+                        normal[j] += value * weight;
+                    }
+                }
                 sum += weight;
             }
             if sum == 0. {
+                if let Some(normals) = normals.as_deref_mut() {
+                    normals.push(vertex.normal);
+                }
                 return Some(vertex.position);
+            }
+            if let Some(normals) = normals.as_deref_mut() {
+                let length = normal.iter().map(|v| v * v).sum::<f32>().sqrt();
+                if !length.is_finite() {
+                    return None;
+                }
+                normals.push(if length > 0.0001 {
+                    normal.map(|v| v / length)
+                } else {
+                    vertex.normal
+                });
             }
             let position = position.map(|v| v / sum);
             position.iter().all(|v| v.is_finite()).then_some(position)
@@ -108,6 +152,80 @@ pub fn sample_pose(mesh: &Mesh, clip: usize, time: u32) -> Option<PoseSample> {
 mod tests {
     use super::*;
     use wow_export_core::model::{Bone, Channel, Clip, Primitive, Rig, Vertex};
+    #[test]
+    fn baked_pose_rotates_normals_and_preserves_source_uvs() {
+        let mut rig = Rig::default();
+        rig.bones.push(Bone {
+            name_crc: 0,
+            parent: None,
+            pivot: [0.; 3],
+        });
+        rig.clips.push(Clip {
+            id: 1,
+            variation: 0,
+            duration_ms: 1000,
+            flags: 0,
+            channels: vec![
+                Channel {
+                    bone: 0,
+                    path: TrackPath::Rotation,
+                    step: false,
+                    times: vec![0, 1000],
+                    values: vec![
+                        [0., 0., 0., 1.],
+                        [
+                            0.,
+                            0.,
+                            std::f32::consts::FRAC_1_SQRT_2,
+                            std::f32::consts::FRAC_1_SQRT_2,
+                        ],
+                    ],
+                },
+                Channel {
+                    bone: 0,
+                    path: TrackPath::Translation,
+                    step: false,
+                    times: vec![0, 1000],
+                    values: vec![[0.; 4], [2., 0., 0., 0.]],
+                },
+            ],
+        });
+        let mut mesh = Mesh {
+            rig,
+            vertices: vec![
+                Vertex {
+                    position: [1., 0., 0.],
+                    normal: [1., 0., 0.],
+                    uv: [0.5, 0.7],
+                    uv2: [0.; 2],
+                    weights: [255, 0, 0, 0],
+                    joints: [0; 4],
+                },
+                Vertex {
+                    position: [3., 4., 5.],
+                    normal: [0., 1., 0.],
+                    uv: [0.; 2],
+                    uv2: [0.; 2],
+                    weights: [0; 4],
+                    joints: [0; 4],
+                },
+            ],
+            primitives: vec![],
+        };
+        let original = mesh.clone();
+        bake_pose(&mut mesh, 0, 1000).unwrap();
+        for (actual, expected) in mesh.vertices[0].position.into_iter().zip([2., 1., 0.]) {
+            assert!((actual - expected).abs() < 0.0001);
+        }
+        for (actual, expected) in mesh.vertices[0].normal.into_iter().zip([0., 1., 0.]) {
+            assert!((actual - expected).abs() < 0.0001);
+        }
+        assert_eq!(mesh.vertices[0].uv, original.vertices[0].uv);
+        assert_eq!(mesh.vertices[1].position, original.vertices[1].position);
+        assert_eq!(mesh.vertices[1].normal, original.vertices[1].normal);
+        assert_eq!(original.vertices[0].position, [1., 0., 0.]);
+    }
+
     #[test]
     fn skinned_pose_interpolates_parent_translation() {
         let mut rig = Rig::default();
