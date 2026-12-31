@@ -534,6 +534,48 @@ impl Wmo {
         })
     }
 
+    /// RAW includes all nonzero group IDs (including LODs) and material BLP references.
+    /// Unlike the preview, no group or texture geometry is decoded.
+    pub fn raw_references(data: &[u8]) -> io::Result<Vec<RawReference>> {
+        let model = Self::parse(data)?;
+        let tables = chunks(data)?;
+        let group_table = required(&tables, b"DIFG")?;
+        if group_table.len() > 8192 * 4 {
+            return Err(invalid("raw WMO group budget exceeded"));
+        }
+        let groups = ids(group_table)?;
+        let refs = groups
+            .into_iter()
+            .filter(|&id| id != 0)
+            .map(|id| RawReference {
+                id,
+                group: "groups",
+                extension: "wmo",
+                animation: None,
+            })
+            .chain(
+                model
+                    .materials
+                    .iter()
+                    .flat_map(|m| m.texture_ids.iter().copied())
+                    .filter(|&id| id != 0)
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .map(|id| RawReference {
+                        id,
+                        group: "textures",
+                        extension: "blp",
+                        animation: None,
+                    }),
+            )
+            .take(8193)
+            .collect::<Vec<_>>();
+        if refs.len() > 8192 {
+            return Err(invalid("raw WMO dependency budget exceeded"));
+        }
+        Ok(refs)
+    }
+
     /// Resolve each group sequentially and merge its local vertex indices.
     pub fn mesh(&self, mut read_group: impl FnMut(u32) -> io::Result<Vec<u8>>) -> io::Result<Mesh> {
         let mut combined = Mesh {

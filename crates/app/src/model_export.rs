@@ -54,15 +54,22 @@ pub struct RawModelOptions {
     pub skeleton: bool,
     pub bones: bool,
     pub animations: bool,
+    pub wmo_groups: bool,
+    pub wmo_doodads: bool,
 }
 impl RawModelOptions {
     pub fn enabled(self) -> bool {
         self.skins || self.skeleton || self.bones || self.animations
     }
-    fn includes(self, extension: &str, textures: bool) -> bool {
+    pub fn wmo_enabled(self, textures: bool) -> bool {
+        self.wmo_groups || self.wmo_doodads || textures
+    }
+    fn includes(self, extension: &str, textures: bool, wmo_root: bool) -> bool {
         match extension {
             "skin" => self.skins,
-            "blp" => self.skins && textures,
+            "blp" => (self.skins || wmo_root) && textures,
+            "wmo" => self.wmo_groups,
+            "m2" => self.wmo_doodads,
             "skel" => self.skeleton,
             "bone" => self.bones,
             "anim" => self.animations,
@@ -71,7 +78,7 @@ impl RawModelOptions {
     }
 }
 
-/// Save original bytes and selected modern M2/SKEL dependencies using safe ID filenames.
+/// Save original bytes and selected modern M2/SKEL/WMO dependencies using safe ID filenames.
 /// The manifest preserves source relationships, including repeated animation references.
 #[allow(clippy::too_many_arguments)]
 pub fn export_raw_model(
@@ -83,10 +90,54 @@ pub fn export_raw_model(
     overwrite: bool,
     cancel: &AtomicBool,
     mut read: impl FnMut(u32) -> io::Result<Vec<u8>>,
+    mut resolve_name: impl FnMut(&str) -> Option<u32>,
 ) -> io::Result<(usize, usize)> {
     use serde_json::json;
     use std::collections::VecDeque;
-    let refs = wow_export_core::model::raw_references(bytes, false)?;
+    use wow_export_core::model::{
+        RawReference, Wmo,
+        doodads::{Doodads, Reference},
+    };
+    let wmo = bytes.starts_with(b"REVM");
+    let mut refs = if wmo {
+        Wmo::raw_references(bytes)?
+    } else {
+        wow_export_core::model::raw_references(bytes, false)?
+    };
+    let mut unresolved = BTreeSet::new();
+    if wmo
+        && options.wmo_doodads
+        && let Some(doodads) = Doodads::parse(bytes)?
+    {
+        let mut instances = BTreeSet::new();
+        for set in &doodads.sets {
+            instances.extend(set.instances.clone());
+        }
+        let mut children = BTreeSet::new();
+        for index in instances {
+            match &doodads.placements[index].model {
+                Some(Reference::File(id)) => {
+                    children.insert(*id);
+                }
+                Some(Reference::Name(name)) => {
+                    if let Some(id) = resolve_name(name) {
+                        children.insert(id);
+                    } else {
+                        unresolved.insert(name.clone());
+                    }
+                }
+                None => {
+                    unresolved.insert(format!("placement_{index}"));
+                }
+            }
+        }
+        refs.extend(children.into_iter().map(|id| RawReference {
+            id,
+            group: "doodads",
+            extension: "m2",
+            animation: None,
+        }));
+    }
     let directory = path.parent().unwrap_or_else(|| Path::new("."));
     let manifest = path.with_extension("manifest.json");
     if manifest == path || (!overwrite && manifest.exists()) {
@@ -95,8 +146,15 @@ pub fn export_raw_model(
             "raw model manifest already exists or conflicts with root",
         ));
     }
+    let mut pending: VecDeque<_> = refs
+        .into_iter()
+        .filter(|r| options.includes(r.extension, textures, wmo))
+        .map(|reference| (id, reference))
+        .collect();
+    if pending.len() > 8192 {
+        return Err(io::Error::other("raw model dependency budget exceeded"));
+    }
     write_atomic(path, overwrite, cancel, |file| file.write_all(bytes))?;
-    let mut pending: VecDeque<_> = refs.into_iter().map(|reference| (id, reference)).collect();
     let mut saved = BTreeMap::new();
     let mut records = Vec::new();
     let mut skeletons = 0;
@@ -108,7 +166,7 @@ pub fn export_raw_model(
                 "raw model export cancelled",
             ));
         }
-        if !options.includes(reference.extension, textures) {
+        if !options.includes(reference.extension, textures, wmo && parent == id) {
             continue;
         }
         processed += 1;
@@ -116,49 +174,82 @@ pub fn export_raw_model(
             return Err(io::Error::other("raw model dependency budget exceeded"));
         }
         let key = (reference.id, reference.extension);
-        let filename = format!("file_{}.{}", reference.id, reference.extension);
-        let destination = directory.join(&filename);
-        if path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.eq_ignore_ascii_case(&filename))
-        {
-            return Err(io::Error::other(
-                "raw dependency conflicts with root filename",
-            ));
-        }
-        let available = if let Some(&available) = saved.get(&key) {
-            available
+        let file = if let Some(file) = saved.get(&key) {
+            Option::<String>::clone(file)
         } else {
-            let available = match read(reference.id) {
+            let file = match read(reference.id) {
+                Ok(data)
+                    if reference.extension == "m2"
+                        && !matches!(
+                            data.get(..4),
+                            Some(b"MD21" | b"MD20" | b"M3DT" | b"MES3" | b"MDLX")
+                        ) =>
+                {
+                    None
+                }
                 Ok(data) => {
-                    sidecar(&destination, &data, overwrite, cancel)?;
-                    if reference.extension == "skel" {
+                    let extension = if reference.extension == "m2"
+                        && matches!(data.get(..4), Some(b"M3DT" | b"MES3"))
+                    {
+                        "m3"
+                    } else if reference.extension == "m2" && data.starts_with(b"MDLX") {
+                        "mdx"
+                    } else {
+                        reference.extension
+                    };
+                    let filename = format!("file_{}.{}", reference.id, extension);
+                    if path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.eq_ignore_ascii_case(&filename))
+                    {
+                        return Err(io::Error::other(
+                            "raw dependency conflicts with root filename",
+                        ));
+                    }
+                    sidecar(&directory.join(&filename), &data, overwrite, cancel)?;
+                    let children = if reference.extension == "m2"
+                        && data.starts_with(b"MD21")
+                        && options.enabled()
+                    {
+                        wow_export_core::model::raw_references(&data, false)?
+                    } else if reference.extension == "skel" {
                         skeletons += 1;
-                        if skeletons > 16 {
+                        if !wmo && skeletons > 16 {
                             return Err(io::Error::other(
                                 "raw skeleton dependency budget exceeded",
                             ));
                         }
-                        let children = wow_export_core::model::raw_references(&data, true)?;
-                        pending.extend(children.into_iter().map(|child| (reference.id, child)));
+                        wow_export_core::model::raw_references(&data, true)?
+                    } else {
+                        Vec::new()
+                    };
+                    for child in children
+                        .into_iter()
+                        .filter(|child| options.includes(child.extension, textures, false))
+                    {
+                        if pending.len() + processed >= 8192 {
+                            return Err(io::Error::other("raw model dependency budget exceeded"));
+                        }
+                        pending.push_back((reference.id, child));
                     }
-                    true
+                    Some(filename)
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => return Err(e),
-                Err(_) => false,
+                Err(_) => None,
             };
-            saved.insert(key, available);
-            available
+            saved.insert(key, file.clone());
+            file
         };
-        let mut record = json!({"fileDataID":reference.id,"parentFileDataID":parent,"kind":reference.group,"file":available.then_some(&filename)});
+        let mut record = json!({"fileDataID":reference.id,"parentFileDataID":parent,"kind":reference.group,"file":file});
         if let Some((animation, variation)) = reference.animation {
             record["animID"] = json!(animation);
             record["subAnimID"] = json!(variation);
         }
         records.push(record);
     }
-    let missing = saved.values().filter(|&&available| !available).count();
+    let missing_files = saved.values().filter(|file| file.is_none()).count();
+    let missing = missing_files + unresolved.len();
     let mut document = json!({"fileDataID":id,"missing":missing});
     let root_skeleton = records
         .iter()
@@ -202,11 +293,14 @@ pub fn export_raw_model(
             entries.push(entry);
         }
     }
+    if !unresolved.is_empty() {
+        document["unresolvedDoodads"] = json!(unresolved);
+    }
     document["dependencies"] = json!(records);
     write_atomic(&manifest, overwrite, cancel, |file| {
         serde_json::to_writer_pretty(file, &document).map_err(io::Error::other)
     })?;
-    Ok((saved.len() - missing, missing))
+    Ok((saved.len() - missing_files, missing))
 }
 
 pub struct ModelReport {
@@ -382,6 +476,123 @@ mod raw_tests {
     }
 
     #[test]
+    fn raw_wmo_keeps_lods_and_nested_child_dependencies() {
+        let mut root = Vec::new();
+        chunk(&mut root, b"REVM", &words(&[17]));
+        let mut header = vec![0; 64];
+        header[..8].copy_from_slice(&words(&[1, 1]));
+        chunk(&mut root, b"DHOM", &header);
+        let mut material = vec![0; 64];
+        material[12..16].copy_from_slice(&4u32.to_le_bytes());
+        chunk(&mut root, b"TMOM", &material);
+        chunk(&mut root, b"DIFG", &words(&[2, 5, 0]));
+        let mut set = vec![0; 32];
+        set[24..28].copy_from_slice(&2u32.to_le_bytes());
+        chunk(&mut root, b"SDOM", &set);
+        let mut placement = vec![0; 40];
+        placement[28..32].copy_from_slice(&1f32.to_le_bytes());
+        placement[32..36].copy_from_slice(&1f32.to_le_bytes());
+        chunk(&mut root, b"DDOM", &[placement.clone(), placement].concat());
+        chunk(&mut root, b"IDOM", &words(&[6]));
+        let mut child = Vec::new();
+        let mut body = vec![0; 72];
+        body[..4].copy_from_slice(b"MD20");
+        body[68] = 1;
+        chunk(&mut child, b"MD21", &body);
+        chunk(&mut child, b"SFID", &words(&[3]));
+        chunk(&mut child, b"TXID", &words(&[4]));
+        let resources = BTreeMap::from([
+            (2, b"group".to_vec()),
+            (3, b"skin".to_vec()),
+            (4, b"shared blp".to_vec()),
+            (5, b"lod group".to_vec()),
+            (6, child),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("root.wmo");
+        let token = AtomicBool::new(false);
+        let mut reads = BTreeMap::new();
+        let count = export_raw_model(
+            &path,
+            1,
+            &root,
+            RawModelOptions {
+                skins: true,
+                wmo_groups: true,
+                wmo_doodads: true,
+                ..Default::default()
+            },
+            true,
+            false,
+            &token,
+            |id| {
+                *reads.entry(id).or_insert(0) += 1;
+                resources
+                    .get(&id)
+                    .cloned()
+                    .ok_or_else(|| io::Error::other("unexpected"))
+            },
+            |_| None,
+        )
+        .unwrap();
+        assert_eq!(count, (5, 0));
+        assert!(reads.values().all(|&n| n == 1));
+        assert_eq!(std::fs::read(&path).unwrap(), root);
+        for (id, ext) in [(2, "wmo"), (3, "skin"), (4, "blp"), (5, "wmo"), (6, "m2")] {
+            assert_eq!(
+                &std::fs::read(dir.path().join(format!("file_{id}.{ext}"))).unwrap(),
+                &resources[&id]
+            );
+        }
+        let doc: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path.with_extension("manifest.json")).unwrap())
+                .unwrap();
+        assert_eq!(doc["groups"][1]["fileDataID"], 5);
+        assert_eq!(doc["textures"][0]["fileDataID"], 4);
+        assert_eq!(doc["doodads"].as_array().unwrap().len(), 1);
+        assert!(
+            doc["dependencies"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["parentFileDataID"] == 6 && r["fileDataID"] == 3)
+        );
+        assert_eq!(doc["missing"], 0);
+        let path = dir.path().join("groups-only.wmo");
+        let count = export_raw_model(
+            &path,
+            1,
+            &root,
+            RawModelOptions {
+                wmo_groups: true,
+                ..Default::default()
+            },
+            false,
+            false,
+            &token,
+            |id| {
+                resources
+                    .get(&id)
+                    .cloned()
+                    .ok_or_else(|| io::Error::other("unexpected"))
+            },
+            |_| None,
+        )
+        .unwrap();
+        assert_eq!(count, (2, 0));
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(
+                &std::fs::read(path.with_extension("manifest.json")).unwrap()
+            )
+            .unwrap()["dependencies"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    #[test]
     fn raw_model_preserves_bytes_and_dependency_relationships() {
         let mut body = vec![0; 72];
         body[..4].copy_from_slice(b"MD20");
@@ -417,15 +628,26 @@ mod raw_tests {
             skeleton: true,
             bones: true,
             animations: true,
+            ..Default::default()
         };
         let mut reads = BTreeMap::new();
-        let result = export_raw_model(&path, 1, &root, opts, true, false, &token, |id| {
-            *reads.entry(id).or_insert(0) += 1;
-            resources
-                .get(&id)
-                .cloned()
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "missing"))
-        })
+        let result = export_raw_model(
+            &path,
+            1,
+            &root,
+            opts,
+            true,
+            false,
+            &token,
+            |id| {
+                *reads.entry(id).or_insert(0) += 1;
+                resources
+                    .get(&id)
+                    .cloned()
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "missing"))
+            },
+            |_| None,
+        )
         .unwrap();
         assert_eq!(result, (7, 1));
         assert_eq!(std::fs::read(&path).unwrap(), root);
@@ -462,17 +684,37 @@ mod raw_tests {
                 .any(|r| r["fileDataID"] == 7 && r["file"].is_null())
         );
         assert_eq!(
-            export_raw_model(&path, 1, &root, opts, true, false, &token, |_| panic!())
-                .unwrap_err()
-                .kind(),
+            export_raw_model(
+                &path,
+                1,
+                &root,
+                opts,
+                true,
+                false,
+                &token,
+                |_| panic!(),
+                |_| None
+            )
+            .unwrap_err()
+            .kind(),
             io::ErrorKind::AlreadyExists
         );
         let other = dir.path().join("cancel.m2");
         token.store(true, Ordering::Relaxed);
         assert_eq!(
-            export_raw_model(&other, 1, &root, opts, true, false, &token, |_| panic!())
-                .unwrap_err()
-                .kind(),
+            export_raw_model(
+                &other,
+                1,
+                &root,
+                opts,
+                true,
+                false,
+                &token,
+                |_| panic!(),
+                |_| None
+            )
+            .unwrap_err()
+            .kind(),
             io::ErrorKind::Interrupted
         );
         assert!(!other.exists());
@@ -493,7 +735,8 @@ mod raw_tests {
                 |id| resources
                     .get(&id)
                     .cloned()
-                    .ok_or_else(|| io::Error::other("unexpected"))
+                    .ok_or_else(|| io::Error::other("unexpected")),
+                |_| None
             )
             .unwrap(),
             (2, 0)

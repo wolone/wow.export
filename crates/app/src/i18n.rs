@@ -51,6 +51,8 @@ impl Language {
                 "已导出 {0} | 碰撞网格不可用 | 缺失纹理：{1} | 缺失/不支持的动画轨道：{2}"
             }
             "Texture export format" => "纹理导出格式",
+            "Export raw WMO groups" => "导出原始 WMO 组",
+            "Export raw WMO doodads" => "导出原始 WMO 子模型",
             "Export raw skins" => "导出原始皮肤文件",
             "Export raw skeleton" => "导出原始骨架文件",
             "Export raw bones" => "导出原始骨骼文件",

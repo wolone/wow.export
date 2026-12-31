@@ -114,6 +114,8 @@ impl Preferences {
                     skeleton: data["model_raw_skeleton"].as_bool().unwrap_or(false),
                     bones: data["model_raw_bones"].as_bool().unwrap_or(false),
                     animations: data["model_raw_animations"].as_bool().unwrap_or(false),
+                    wmo_groups: data["model_raw_wmo_groups"].as_bool().unwrap_or(false),
+                    wmo_doodads: data["model_raw_wmo_doodads"].as_bool().unwrap_or(false),
                 },
                 language: Language::from_code(data["ui_language"].as_str().unwrap_or_default()),
                 terrain: TerrainOptions {
@@ -243,7 +245,7 @@ impl Preferences {
             .ok_or_else(|| io::Error::other("Missing preference parent"))?;
         std::fs::create_dir_all(dir)?;
         let mut temporary = tempfile::NamedTempFile::new_in(dir)?;
-        let document = json!({"version":1,"recent":self.recent,"schema_dir":self.schema_dir,"ui_language":self.language.code(),"terrain_quality":self.terrain.texture.code(),"height_resolution":self.terrain.height_resolution,"listfile_path":self.listfile_path,"tact_keys_path":self.tact_keys_path,"export_dir":self.export_dir,"game_locale":self.locale,"regex_filters":self.regex_filters,"texture_format":match self.texture_format{ExportFormat::Webp=>"webp",ExportFormat::Raw=>"raw",_=>"png"},"model_format":self.model_format.map_or("raw",|format|format.extension()),"model_textures":self.model_options.textures,"model_alpha":self.model_options.alpha,"model_animations":self.model_options.animations,"model_apply_pose":self.model_options.apply_pose,"model_raw_skins":self.raw_model_options.skins,"model_raw_skeleton":self.raw_model_options.skeleton,"model_raw_bones":self.raw_model_options.bones,"model_raw_animations":self.raw_model_options.animations});
+        let document = json!({"version":1,"recent":self.recent,"schema_dir":self.schema_dir,"ui_language":self.language.code(),"terrain_quality":self.terrain.texture.code(),"height_resolution":self.terrain.height_resolution,"listfile_path":self.listfile_path,"tact_keys_path":self.tact_keys_path,"export_dir":self.export_dir,"game_locale":self.locale,"regex_filters":self.regex_filters,"texture_format":match self.texture_format{ExportFormat::Webp=>"webp",ExportFormat::Raw=>"raw",_=>"png"},"model_format":self.model_format.map_or("raw",|format|format.extension()),"model_textures":self.model_options.textures,"model_alpha":self.model_options.alpha,"model_animations":self.model_options.animations,"model_apply_pose":self.model_options.apply_pose,"model_raw_skins":self.raw_model_options.skins,"model_raw_skeleton":self.raw_model_options.skeleton,"model_raw_bones":self.raw_model_options.bones,"model_raw_animations":self.raw_model_options.animations,"model_raw_wmo_groups":self.raw_model_options.wmo_groups,"model_raw_wmo_doodads":self.raw_model_options.wmo_doodads});
         serde_json::to_writer_pretty(&mut temporary, &document)?;
         temporary.flush()?;
         temporary.as_file().sync_all()?;
@@ -276,6 +278,8 @@ mod tests {
             skeleton: true,
             bones: true,
             animations: true,
+            wmo_groups: true,
+            wmo_doodads: true,
         });
         prefs.remember_schema(dir.path());
         assert_eq!(prefs.language, Language::English);

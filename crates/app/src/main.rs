@@ -1676,7 +1676,13 @@ impl SourceView {
             .as_deref()
             .or_else(|| self.listfile.as_ref().and_then(|list| list.name(asset.id)));
         let raw_options = self.prefs.raw_model_options;
-        let raw_bundle = model_raw && bytes.starts_with(b"MD21") && raw_options.enabled();
+        let raw_wmo = model_raw
+            && bytes.starts_with(b"REVM")
+            && wow_export_core::model::Wmo::parse(&bytes).is_ok()
+            && raw_options.wmo_enabled(self.prefs.model_options.textures);
+        let raw_bundle =
+            model_raw && bytes.starts_with(b"MD21") && raw_options.enabled() || raw_wmo;
+        let list = self.listfile.clone();
         let build = self.active_build.clone();
         if raw_bundle && build.is_none() {
             return;
@@ -1686,6 +1692,8 @@ impl SourceView {
             asset.id,
             name.or(if model_raw && bytes.starts_with(b"MD21") {
                 Some("model.m2")
+            } else if model_raw && bytes.starts_with(b"REVM") {
+                Some("model.wmo")
             } else {
                 None
             }),
@@ -1728,6 +1736,7 @@ impl SourceView {
                                 options.overwrite,
                                 &token,
                                 |id| build.read_file(id, locale, &token),
+                                |name| build.resolve_name(name, list.as_deref()),
                             )
                             .map(|(count, missing)| {
                                 Some(i18n::Notice::new(
@@ -3727,11 +3736,20 @@ fn verify_source(
                             }
                             catalog_step+=1;
                             if catalog_step<=if minimap_fixture{4}else{3}{return false;}
+                        } else if view.installation.as_ref().is_some_and(|p|p.join("raw-wmo.fixture").is_file()) {
+                            match catalog_step {
+                                0=>view.inspect_variant(42,None,Vec::new(),None,None,_cx),
+                                1=>{assert!(view.inspected.as_ref().unwrap().bytes.starts_with(b"REVM"));view.prefs.remember_model_options(model_export::ModelExportOptions{textures:false,..Default::default()});view.prefs.remember_raw_model_options(Default::default());view.export_model_raw(Some(path.join("single.wmo")),_cx);}
+                                2=>{assert_eq!(std::fs::read(path.join("single.wmo")).unwrap(),*view.inspected.as_ref().unwrap().bytes);assert!(!path.join("single.manifest.json").exists());view.prefs.remember_model_options(model_export::ModelExportOptions::default());view.prefs.remember_raw_model_options(model_export::RawModelOptions{skins:true,wmo_groups:true,wmo_doodads:true,..Default::default()});view.export_model_raw(Some(path.join("bundle.wmo")),_cx);}
+                                _=>{let build=view.active_build.as_ref().unwrap();let token=AtomicBool::new(false);assert_eq!(std::fs::read(path.join("bundle.wmo")).unwrap(),build.read_file(42,view.locale,&token).unwrap());for (id,ext) in [(43,"wmo"),(44,"blp"),(45,"m2"),(46,"skin")]{assert_eq!(std::fs::read(path.join(format!("file_{id}.{ext}"))).unwrap(),build.read_file(id,view.locale,&token).unwrap());}let doc:serde_json::Value=serde_json::from_slice(&std::fs::read(path.join("bundle.manifest.json")).unwrap()).unwrap();assert_eq!(doc["fileDataID"],42);assert_eq!(doc["missing"],0);assert_eq!(doc["groups"][0]["fileDataID"],43);assert_eq!(doc["textures"][0]["fileDataID"],44);assert_eq!(doc["doodads"].as_array().unwrap().len(),1);assert!(doc["dependencies"].as_array().unwrap().iter().any(|r|r["parentFileDataID"]==45&&r["fileDataID"]==46));println!("RAW WMO SMOKE PASS: exact WMO, group, shared BLP, deduplicated child M2 and SKIN and manifest");}
+                            }
+                            catalog_step+=1;
+                            if catalog_step<=3{return false;}
                         } else if view.installation.as_ref().is_some_and(|p|p.join("raw-model.fixture").is_file()) {
                             match catalog_step {
                                 0=>view.inspect_variant(42,None,Vec::new(),None,None,_cx),
                                 1=>{assert!(view.inspected.as_ref().unwrap().bytes.starts_with(b"MD21"));view.prefs.remember_raw_model_options(Default::default());view.export_model_raw(Some(path.join("single.m2")),_cx);}
-                                2=>{assert_eq!(std::fs::read(path.join("single.m2")).unwrap(),*view.inspected.as_ref().unwrap().bytes);assert!(!path.join("single.manifest.json").exists());view.prefs.remember_raw_model_options(model_export::RawModelOptions{skins:true,skeleton:true,bones:true,animations:true});view.export_asset(ExportFormat::Raw,Some(path.join("generic.m2")),_cx);}
+                                2=>{assert_eq!(std::fs::read(path.join("single.m2")).unwrap(),*view.inspected.as_ref().unwrap().bytes);assert!(!path.join("single.manifest.json").exists());view.prefs.remember_raw_model_options(model_export::RawModelOptions{skins:true,skeleton:true,bones:true,animations:true,..Default::default()});view.export_asset(ExportFormat::Raw,Some(path.join("generic.m2")),_cx);}
                                 3=>{assert!(!path.join("generic.manifest.json").exists());view.export_model_raw(Some(path.join("bundle.m2")),_cx);}
                                 _=>{let build=view.active_build.as_ref().unwrap();let token=AtomicBool::new(false);assert_eq!(std::fs::read(path.join("bundle.m2")).unwrap(),build.read_file(42,view.locale,&token).unwrap());for (id,ext) in [(43,"skin"),(44,"blp"),(48,"anim")]{assert_eq!(std::fs::read(path.join(format!("file_{id}.{ext}"))).unwrap(),build.read_file(id,view.locale,&token).unwrap());}let doc:serde_json::Value=serde_json::from_slice(&std::fs::read(path.join("bundle.manifest.json")).unwrap()).unwrap();assert_eq!(doc["fileDataID"],42);assert_eq!(doc["missing"],0);assert_eq!(doc["dependencies"].as_array().unwrap().len(),3);println!("RAW MODEL SMOKE PASS: exact M2, SKIN, BLP, AFID sources, manifest, defaults and generic RAW isolation");}
                             }

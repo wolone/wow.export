@@ -292,12 +292,17 @@ impl SourceView {
         let is_m2 = self.inspected.as_ref().is_some_and(|asset| {
             asset.bytes.starts_with(b"MD20") || asset.bytes.starts_with(b"MD21")
         });
+        let raw_wmo = format.is_none()
+            && self.inspected.as_ref().is_some_and(|asset| {
+                asset.bytes.starts_with(b"REVM")
+                    && wow_export_core::model::Wmo::parse(&asset.bytes).is_ok()
+            });
         div().flex().flex_wrap().gap_1().children(
             [
                 (
                     "Export model textures",
                     options.textures,
-                    raw_skins || format.is_some_and(|f| f != ModelFormat::Stl),
+                    raw_skins || raw_wmo || format.is_some_and(|f| f != ModelFormat::Stl),
                 ),
                 (
                     "Export texture alpha",
@@ -349,18 +354,37 @@ impl SourceView {
             }),
         )
     }
-    fn raw_model_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn raw_model_controls(&self, wmo: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let options = self.prefs.raw_model_options;
         div().flex().flex_wrap().gap_1().children(
             [
-                ("Export raw skins", options.skins),
-                ("Export raw skeleton", options.skeleton),
-                ("Export raw bones", options.bones),
-                ("Export raw animations", options.animations),
+                (
+                    "Export raw skins",
+                    options.skins,
+                    !wmo || options.wmo_doodads,
+                ),
+                (
+                    "Export raw skeleton",
+                    options.skeleton,
+                    !wmo || options.wmo_doodads,
+                ),
+                (
+                    "Export raw bones",
+                    options.bones,
+                    !wmo || options.wmo_doodads,
+                ),
+                (
+                    "Export raw animations",
+                    options.animations,
+                    !wmo || options.wmo_doodads,
+                ),
+                ("Export raw WMO groups", options.wmo_groups, wmo),
+                ("Export raw WMO doodads", options.wmo_doodads, wmo),
             ]
             .into_iter()
             .enumerate()
-            .map(|(index, (label, active))| {
+            .filter(|(_, (_, _, visible))| *visible)
+            .map(|(index, (label, active, _))| {
                 div()
                     .id(("raw-model-option", index))
                     .role(Role::Button)
@@ -380,7 +404,9 @@ impl SourceView {
                                 0 => options.skins = !options.skins,
                                 1 => options.skeleton = !options.skeleton,
                                 2 => options.bones = !options.bones,
-                                _ => options.animations = !options.animations,
+                                3 => options.animations = !options.animations,
+                                4 => options.wmo_groups = !options.wmo_groups,
+                                _ => options.wmo_doodads = !options.wmo_doodads,
                             }
                             view.prefs.remember_raw_model_options(options);
                             cx.notify();
@@ -596,7 +622,8 @@ impl SourceView {
                                         }),
                                     )),
                             )
-                            .when(selected_format.is_none() && asset.bytes.starts_with(b"MD21"),|p|p.child(self.raw_model_controls(cx)))
+                            .when(selected_format.is_none() && asset.bytes.starts_with(b"MD21"),|p|p.child(self.raw_model_controls(false,cx)))
+                            .when(selected_format.is_none() && asset.bytes.starts_with(b"REVM")&&wow_export_core::model::Wmo::parse(&asset.bytes).is_ok(),|p|p.child(self.raw_model_controls(true,cx)))
                             .child(self.model_export_option_controls(selected_format,false,cx))
                              .when((asset.bytes.starts_with(b"MD21")||asset.bytes.starts_with(b"MD20"))&&matches!(selected_format,Some(ModelFormat::Obj|ModelFormat::Stl)),|p|p.child(
                                 button("model-export-collision",if self.model_export_collision{"☑ Export collision OBJ"}else{"☐ Export collision OBJ"},self.model_export_collision)
