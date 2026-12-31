@@ -33,3 +33,12 @@ The extracted archive includes a dependency inventory and 393 packages' availabl
 ## Current local candidate preparation
 
 截至 2026-12-31，Rust 版本已完成原版资源导航及双语设置、纹理/角色装备/动画/场景、地形 Alpha Maps 与 8K/16K 分块 CPU 烘焙、WDC2 稀疏 DB2、Data 跨页 CSV/SQL、Zones 和地图选区导出等实施。111 项离线 Rust 测试及 4 项 Blender Python 文件契约测试已通过；真实客户端、Blender/UE 渲染及像素级 GPU 等价尚未验收。便携包 Blender 插件为 0.3.19，实际 Blender 渲染需本机安装 Blender 后验证。由 BUILD.txt 确认精确提交、版本及文件校验值。
+
+## Verified 2026-12-31 development candidate
+
+- Package: target/dist/wow-export-rust-0.1.0-win-x64-a753291a.zip (10,759,211 bytes)
+- Build commit: a753291a2bd5ab5781e069c5a6add28e5906d30f; Rust 1.100.1; Windows x64
+- ZIP SHA-256: afef833425f1dbcba4cf922cf6de3355a2abbf3b4c03e0026e745e8c2d051f22
+- Executable: 23,933,952 bytes; SHA-256 cf1410f7f53fa6913459bf0d7430003cf99da5e102100b3fe45b56ffb992b252
+- 111 passing workspace tests (one live network test ignored); verified extraction and 17 actual synthetic GPUI scenarios: source, BLP1 JPEG, atlas, AFID animation, M2/WMO, conditional character, Data cross-page/DDL, NPC equipment skin, WDC2 map, 8K/16K split, split/combined alpha maps, Zones batch, install, MPQ, encrypted CASC, font and text. Blender 0.3.19 ZIP verified.
+- 393 dependency license folders; 14 package root license texts absent, review before public redistribution. No signing, publishing, installation, real client or Blender/UE rendering validation.
