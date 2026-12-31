@@ -127,3 +127,5 @@
 - Maps Alpha Maps 整图合并模式：与原版 splitAlphaMaps=false 一致，16×16 个 64px RGBA 权重块合并为 1024×1024 图，支持多权重图后缀、局部边缘修正、整瓦片 UV 与单一 tex_瓦片材质，JSON 每层 chunkIndex 及每块 MCCV shading 元数据。107 项 Rust 测试、Clippy、10 资源 GPUI 分块/整图精确边缘像素和 JSON/OBJ/MTL 验收通过。Blender 插件现有每块材质混合器尚不支持合并图层的分块选择，建议 Blender 使用分块 Alpha Maps，整图供外部工具处理；下一阶段完善导入器。
 
 - Blender 0.3.19：兼容原版与 Rust 整图 Alpha Maps，按 OBJ 的 chunk_row_col 或数字块索引分组图层，基于 OBJ 路径分配独立材质，保持权重图全局 UV，漫反射/高度映射还原每块局部重复及偏移，RGBA 权重使用 CHANNEL_PACKED。4 个 Python 测试、合成分块及整图的 2 OBJ/1 placement 文件契约、6 文件插件 ZIP 验证通过。真实 Blender 节点渲染仍需安装 Blender 后验收；未宣称渲染像素等价。
+
+- WDC2/1SLC 稀疏 DB2：按绝对偏移表位置与 header min/max ID 的密集索引，跳过空槽、有效记录位置/长度校验、外部 ID 顺序或索引派生 ID，保留关系、复制记录和 DBD 内联字符串/数值；范围/重复 ID/截断拒绝，维持 WDC3–5 原路径。参考原版 WDCReader 与 [Erorus DB2 reader](https://github.com/erorus/db2/blob/master/src/Erorus/DB2/Reader.php)。108 项 Rust 测试、Clippy、10 资源 WDC2 稀疏 Map.db2 实际合成 GPUI 地图目录、扩展筛选、小地图与拼接回归通过；未验证实际历史客户端及非一致记录计数/压缩稀疏布局。

@@ -2,6 +2,7 @@
 use crate::model::{invalid, u16_at, u32_at};
 mod typed;
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     io::{self, Write},
 };
@@ -20,7 +21,7 @@ struct Field<'a> {
 struct Section<'a> {
     records: &'a [u8],
     offsets: Vec<(usize, usize)>,
-    ids: &'a [u8],
+    ids: Cow<'a, [u8]>,
     count: usize,
     copies: &'a [u8],
     strings: &'a [u8],
@@ -93,12 +94,17 @@ impl<'a> Wdc<'a> {
         {
             return Err(invalid("WDC dimensions exceed limits"));
         }
-        if sparse && version == 2 {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "WDC2 sparse offset map not supported",
-            ));
-        }
+        let legacy_sparse = sparse && version == 2;
+        let min_id = u32_at(h, 24);
+        let legacy_map_count = if legacy_sparse {
+            u32_at(h, 28)
+                .checked_sub(min_id)
+                .and_then(|n| n.checked_add(1))
+                .filter(|&n| n <= 2_000_000)
+                .ok_or_else(|| invalid("WDC2 sparse ID range exceeds limits"))? as usize
+        } else {
+            0
+        };
         let section_size = if version == 2 { 36 } else { 40 };
         let section_headers = take(&mut rest, sections * section_size)?;
         take(&mut rest, total_fields * 4)?;
@@ -189,7 +195,11 @@ impl<'a> Wdc<'a> {
                 )
             };
             if (if sparse {
-                offset_count != n || strings != 0
+                if legacy_sparse {
+                    n > legacy_map_count
+                } else {
+                    offset_count != n || strings != 0
+                }
             } else {
                 offset_count != 0
             }) || (id_size != 0 && id_size != n * 4)
@@ -203,7 +213,7 @@ impl<'a> Wdc<'a> {
                 .get(offset..)
                 .ok_or_else(|| invalid("WDC section offset outside input"))?;
             let records_size = if sparse {
-                (u32_at(s, 20) as usize)
+                (u32_at(s, if legacy_sparse { 24 } else { 20 }) as usize)
                     .checked_sub(offset)
                     .ok_or_else(|| invalid("WDC sparse record end before start"))?
             } else {
@@ -211,27 +221,78 @@ impl<'a> Wdc<'a> {
                     .ok_or_else(|| invalid("WDC record size overflow"))?
             };
             let records = take(&mut data, records_size)?;
-            let strings = take(&mut data, strings)?;
-            let ids = take(&mut data, id_size)?;
-            let copies = take(&mut data, copy_size)?;
-            let mut offsets = Vec::new();
-            if sparse {
-                offsets.reserve(n);
-                for entry in take(&mut data, n * 6)?.as_chunks::<6>().0 {
-                    let start = (u32_at(entry, 0) as usize)
-                        .checked_sub(offset)
-                        .ok_or_else(|| invalid("WDC sparse record offset before data"))?;
-                    let size = u16_at(entry, 4) as usize;
-                    if size == 0
-                        || start
-                            .checked_add(size)
-                            .is_none_or(|end| end > records.len())
-                    {
-                        return Err(invalid("WDC sparse record outside section"));
+            let record_range = |entry: &[u8]| -> io::Result<(usize, usize)> {
+                let start = (u32_at(entry, 0) as usize)
+                    .checked_sub(offset)
+                    .ok_or_else(|| invalid("WDC sparse record offset before data"))?;
+                let size = u16_at(entry, 4) as usize;
+                if size == 0
+                    || start
+                        .checked_add(size)
+                        .is_none_or(|end| end > records.len())
+                {
+                    return Err(invalid("WDC sparse record outside section"));
+                }
+                Ok((start, size))
+            };
+            // WDC2 stores a dense ID-indexed offset map immediately after the records;
+            // WDC3+ stores the compact map after ID and copy tables.
+            let mut legacy_map = Vec::new();
+            if legacy_sparse {
+                for (i, entry) in take(&mut data, legacy_map_count * 6)?
+                    .as_chunks::<6>()
+                    .0
+                    .iter()
+                    .enumerate()
+                {
+                    if u16_at(entry, 4) == 0 {
+                        continue;
                     }
-                    offsets.push((start, size));
+                    if legacy_map.len() == n {
+                        return Err(invalid("WDC2 sparse map exceeds section count"));
+                    }
+                    legacy_map.push((min_id + i as u32, record_range(entry)?));
+                }
+                if legacy_map.len() != n {
+                    return Err(invalid("WDC2 sparse map count mismatch"));
                 }
             }
+            let strings = take(&mut data, if legacy_sparse { 0 } else { strings })?;
+            let id_bytes = take(&mut data, id_size)?;
+            let copies = take(&mut data, copy_size)?;
+            let mut offsets = Vec::new();
+            let ids = if legacy_sparse {
+                if id_bytes.is_empty() {
+                    offsets.extend(legacy_map.iter().map(|(_, range)| *range));
+                    Cow::Owned(
+                        legacy_map
+                            .iter()
+                            .flat_map(|(id, _)| id.to_le_bytes())
+                            .collect(),
+                    )
+                } else {
+                    let mut used = std::collections::BTreeSet::new();
+                    for entry in id_bytes.as_chunks::<4>().0 {
+                        let id = u32_at(entry, 0);
+                        let i = legacy_map
+                            .binary_search_by_key(&id, |(id, _)| *id)
+                            .map_err(|_| invalid("WDC2 sparse ID missing from offset map"))?;
+                        if !used.insert(id) {
+                            return Err(invalid("duplicate WDC2 sparse ID"));
+                        }
+                        offsets.push(legacy_map[i].1);
+                    }
+                    Cow::Borrowed(id_bytes)
+                }
+            } else {
+                if sparse {
+                    offsets.reserve(n);
+                    for entry in take(&mut data, n * 6)?.as_chunks::<6>().0 {
+                        offsets.push(record_range(entry)?);
+                    }
+                }
+                Cow::Borrowed(id_bytes)
+            };
             let relation_size = u32_at(s, if version == 2 { 32 } else { 28 }) as usize;
             let mut relations = BTreeMap::new();
             if relation_size > 0 {
@@ -250,12 +311,12 @@ impl<'a> Wdc<'a> {
                     }
                 }
             }
-            let ids = if sparse {
+            let ids = if sparse && !legacy_sparse {
                 let offset_ids = take(&mut data, n * 4)?;
                 if !ids.is_empty() && ids != offset_ids {
                     return Err(invalid("WDC sparse offset IDs differ from ID list"));
                 }
-                offset_ids
+                Cow::Borrowed(offset_ids)
             } else {
                 ids
             };
@@ -292,7 +353,7 @@ impl<'a> Wdc<'a> {
     }
     fn id(&self, s: &Section, index: usize, record: &[u8]) -> io::Result<u32> {
         if !s.ids.is_empty() {
-            return Ok(u32_at(s.ids, index * 4));
+            return Ok(u32_at(&s.ids, index * 4));
         }
         let f = self
             .fields

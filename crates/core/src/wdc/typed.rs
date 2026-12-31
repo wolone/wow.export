@@ -364,6 +364,87 @@ mod tests {
 mod sparse_tests {
     use super::*;
     #[test]
+    fn wdc2_dense_sparse_map_holes_ids_relationships_and_copies() {
+        fn put(b: &mut [u8], at: usize, n: u32) {
+            b[at..at + 4].copy_from_slice(&n.to_le_bytes());
+        }
+        let start = 4 + 68 + 36 + 8 + 48;
+        let mut b = vec![0; start];
+        b[..4].copy_from_slice(b"WDC2");
+        for (at, value) in [
+            (4, 2),
+            (8, 2),
+            (24, 0x3333),
+            (28, 7),
+            (32, 11),
+            (40, 1),
+            (44, 2),
+            (56, 48),
+            (68, 1),
+            (80, start as u32),
+            (84, 2),
+            (92, 8),
+            (100, 8),
+            (104, 28),
+        ] {
+            put(&mut b, at, value);
+        }
+        b.extend(b"short\0");
+        b.extend((-7i32).to_le_bytes());
+        let second = b.len();
+        b.extend(b"long;name\0");
+        b.extend(99i32.to_le_bytes());
+        let map = b.len();
+        put(&mut b, 96, map as u32);
+        b.extend([0u8; 30]);
+        put(&mut b, map, start as u32);
+        b[map + 4..map + 6].copy_from_slice(&((second - start) as u16).to_le_bytes());
+        put(&mut b, map + 12, second as u32);
+        b[map + 16..map + 18].copy_from_slice(&((map - second) as u16).to_le_bytes());
+        let ids = b.len();
+        for n in [9u32, 7, 11, 7, 2, 70, 90, 90, 0, 70, 1] {
+            b.extend(n.to_le_bytes());
+        }
+        let schema=Schema::select("COLUMNS\nint ID\nstring Name\nint Number\nint Parent\n\nLAYOUT 00003333\n$id,noninline$ID<u32>\nName\nNumber<32>\n$noninline,relation$Parent<u32>\n",None,Some(0x3333)).unwrap();
+        let table = Wdc::parse(&b).unwrap();
+        assert!(table.sparse);
+        let mut csv = Vec::new();
+        table.write_typed_csv(&schema, &mut csv).unwrap();
+        assert_eq!(
+            csv,
+            b"ID;Name;Number;Parent\n9;\"long;name\";99;90\n7;short;-7;70\n11;short;-7;70\n"
+        );
+        assert_eq!(table.typed_preview(&schema, 1).unwrap()[0].0, 9);
+        let mut no_ids = b.clone();
+        no_ids.drain(ids..ids + 8);
+        put(&mut no_ids, 100, 0);
+        no_ids[..4].copy_from_slice(b"1SLC");
+        let table = Wdc::parse(&no_ids).unwrap();
+        assert_eq!(
+            table
+                .typed_preview(&schema, 2)
+                .unwrap()
+                .iter()
+                .map(|row| row.0)
+                .collect::<Vec<_>>(),
+            [7, 9]
+        );
+        let mut invalid_id = b.clone();
+        put(&mut invalid_id, ids, 8);
+        assert!(Wdc::parse(&invalid_id).is_err());
+        let mut invalid_range = b.clone();
+        put(&mut invalid_range, 32, u32::MAX);
+        assert!(Wdc::parse(&invalid_range).is_err());
+        let mut invalid_offset = b.clone();
+        put(&mut invalid_offset, map, map as u32);
+        assert!(Wdc::parse(&invalid_offset).is_err());
+        let mut duplicate = b.clone();
+        put(&mut duplicate, ids, 7);
+        assert!(Wdc::parse(&duplicate).is_err());
+        assert!(Wdc::parse(&b[..b.len() - 1]).is_err());
+    }
+
+    #[test]
     fn variable_records_inline_strings_copy_ids_and_bounds() {
         fn put(b: &mut [u8], at: usize, n: u32) {
             b[at..at + 4].copy_from_slice(&n.to_le_bytes());
