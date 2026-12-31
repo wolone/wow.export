@@ -1,6 +1,8 @@
 use crate::{
+    assets::ExportFormat,
     i18n::Language,
     map_export::{HEIGHT_RESOLUTIONS, TerrainOptions, TextureQuality},
+    model_export::ModelFormat,
 };
 use serde_json::{Value, json};
 use std::{
@@ -8,7 +10,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Default)]
 pub(super) struct Preferences {
     file: Option<PathBuf>,
     pub recent: Option<PathBuf>,
@@ -17,6 +18,27 @@ pub(super) struct Preferences {
     pub terrain: TerrainOptions,
     pub listfile_path: Option<PathBuf>,
     pub tact_keys_path: Option<PathBuf>,
+    pub export_dir: Option<PathBuf>,
+    pub locale: u32,
+    pub texture_format: ExportFormat,
+    pub model_format: Option<ModelFormat>,
+}
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            file: None,
+            recent: None,
+            schema_dir: None,
+            language: Language::default(),
+            terrain: TerrainOptions::default(),
+            listfile_path: None,
+            tact_keys_path: None,
+            export_dir: None,
+            locale: 2,
+            texture_format: ExportFormat::Png,
+            model_format: Some(ModelFormat::Obj),
+        }
+    }
 }
 impl Preferences {
     pub fn load(enabled: bool) -> Self {
@@ -53,6 +75,24 @@ impl Preferences {
                 file: Some(file.clone()),
                 recent: path("recent"),
                 schema_dir: path("schema_dir"),
+                export_dir: path("export_dir"),
+                locale: data["game_locale"]
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .filter(|n| crate::LOCALES.iter().any(|(mask, _)| mask == n))
+                    .unwrap_or(2),
+                texture_format: match data["texture_format"].as_str() {
+                    Some("webp") => ExportFormat::Webp,
+                    Some("raw") => ExportFormat::Raw,
+                    _ => ExportFormat::Png,
+                },
+                model_format: match data["model_format"].as_str() {
+                    Some("glb") => Some(ModelFormat::Glb),
+                    Some("gltf") => Some(ModelFormat::Gltf),
+                    Some("stl") => Some(ModelFormat::Stl),
+                    Some("raw") => None,
+                    _ => Some(ModelFormat::Obj),
+                },
                 language: Language::from_code(data["ui_language"].as_str().unwrap_or_default()),
                 terrain: TerrainOptions {
                     texture: TextureQuality::from_code(
@@ -80,6 +120,44 @@ impl Preferences {
         })
     }
 
+    pub fn remember_export_directory(&mut self, path: &Path) -> io::Result<()> {
+        let path = path.canonicalize()?;
+        if !path.is_dir() {
+            return Err(io::Error::other("Export path is not a directory"));
+        }
+        self.export_dir = Some(path);
+        self.save();
+        Ok(())
+    }
+    pub fn reset_export_directory(&mut self) {
+        self.export_dir = None;
+        self.save();
+    }
+    pub fn configured_export_directory(&self) -> Option<PathBuf> {
+        self.export_dir.as_ref().filter(|p| p.is_dir()).cloned()
+    }
+    pub fn export_directory(&self) -> PathBuf {
+        self.configured_export_directory()
+            .or_else(|| {
+                std::env::var_os("USERPROFILE")
+                    .map(PathBuf::from)
+                    .map(|p| p.join("Documents"))
+                    .filter(|p| p.is_dir())
+            })
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+    }
+    pub fn remember_locale(&mut self, locale: u32) {
+        self.locale = locale;
+        self.save();
+    }
+    pub fn remember_texture_format(&mut self, format: ExportFormat) {
+        self.texture_format = format;
+        self.save();
+    }
+    pub fn remember_model_format(&mut self, format: Option<ModelFormat>) {
+        self.model_format = format;
+        self.save();
+    }
     pub fn remember_installation(&mut self, path: &Path) {
         self.recent = path.canonicalize().ok();
         self.save();
@@ -131,7 +209,7 @@ impl Preferences {
             .ok_or_else(|| io::Error::other("Missing preference parent"))?;
         std::fs::create_dir_all(dir)?;
         let mut temporary = tempfile::NamedTempFile::new_in(dir)?;
-        let document = json!({"version":1,"recent":self.recent,"schema_dir":self.schema_dir,"ui_language":self.language.code(),"terrain_quality":self.terrain.texture.code(),"height_resolution":self.terrain.height_resolution,"listfile_path":self.listfile_path,"tact_keys_path":self.tact_keys_path});
+        let document = json!({"version":1,"recent":self.recent,"schema_dir":self.schema_dir,"ui_language":self.language.code(),"terrain_quality":self.terrain.texture.code(),"height_resolution":self.terrain.height_resolution,"listfile_path":self.listfile_path,"tact_keys_path":self.tact_keys_path,"export_dir":self.export_dir,"game_locale":self.locale,"texture_format":match self.texture_format{ExportFormat::Webp=>"webp",ExportFormat::Raw=>"raw",_=>"png"},"model_format":self.model_format.map_or("raw",|format|format.extension())});
         serde_json::to_writer_pretty(&mut temporary, &document)?;
         temporary.flush()?;
         temporary.as_file().sync_all()?;
@@ -148,6 +226,10 @@ mod tests {
         let file = dir.path().join("prefs.json");
         let mut prefs = Preferences::read(file.clone());
         prefs.remember_installation(dir.path());
+        prefs.remember_export_directory(dir.path()).unwrap();
+        prefs.remember_locale(0x40);
+        prefs.remember_texture_format(ExportFormat::Webp);
+        prefs.remember_model_format(Some(ModelFormat::Glb));
         prefs.remember_schema(dir.path());
         assert_eq!(prefs.language, Language::English);
         prefs.remember_language(Language::Chinese);
@@ -161,6 +243,14 @@ mod tests {
         prefs.remember_tact_keys(&keys);
         let loaded = Preferences::read(file.clone());
         assert_eq!(loaded.recent, prefs.recent);
+        assert_eq!(loaded.export_dir, prefs.export_dir);
+        assert_eq!(
+            loaded.export_directory(),
+            dir.path().canonicalize().unwrap()
+        );
+        assert_eq!(loaded.locale, 0x40);
+        assert_eq!(loaded.texture_format, ExportFormat::Webp);
+        assert_eq!(loaded.model_format, Some(ModelFormat::Glb));
         assert_eq!(loaded.schema_dir, prefs.schema_dir);
         assert_eq!(loaded.language, Language::Chinese);
         assert_eq!(
@@ -176,6 +266,14 @@ mod tests {
                 .unwrap()
                 .contains("synthetic")
         );
+        prefs.reset_export_directory();
+        assert!(
+            Preferences::read(file.clone())
+                .configured_export_directory()
+                .is_none()
+        );
+        prefs.remember_model_format(None);
+        assert_eq!(Preferences::read(file.clone()).model_format, None);
         prefs.reset_tact_keys();
         assert!(Preferences::read(file.clone()).tact_keys_path.is_none());
         assert_eq!(loaded.listfile_path, prefs.listfile_path);

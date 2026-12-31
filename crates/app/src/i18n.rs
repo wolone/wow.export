@@ -35,6 +35,21 @@ impl Language {
             return english;
         }
         match english {
+            "Settings" => "设置",
+            "Export Directory" => "导出目录",
+            "Batch exports use the configured directory; single-file dialogs start there." => {
+                "批量导出使用已配置目录；单文件导出对话框默认打开该目录。"
+            }
+            "Use default directory" => "使用默认目录",
+            "Texture export format" => "纹理导出格式",
+            "Model export format" => "模型导出格式",
+            "Export safety" => "导出安全",
+            "Overwrite and destructive SQL options reset to off at startup." => {
+                "覆盖文件及删除重建表 SQL 选项在启动时均默认关闭。"
+            }
+            "☑ Overwrite files" => "☑ 覆盖文件",
+            "☐ Overwrite files" => "☐ 覆盖文件",
+            "Export path is not a directory" => "导出路径不是目录",
             "Help" => "帮助",
             "View Recent Changes" => "查看最近更新",
             "Changelog" => "更新日志",

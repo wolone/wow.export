@@ -8,6 +8,7 @@ use gpui::{
 pub(super) enum SupportPage {
     Help,
     Changes,
+    Settings,
 }
 
 const ARTICLES: [&str; 11] = [
@@ -90,6 +91,7 @@ impl SourceView {
         div().flex().gap_1().children(
             [
                 (SupportPage::Help, "Help"),
+                (SupportPage::Settings, "Settings"),
                 (SupportPage::Changes, "View Recent Changes"),
             ]
             .into_iter()
@@ -149,11 +151,13 @@ impl SourceView {
                 }
             }
             SupportPage::Changes => CHANGELOG,
+            SupportPage::Settings => "",
         };
         let (part, pages) = text_page(body, self.support_scroll_page);
         let title_text = match page {
             SupportPage::Help => "Help",
             SupportPage::Changes => "Changelog",
+            SupportPage::Settings => "Settings",
         };
         let show_quick = self.help_query.trim().is_empty()
             || "rust quick start 快速开始"

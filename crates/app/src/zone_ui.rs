@@ -295,11 +295,7 @@ impl SourceView {
         let overwrite = self.overwrite;
         let suggested = format!("zone_{}_phase_{}.png", preview.area, preview.phase);
         let receiver = path.is_none().then(|| {
-            let dir = std::env::var_os("USERPROFILE")
-                .map(PathBuf::from)
-                .map(|p| p.join("Documents"))
-                .filter(|p| p.is_dir())
-                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            let dir = self.prefs.export_directory();
             cx.prompt_for_new_path(&dir, Some(&suggested))
         });
         let token = Arc::new(AtomicBool::new(false));
@@ -402,6 +398,7 @@ impl SourceView {
         let locale = self.locale;
         let webp = self.zone_batch_webp;
         let overwrite = self.overwrite;
+        let dir = dir.or_else(|| self.prefs.configured_export_directory());
         let receiver = dir.is_none().then(|| {
             cx.prompt_for_paths(PathPromptOptions {
                 files: false,

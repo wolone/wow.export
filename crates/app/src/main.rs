@@ -20,6 +20,7 @@ mod model_ui;
 mod pose;
 mod preferences;
 mod schema_source;
+mod settings_ui;
 mod sources;
 mod support_ui;
 mod tact_source;
@@ -194,6 +195,8 @@ impl SourceView {
         window.focus(&focus, cx);
         let prefs = preferences::Preferences::load(!smoke);
         let schema_dir = prefs.schema_dir.clone();
+        let (locale, texture_format, model_format) =
+            (prefs.locale, prefs.texture_format, prefs.model_format);
         Self {
             focus,
             prefs,
@@ -220,7 +223,7 @@ impl SourceView {
             remote_region: "us",
             remote_summary: None,
             tact_keys: None,
-            locale: 2,
+            locale,
             resource_ids: Arc::new(Vec::new()),
             category: None,
             category_ids: None,
@@ -243,9 +246,9 @@ impl SourceView {
             search_query: String::new(),
             data_query: String::new(),
             data_sql_ddl: false,
-            texture_export_format: ExportFormat::Png,
+            texture_export_format: texture_format,
             texture_menu_open: false,
-            model_export_format: Some(ModelFormat::Obj),
+            model_export_format: model_format,
             model_menu_open: false,
             filtered_ids: None,
             page: 0,
@@ -657,6 +660,9 @@ impl SourceView {
             return;
         }
         let Some(build) = self.active_build.clone() else {
+            self.locale = locale;
+            self.prefs.remember_locale(locale);
+            cx.notify();
             return;
         };
         self.loading = true;
@@ -671,6 +677,7 @@ impl SourceView {
                 match ids {
                     Ok(ids) => {
                         view.locale = locale;
+                        view.prefs.remember_locale(locale);
                         view.resource_ids = Arc::new(ids);
                         view.reset_category();
                         view.clear_filter();
@@ -1378,6 +1385,7 @@ impl SourceView {
         let overwrite = self.overwrite;
         let token = Arc::new(AtomicBool::new(false));
         self.cancel_token = Some(token.clone());
+        let directory = directory.or_else(|| self.prefs.configured_export_directory());
         let receiver = directory.is_none().then(|| {
             cx.prompt_for_paths(PathPromptOptions {
                 files: false,
@@ -1631,11 +1639,7 @@ impl SourceView {
             overwrite: self.overwrite,
         };
         let receiver = path.is_none().then(|| {
-            let directory = std::env::var_os("USERPROFILE")
-                .map(PathBuf::from)
-                .map(|home| home.join("Documents"))
-                .filter(|path| path.is_dir())
-                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            let directory = self.prefs.export_directory();
             cx.prompt_for_new_path(&directory, Some(&suggested))
         });
         self.loading = true;
@@ -1727,6 +1731,7 @@ impl SourceView {
             mask: 15,
             overwrite: self.overwrite,
         };
+        let directory = directory.or_else(|| self.prefs.configured_export_directory());
         let receiver = directory.is_none().then(|| {
             cx.prompt_for_paths(PathPromptOptions {
                 files: false,
@@ -3173,9 +3178,15 @@ impl Render for SourceView {
                     .flex()
                     .flex_col()
                     .p_3()
-                    .when_some(self.support_page, |panel, page| {
-                        panel.child(self.support_panel(page, window, cx))
-                    })
+                    .when_some(
+                        self.support_page
+                            .filter(|p| *p != support_ui::SupportPage::Settings),
+                        |panel, page| panel.child(self.support_panel(page, window, cx)),
+                    )
+                    .when(
+                        self.support_page == Some(support_ui::SupportPage::Settings),
+                        |panel| panel.child(self.settings_panel(cx)),
+                    )
                     .when(
                         self.support_page.is_none() && self.active_build.is_none(),
                         |panel| panel.child(self.original_source_panel(cx)),
@@ -3283,11 +3294,12 @@ fn verify_source(
                     language_step += 1;
                     return false;
                 }
-                if verify_build && support_step<3 {
+                if verify_build && support_step<4 {
                     match support_step {
                         0=>{view.open_support(support_ui::SupportPage::Help,_cx);assert!(view.support_page.is_some());view.help_query="KB007".into();view.help_selected=7;_cx.notify();},
                         1=>{assert_eq!(support_ui::matching_articles(&view.help_query),[7]);view.open_support(support_ui::SupportPage::Changes,_cx);},
-                        _=>{view.close_support(_cx);assert!(view.support_page.is_none());assert!(view.installation.is_some());println!("SUPPORT SMOKE PASS: original KB search, native quick start, changelog and return without source reset");}
+                        2=>{view.open_support(support_ui::SupportPage::Settings,_cx);view.select_locale(0x40,_cx);assert_eq!(view.prefs.locale,0x40);assert_eq!(view.locale,0x40);},
+                        _=>{assert_eq!(view.support_page,Some(support_ui::SupportPage::Settings));assert!(!view.overwrite&&!view.data_sql_ddl);view.select_locale(2,_cx);view.close_support(_cx);assert!(view.support_page.is_none());assert!(view.installation.is_some());println!("SUPPORT SMOKE PASS: original KB search, changelog, settings game locale and return without source reset");}
                     }
                     support_step+=1;return false;
                 }
@@ -3332,8 +3344,8 @@ fn verify_source(
                                 0=>view.load_zones(_cx),
                                 1=>{assert_eq!(view.zone_catalog.as_ref().unwrap().len(),2);view.toggle_zone_selection(100,_cx);view.toggle_zone_selection(101,_cx);assert_eq!(view.zone_selected.len(),2);view.search_query="100".into();view.apply_filter(_cx);assert_eq!(view.filtered_zones().len(),1);assert_eq!(view.zone_selected.len(),2);view.select_zone(100,Some(7),_cx);},
                                 2=>{assert_eq!(view.zone_selected.get(&100),Some(&7));assert_eq!(view.zone_selected.get(&101),Some(&0));view.set_zone_options(wow_export_core::zone::Options{base:false,overlays:false},_cx);},
-                                3=>{assert!(view.zone_preview.as_ref().unwrap().source.pixels().all(|p|p.0==[0,0,0,0]));let dir=path.join("png");std::fs::create_dir(&dir).unwrap();view.zone_batch_webp=false;view.export_selected_zones(Some(dir),_cx);},
-                                4=>{let a=image::open(path.join("png/Zone_100_Valley_Test_Phase7.png")).unwrap().into_rgba8();let b=image::open(path.join("png/Zone_101_Harbor_Coast.png")).unwrap().into_rgba8();assert_eq!(a.get_pixel(0,0).0,[4,137,114,254]);assert_eq!(a.get_pixel(1,0).0,[230,20,10,255]);assert_eq!(b.get_pixel(0,0).0,[230,20,10,255]);assert_eq!(b.get_pixel(1,0).0,[4,137,114,254]);let dir=path.join("webp");std::fs::create_dir(&dir).unwrap();view.zone_batch_webp=true;view.export_selected_zones(Some(dir),_cx);},
+                                3=>{assert!(view.zone_preview.as_ref().unwrap().source.pixels().all(|p|p.0==[0,0,0,0]));let dir=path.join("png");std::fs::create_dir(&dir).unwrap();view.prefs.remember_export_directory(&dir).unwrap();view.zone_batch_webp=false;view.export_selected_zones(None,_cx);},
+                                4=>{let a=image::open(path.join("png/Zone_100_Valley_Test_Phase7.png")).unwrap().into_rgba8();let b=image::open(path.join("png/Zone_101_Harbor_Coast.png")).unwrap().into_rgba8();assert_eq!(a.get_pixel(0,0).0,[4,137,114,254]);assert_eq!(a.get_pixel(1,0).0,[230,20,10,255]);assert_eq!(b.get_pixel(0,0).0,[230,20,10,255]);assert_eq!(b.get_pixel(1,0).0,[4,137,114,254]);view.prefs.reset_export_directory();let dir=path.join("webp");std::fs::create_dir(&dir).unwrap();view.zone_batch_webp=true;view.export_selected_zones(Some(dir),_cx);},
                                 5=>{for name in ["Zone_100_Valley_Test_Phase7","Zone_101_Harbor_Coast"]{let a=image::open(path.join(format!("png/{name}.png"))).unwrap().into_rgba8();let b=image::open(path.join(format!("webp/{name}.webp"))).unwrap().into_rgba8();assert_eq!(a,b);}view.zone_batch_webp=false;view.export_selected_zones(Some(path.join("png")),_cx);},
                                 _=>{assert!(view.export_status.as_ref().unwrap().render(view.prefs.language).contains("Failed 2"));assert_eq!(view.zone_selected.len(),2);println!("ZONE BATCH SMOKE PASS: multi-select, independent phases, filter retained, full art/overlay PNG/WebP and no overwrite");window.remove_window();return true;}
                             }

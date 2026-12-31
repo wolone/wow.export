@@ -21,7 +21,7 @@ pub enum ModelFormat {
 }
 
 impl ModelFormat {
-    fn extension(self) -> &'static str {
+    pub(super) fn extension(self) -> &'static str {
         match self {
             Self::Obj => "obj",
             Self::Gltf => "gltf",

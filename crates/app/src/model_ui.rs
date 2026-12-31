@@ -135,11 +135,7 @@ impl SourceView {
             |(kind, _)| format!("skin_type_{kind}.png"),
         );
         let receiver = path.is_none().then(|| {
-            let dir = std::env::var_os("USERPROFILE")
-                .map(PathBuf::from)
-                .map(|p| p.join("Documents"))
-                .filter(|p| p.is_dir())
-                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            let dir = self.prefs.export_directory();
             cx.prompt_for_new_path(&dir, Some(&suggested))
         });
         let token = Arc::new(AtomicBool::new(false));
@@ -519,7 +515,7 @@ impl SourceView {
                                                     .cursor_pointer()
                                                     .child(format_label(format))
                                                     .on_click(cx.listener(move |view, _, _, cx| {
-                                                        view.model_export_format = format;
+                                                        view.model_export_format = format;view.prefs.remember_model_format(format);
                                                         view.model_menu_open = false;
                                                         cx.notify();
                                                     }))

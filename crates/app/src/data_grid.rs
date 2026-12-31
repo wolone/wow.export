@@ -484,11 +484,7 @@ impl SourceView {
         F: FnOnce(&mut std::fs::File, &AtomicBool) -> io::Result<()> + Send + 'static,
     {
         let receiver = path.is_none().then(|| {
-            let directory = std::env::var_os("USERPROFILE")
-                .map(PathBuf::from)
-                .map(|home| home.join("Documents"))
-                .filter(|p| p.is_dir())
-                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            let directory = self.prefs.export_directory();
             cx.prompt_for_new_path(&directory, Some(&suggested))
         });
         let overwrite = self.overwrite;

@@ -5,7 +5,7 @@
 | 优先级 | 原版入口/模块 | 已实现并有合成验收 | 仍待迁移/验收 |
 | --- | --- | --- | --- |
 | P0 | CASC 初始化、Listfile、DBD | 本地/CDN、MPQ，Listfile、TACT、DBD/FDID manifest 自动读取/缓存与手动覆盖 | 实际公开在线元数据及用户的真实版本、异常与加密资源 |
-| P0 | 资源浏览 | 原版布局的源选择、图标导航、Raw、Install、Data/Text/Fonts/Textures/Models/Maps/目录工作区，帮助/变更日志，中英界面 | 完整设置与真实视觉对照；未知文件识别 |
+| P0 | 资源浏览 | 原版布局的源选择、图标导航、Raw、Install、Data/Text/Fonts/Textures/Models/Maps/目录工作区，帮助/变更日志/设置，中英界面 | 其余原版高级设置与真实视觉对照；未知文件识别 |
 | P0 | Characters/Creatures/ItemSets/Items/Decor | 真实目录关系、默认/条件身体模型、外部蒙皮集合、固定外观、皮肤合成、NPC/角色装备及原版槽位、套装成员、附着/复位和模型导出 | 真实复杂装备组合、未支持材质及视觉核对 |
 | P1 | Models M2/WMO | 静态纹理 CPU 预览、几何组、M2/SKEL/AFID 动画、WMO 附属组与布局 CSV、全局 WMO WDT、原版 WMO 小地图 | GPU 材质/透明混合、更多动画插值、真实 3D 交互性能和场景 |
 | P1 | Maps | WDT/ADT 分块 RAW、MPHD 附件、OBJ0/1、LOD、嵌套 M2/WMO、洞/高度图/液体、遭遇标记、512 小地图与选区 PNG/JSON、Alpha Maps 分块及整图、CPU 1K/4K 和分块8K/16K | 原版完整 GPU 地形烘焙、完整超高分辨率真实性能、更多地图渲染与真实场景 |
@@ -16,7 +16,7 @@
 | P2 | Audio/Video/Fonts/Text | 资源签名、授权本地系统查看器、RAW；Text 分页复制、Fonts 实际字形及进程内预览 | 应用内音视频、VP9 AVI 解码、完整输入法和字体覆盖（不下载受保护音乐） |
 | P2 | 发行 | Windows 本地便携 ZIP、CI、第三方依赖清单、双语持久偏好、自适应布局 | 最新候选打包验收、签名、更新机制、真实高清/窄窗视觉验收 |
 
-**后续优先级**：补齐可用设置入口，其次 Data 正则 和 Zones 批量导出；持续按 AGENTS.md/Ponytail 逐片测试并本地提交。CPU 渲染不是原版 WebGL 像素级替代；真实验收须使用用户合法提供的客户端与 Blender/UE，检查坐标、纹理、几何、动画、连续性与性能，不把游戏资产提交到仓库。
+**后续优先级**：Data 正则 和 Zones 批量导出；持续按 AGENTS.md/Ponytail 逐片测试并本地提交。CPU 渲染不是原版 WebGL 像素级替代；真实验收须使用用户合法提供的客户端与 Blender/UE，检查坐标、纹理、几何、动画、连续性与性能，不把游戏资产提交到仓库。
 ### 自动 DBD（目录与角色/NPC）
 
 - 目录、角色自定义和 NPC 装备使用与游戏版本或 DB2 layout 匹配的 WoWDBDefs。先读取用户选择的目录（或安装目录 definitions），再读取独立缓存，缺失时后台请求原版项目配置的公开元数据源；最大 4 MiB，安全表名、取消请求、验证后原子写入缓存。
@@ -134,3 +134,5 @@
 - Data 可选建表 SQL：默认始终仅 INSERT；明确选择包含 DROP/CREATE TABLE 后，仅生成所选/整表 SQL 文件，界面提醒执行会替换现有表，剪贴板仍仅 INSERT。按 DBD 类型处理有符号/无符号整数宽度、浮点和 TEXT 数组/字符串，标记 ID 主键，安全引用标识符；不执行数据库语句。110 项 Rust 测试、Clippy、65 记录 GPUI 选中及整表 DDL 与默认 INSERT 导出验收通过。
 
 - Zones 批量：跨筛选/分页保留区域选择及每区相位，原版 Zone_地图ID_名称_内部名_Phase 命名、安全路径组件；顺序有界渲染完整底图及叠加层，独立于预览开关，PNG/无损 WebP 文件原子写入；支持取消、失败继续、默认不覆盖及统计。111 项 Rust 测试、Clippy，两真实合成区域不同相位/透明叠加 PNG/WebP 逐像素、重名不覆盖与现有单区图层 GPUI 验收通过。
+
+- Settings：顶部恢复独立设置入口，默认导出目录（选中本地目录时批量直达、单文件对话框默认打开），独立界面和游戏语言、PNG/WebP/RAW 与 OBJ/glTF/GLB/STL/RAW 格式持久化，现有各资源菜单同步保存。覆盖文件、DROP/CREATE SQL 仍每次启动默认关闭，显式启用；无网络、密钥或游戏文件写入。111 项 Rust 测试（含本地设置回读）、Clippy、GPUI 设置与两个区域配置目录实际导出、Data 默认/显式 SQL 回归通过；原版其余高级设置与真实视觉仍待验收。

@@ -412,6 +412,7 @@ impl SourceView {
         let list = self.listfile.clone();
         let locale = self.locale;
         let overwrite = self.overwrite;
+        let dir = dir.or_else(|| self.prefs.configured_export_directory());
         let receiver = dir.is_none().then(|| {
             cx.prompt_for_paths(PathPromptOptions {
                 files: false,

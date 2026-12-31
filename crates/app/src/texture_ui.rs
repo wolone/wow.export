@@ -269,6 +269,7 @@ impl SourceView {
                                     .child(self.t(texture_format(format)))
                                     .on_click(cx.listener(move |view, _, _, cx| {
                                         view.texture_export_format = format;
+                                        view.prefs.remember_texture_format(format);
                                         view.texture_menu_open = false;
                                         cx.notify();
                                     }))

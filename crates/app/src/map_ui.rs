@@ -310,6 +310,7 @@ impl SourceView {
         let overwrite = self.overwrite;
         let token = Arc::new(AtomicBool::new(false));
         self.cancel_token = Some(token.clone());
+        let directory = directory.or_else(|| self.prefs.configured_export_directory());
         let receiver = directory.is_none().then(|| {
             cx.prompt_for_paths(PathPromptOptions {
                 files: false,
