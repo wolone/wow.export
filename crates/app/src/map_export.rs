@@ -455,6 +455,7 @@ pub struct MapSource<'a> {
     pub include_holes: bool,
     pub include_liquid: bool,
     pub include_collision: bool,
+    pub model_options: crate::model_export::ModelExportOptions,
     pub game_objects: &'a BTreeMap<(u8, u8), Vec<Placement>>,
     pub game_object_missing: usize,
 }
@@ -477,6 +478,7 @@ pub fn export_tiles(
         include_holes,
         include_liquid,
         include_collision,
+        model_options,
         game_objects,
         game_object_missing,
     } = source;
@@ -819,6 +821,7 @@ pub fn export_tiles(
                                     locale,
                                     overwrite,
                                     include_collision,
+                                    model_options,
                                     cancel,
                                 )?;
                                 missing += skipped + textures;
@@ -828,6 +831,7 @@ pub fn export_tiles(
                                     p.id,
                                     &mesh,
                                     ModelFormat::Obj,
+                                    model_options,
                                     overwrite,
                                     cancel,
                                     &mut read,
@@ -846,6 +850,7 @@ pub fn export_tiles(
                                 p.id,
                                 &mesh,
                                 ModelFormat::Obj,
+                                model_options,
                                 overwrite,
                                 cancel,
                                 &mut read,

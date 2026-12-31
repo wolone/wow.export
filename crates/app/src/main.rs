@@ -1395,6 +1395,7 @@ impl SourceView {
             .as_ref()
             .map_or(asset.global_wmo_id.unwrap_or(asset.id), |(id, _)| *id);
         let locale = self.locale;
+        let model_options = self.prefs.model_options;
         let collision_requested = self.model_export_collision
             && matches!(format, ModelFormat::Obj | ModelFormat::Stl)
             && (asset.bytes.starts_with(b"MD21") || asset.bytes.starts_with(b"MD20"));
@@ -1435,6 +1436,7 @@ impl SourceView {
                             id,
                             &mesh,
                             format,
+                            model_options,
                             overwrite,
                             &token,
                             |id| if let Some(texture)=generated.get(&id) {Ok((*texture.bytes).clone())} else {build.read_file(id, locale, &token)},
@@ -1596,32 +1598,33 @@ impl SourceView {
                 ),
             )
             .when(show_export, |p| {
-                p.child(
-                    div().flex().flex_wrap().gap_1().children(
-                        [
-                            (ModelFormat::Obj, "OBJ/MTL"),
-                            (ModelFormat::Gltf, "glTF"),
-                            (ModelFormat::Glb, "GLB"),
-                            (ModelFormat::Stl, "STL"),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, (format, label))| {
-                            div()
-                                .id(("model-export", i))
-                                .role(Role::Button)
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .bg(rgb(0x22b549))
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.export_model(format, None, cx)
-                                }))
-                                .child(self.t(label))
-                        }),
-                    ),
-                )
+                p.child(self.model_export_option_controls(Some(ModelFormat::Glb), cx))
+                    .child(
+                        div().flex().flex_wrap().gap_1().children(
+                            [
+                                (ModelFormat::Obj, "OBJ/MTL"),
+                                (ModelFormat::Gltf, "glTF"),
+                                (ModelFormat::Glb, "GLB"),
+                                (ModelFormat::Stl, "STL"),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, (format, label))| {
+                                div()
+                                    .id(("model-export", i))
+                                    .role(Role::Button)
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(rgb(0x22b549))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.export_model(format, None, cx)
+                                    }))
+                                    .child(self.t(label))
+                            }),
+                        ),
+                    )
             })
     }
 
@@ -3672,14 +3675,25 @@ fn verify_source(
                             }
                             catalog_step+=1;
                             if catalog_step<=if minimap_fixture{4}else{3}{return false;}
-                        } else if view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-wmo-doodads") || p.ends_with("smoke-casc-wmo-doodads-collision")) {
+                        } else if view.installation.as_ref().is_some_and(|p|p.join("model-options.fixture").is_file()) {
+                            match catalog_step {
+                                0=>{view.inspect_variant(42,None,Vec::new(),None,None,_cx);}
+                                1=>{view.prefs.remember_model_options(model_export::ModelExportOptions{textures:false,alpha:true,animations:false});let out=path.join("geometry");std::fs::create_dir(&out).unwrap();view.export_model(ModelFormat::Glb,Some(out),_cx);}
+                                2=>{let bytes=std::fs::read(path.join("geometry/file_42.glb")).unwrap();let n=u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;let doc:serde_json::Value=serde_json::from_slice(&bytes[20..20+n]).unwrap();assert_eq!(doc["skins"].as_array().unwrap().len(),1);assert!(doc["animations"].as_array().is_none_or(|a|a.is_empty()));assert!(doc["images"].as_array().is_none_or(|a|a.is_empty()));assert!(!path.join("geometry/texture_44.png").exists());view.prefs.remember_model_options(model_export::ModelExportOptions{textures:true,alpha:false,animations:false});let out=path.join("opaque");std::fs::create_dir(&out).unwrap();view.export_model(ModelFormat::Obj,Some(out),_cx);}
+                                3=>{assert_eq!(image::open(path.join("opaque/texture_44.png")).unwrap().into_rgba8().as_raw(),&[230,20,10,255]);view.prefs.remember_model_options(model_export::ModelExportOptions::default());let out=path.join("alpha");std::fs::create_dir(&out).unwrap();view.export_model(ModelFormat::Obj,Some(out),_cx);}
+                                4=>{assert_eq!(image::open(path.join("alpha/texture_44.png")).unwrap().into_rgba8().as_raw(),&[230,20,10,128]);view.export_model(ModelFormat::Glb,Some(path.clone()),_cx);}
+                                _=>{let bytes=std::fs::read(path.join("file_42.glb")).unwrap();let n=u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;let doc:serde_json::Value=serde_json::from_slice(&bytes[20..20+n]).unwrap();assert_eq!(doc["animations"].as_array().unwrap().len(),2);assert_eq!(doc["images"].as_array().unwrap().len(),1);println!("MODEL EXPORT OPTIONS SMOKE PASS: texture/animation omission, opaque/alpha PNG, preserved skeleton and full GLB");}
+                            }
+                            catalog_step+=1;
+                            if catalog_step<=5{return false;}
+                        } else if view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-wmo-doodads") || p.ends_with("smoke-casc-wmo-doodads-collision") || p.ends_with("smoke-casc-wmo-options")) {
                             match catalog_step {
                                 0=>{view.inspect_variant(42,None,Vec::new(),None,None,_cx);}
                                 1=>{let asset=view.inspected.as_ref().unwrap();let wmo=asset.wmo_doodads.as_ref().unwrap();assert_eq!(wmo.data.sets.len(),2);assert!(wmo.selected.is_empty());assert_eq!(asset.model.as_ref().unwrap().mesh.vertices.len(),3);view.toggle_wmo_doodad_set(0,_cx);}
                                 2=>{let asset=view.inspected.as_ref().unwrap();let model=asset.model.as_ref().unwrap();assert_eq!(asset.wmo_doodads.as_ref().unwrap().selected,BTreeSet::from([0]));assert_eq!(model.mesh.vertices.len(),6);assert_eq!(model.mesh.vertices[3].position,[1.,3.,-2.]);assert!(model.mesh.primitives[1].name.starts_with("doodad_0_45_"));view.toggle_wmo_doodad_set(1,_cx);}
                                 3=>{let asset=view.inspected.as_ref().unwrap();let model=asset.model.as_ref().unwrap();assert_eq!(model.mesh.vertices.len(),9);assert_eq!(model.mesh.vertices[6].position,[4.,6.,-5.]);assert!(model.mesh.primitives[2].name.starts_with("doodad_1_45_"));view.export_model(ModelFormat::Glb,Some(path.clone()),_cx);}
-                                4=>{assert_eq!(&std::fs::read(path.join("file_42.glb")).unwrap()[..4],b"glTF");view.model_export_collision=view.installation.as_ref().is_some_and(|p|p.join("collision.fixture").is_file());view.export_wmo_scene(Some(path.clone()),_cx);}
-                                5=>{let csv=std::fs::read_to_string(path.join("file_42_ModelPlacementInformation.csv")).unwrap();let lines:Vec<_>=csv.lines().collect();assert_eq!(lines.len(),3);assert_eq!(lines[0],wow_export_core::model::doodads::DOODAD_HEADER);assert_eq!(lines[1],"models/file_45.obj;1;2;3;1;0;0;0;2;First;45");assert_eq!(lines[2],"models/file_45.obj;4;5;6;0.70710677;0;0;0.70710677;1;Second;45");for obj in ["file_42.obj","models/file_45.obj"]{assert_eq!(std::fs::read_to_string(path.join(obj)).unwrap().lines().filter(|line|line.starts_with("v ")).count(),3);}assert!(path.join("models/file_45.mtl").is_file());assert!(path.join("models/texture_44.png").is_file());assert_eq!(path.join("models/file_45.phys.obj").is_file(),view.model_export_collision);if view.model_export_collision{let phy=std::fs::read_to_string(path.join("models/file_45.phys.obj")).unwrap();assert_eq!(phy.lines().filter(|line|line.starts_with("f ")).count(),1);println!("WMO CHILD COLLISION SMOKE PASS");}view.model_export_collision=false;view.toggle_wmo_doodad_set(0,_cx);}
+                                4=>{assert_eq!(&std::fs::read(path.join("file_42.glb")).unwrap()[..4],b"glTF");view.model_export_collision=view.installation.as_ref().is_some_and(|p|p.join("collision.fixture").is_file());if view.installation.as_ref().is_some_and(|p|p.join("child-model-options.fixture").is_file()){view.prefs.remember_model_options(model_export::ModelExportOptions{textures:false,..Default::default()});}view.export_wmo_scene(Some(path.clone()),_cx);}
+                                5=>{let csv=std::fs::read_to_string(path.join("file_42_ModelPlacementInformation.csv")).unwrap();let lines:Vec<_>=csv.lines().collect();assert_eq!(lines.len(),3);assert_eq!(lines[0],wow_export_core::model::doodads::DOODAD_HEADER);assert_eq!(lines[1],"models/file_45.obj;1;2;3;1;0;0;0;2;First;45");assert_eq!(lines[2],"models/file_45.obj;4;5;6;0.70710677;0;0;0.70710677;1;Second;45");for obj in ["file_42.obj","models/file_45.obj"]{assert_eq!(std::fs::read_to_string(path.join(obj)).unwrap().lines().filter(|line|line.starts_with("v ")).count(),3);}assert!(path.join("models/file_45.mtl").is_file());assert_eq!(path.join("models/texture_44.png").is_file(),view.prefs.model_options.textures);if !view.prefs.model_options.textures{assert!(!path.join("texture_44.png").is_file());println!("WMO MODEL OPTIONS SMOKE PASS: visual geometry and CSV without textures");view.prefs.remember_model_options(model_export::ModelExportOptions::default());}assert_eq!(path.join("models/file_45.phys.obj").is_file(),view.model_export_collision);if view.model_export_collision{let phy=std::fs::read_to_string(path.join("models/file_45.phys.obj")).unwrap();assert_eq!(phy.lines().filter(|line|line.starts_with("f ")).count(),1);println!("WMO CHILD COLLISION SMOKE PASS");}view.model_export_collision=false;view.toggle_wmo_doodad_set(0,_cx);}
                                 6=>{let asset=view.inspected.as_ref().unwrap();let model=asset.model.as_ref().unwrap();assert_eq!(model.mesh.vertices.len(),6);assert_eq!(model.mesh.vertices[3].position,[4.,6.,-5.]);view.toggle_wmo_doodad_set(1,_cx);}
                                 _=>{let asset=view.inspected.as_ref().unwrap();assert!(asset.wmo_doodads.as_ref().unwrap().selected.is_empty());assert_eq!(asset.model.as_ref().unwrap().mesh.vertices.len(),3);println!("WMO DOODAD SMOKE PASS: actual MODS/MODD/MODI, independent selections, repeated model instances, transform, GLB, separate root/child OBJ, native placement CSV and reset");}
                             }
@@ -4048,7 +4062,7 @@ fn verify_source(
                                 assert!(asset.model.is_some());
                                 view.change_model(45,1.25,_cx);
                             }
-                            3 => {view.model_export_collision=view.installation.as_ref().is_some_and(|p|p.join("collision.fixture").is_file());view.export_map(MapExport::Scene,Some(path.clone()),_cx);},
+                            3 => {view.model_export_collision=view.installation.as_ref().is_some_and(|p|p.join("collision.fixture").is_file());if view.installation.as_ref().is_some_and(|p|p.join("child-model-options.fixture").is_file()){view.prefs.remember_model_options(model_export::ModelExportOptions{textures:false,..Default::default()});}view.export_map(MapExport::Scene,Some(path.clone()),_cx);},
                             4 => {
                                 let dir=path.join("adt_2_3");
                                 assert!(dir.join("adt_2_3.obj").is_file());
@@ -4065,11 +4079,11 @@ fn verify_source(
                                     for (set,count) in [(0,2),(1,3)]{
                                         let base=dir.join(format!("models/wmo_50_sets_{set}"));
                                         assert!(base.join("file_50.obj").is_file());
-                                        assert!(base.join("models/file_48.obj").is_file());assert_eq!(base.join("models/file_48.phys.obj").is_file(),view.model_export_collision);
+                                        assert!(base.join("models/file_48.obj").is_file());assert_eq!(base.join("models/file_48.phys.obj").is_file(),view.model_export_collision);assert_eq!(base.join("models/texture_46.png").is_file(),view.prefs.model_options.textures);
                                         let child_csv=std::fs::read_to_string(base.join("file_50_ModelPlacementInformation.csv")).unwrap();
                                         assert_eq!(child_csv.lines().count(),count);
                                     }
-                                    if view.model_export_collision {assert!(dir.join("models/file_48.phys.obj").is_file());println!("NESTED WMO CHILD COLLISION SMOKE PASS");}view.model_export_collision=false;println!("ADT WMO SCENE SMOKE PASS: named M2/WMO, original set names, distinct nested child layouts and default set");
+                                    if view.model_export_collision {assert!(dir.join("models/file_48.phys.obj").is_file());println!("NESTED WMO CHILD COLLISION SMOKE PASS");}view.model_export_collision=false;if !view.prefs.model_options.textures{assert!(!dir.join("models/texture_46.png").is_file());println!("ADT CHILD MODEL OPTIONS SMOKE PASS: nested model textures omitted, terrain atlas retained");view.prefs.remember_model_options(model_export::ModelExportOptions::default());}println!("ADT WMO SCENE SMOKE PASS: named M2/WMO, original set names, distinct nested child layouts and default set");
                                 }
                                 let atlas=image::open(dir.join("tex_adt_2_3.png")).unwrap().to_rgba8();
                                 assert_eq!(atlas.dimensions(),(1024,1024));

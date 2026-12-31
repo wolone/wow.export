@@ -297,6 +297,7 @@ impl SourceView {
         }
         let list = self.listfile.clone();
         let options = self.prefs.terrain;
+        let model_options = self.prefs.model_options;
         let (include_m2, include_wmo) = (self.map_include_m2, self.map_include_wmo);
         let (include_holes, include_liquid, include_collision) = (
             self.map_include_holes,
@@ -423,6 +424,7 @@ impl SourceView {
                                     include_holes,
                                     include_liquid,
                                     include_collision,
+                                    model_options,
                                     game_objects: &game_objects,
                                     game_object_missing,
                                 },

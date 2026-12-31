@@ -31,6 +31,21 @@ impl ModelFormat {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModelExportOptions {
+    pub textures: bool,
+    pub alpha: bool,
+    pub animations: bool,
+}
+impl Default for ModelExportOptions {
+    fn default() -> Self {
+        Self {
+            textures: true,
+            alpha: true,
+            animations: true,
+        }
+    }
+}
 pub struct ModelReport {
     pub path: PathBuf,
     pub missing_textures: usize,
@@ -75,11 +90,13 @@ pub fn export_optional_collision(
     }
     Ok(())
 }
+#[allow(clippy::too_many_arguments)]
 pub fn export_model(
     directory: &Path,
     id: u32,
     mesh: &Mesh,
     format: ModelFormat,
+    options: ModelExportOptions,
     overwrite: bool,
     cancel: &AtomicBool,
     mut read: impl FnMut(u32) -> io::Result<Vec<u8>>,
@@ -94,7 +111,7 @@ pub fn export_model(
     }
     let mut textures = BTreeMap::new();
     let mut missing_textures = 0;
-    if format != ModelFormat::Stl {
+    if options.textures && format != ModelFormat::Stl {
         let ids: BTreeSet<_> = mesh
             .primitives
             .iter()
@@ -116,7 +133,7 @@ pub fn export_model(
                 continue;
             }
             let result = read(id).and_then(|bytes| {
-                let image = Blp::parse(&bytes)?.decode(0, 15)?;
+                let image = Blp::parse(&bytes)?.decode(0, if options.alpha { 15 } else { 7 })?;
                 let mut png = Vec::new();
                 write_png(&image, &mut png).map_err(io::Error::other)?;
                 Ok(png)
@@ -143,7 +160,12 @@ pub fn export_model(
     let mut missing_animation_tracks = 0;
     let rig = if matches!(format, ModelFormat::Gltf | ModelFormat::Glb) {
         let mut rig = mesh.rig.clone();
-        missing_animation_tracks = rig.unsupported_tracks + rig.resolve_external(&mut read);
+        if options.animations {
+            missing_animation_tracks = rig.unsupported_tracks + rig.resolve_external(&mut read);
+        } else {
+            // Keep the bind skeleton and weights; intentionally omit animation clips.
+            rig.clips.clear();
+        }
         if cancel.load(Ordering::Relaxed) {
             return Err(io::Error::new(
                 io::ErrorKind::Interrupted,

@@ -496,7 +496,11 @@ impl SourceView {
                                 )
                             })
                             .when(mode == MapExport::Scene, |p| {
-                                p.child(
+                                p.child(self.model_export_option_controls(
+                                    Some(crate::model_export::ModelFormat::Obj),
+                                    cx,
+                                ))
+                                .child(
                                     div()
                                         .flex()
                                         .flex_wrap()

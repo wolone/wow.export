@@ -52,6 +52,9 @@ impl Language {
             }
             "Texture export format" => "纹理导出格式",
             "Model export format" => "模型导出格式",
+            "Export model textures" => "导出模型纹理",
+            "Export texture alpha" => "导出纹理 Alpha",
+            "Export animations" => "导出动画",
             "Export safety" => "导出安全",
             "Overwrite and destructive SQL options reset to off at startup." => {
                 "覆盖文件及删除重建表 SQL 选项在启动时均默认关闭。"

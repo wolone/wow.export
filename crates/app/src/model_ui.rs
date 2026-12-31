@@ -276,6 +276,61 @@ impl SourceView {
                     }),
             )
     }
+    pub(super) fn model_export_option_controls(
+        &self,
+        format: Option<ModelFormat>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let options = self.prefs.model_options;
+        div().flex().flex_wrap().gap_1().children(
+            [
+                (
+                    "Export model textures",
+                    options.textures,
+                    format.is_some_and(|f| f != ModelFormat::Stl),
+                ),
+                (
+                    "Export texture alpha",
+                    options.alpha,
+                    options.textures && format.is_some_and(|f| f != ModelFormat::Stl),
+                ),
+                (
+                    "Export animations",
+                    options.animations,
+                    matches!(format, Some(ModelFormat::Gltf | ModelFormat::Glb)),
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            .filter(|(_, (_, _, visible))| *visible)
+            .map(|(index, (label, active, _))| {
+                div()
+                    .id(("model-option", index))
+                    .role(Role::Button)
+                    .cursor_pointer()
+                    .px_2()
+                    .py_1()
+                    .bg(rgb(if active { 0x22b549 } else { 0x3c4147 }))
+                    .child(format!(
+                        "{} {}",
+                        if active { "[x]" } else { "[ ]" },
+                        self.t(label)
+                    ))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if !view.loading {
+                            let mut options = view.prefs.model_options;
+                            match index {
+                                0 => options.textures = !options.textures,
+                                1 => options.alpha = !options.alpha,
+                                _ => options.animations = !options.animations,
+                            }
+                            view.prefs.remember_model_options(options);
+                            cx.notify();
+                        }
+                    }))
+            }),
+        )
+    }
     pub(super) fn model_panel(
         &self,
         asset: &Asset,
@@ -487,6 +542,7 @@ impl SourceView {
                                         }),
                                     )),
                             )
+                            .child(self.model_export_option_controls(selected_format,cx))
                              .when((asset.bytes.starts_with(b"MD21")||asset.bytes.starts_with(b"MD20"))&&matches!(selected_format,Some(ModelFormat::Obj|ModelFormat::Stl)),|p|p.child(
                                 button("model-export-collision",if self.model_export_collision{"☑ Export collision OBJ"}else{"☐ Export collision OBJ"},self.model_export_collision)
                                     .on_click(cx.listener(|view,_,_,cx|{if !view.loading{view.model_export_collision = !view.model_export_collision;cx.notify();}}))
