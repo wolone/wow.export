@@ -42,3 +42,10 @@ The extracted archive includes a dependency inventory and 393 packages' availabl
 - Executable: 23,933,952 bytes; SHA-256 cf1410f7f53fa6913459bf0d7430003cf99da5e102100b3fe45b56ffb992b252
 - 111 passing workspace tests (one live network test ignored); verified extraction and 17 actual synthetic GPUI scenarios: source, BLP1 JPEG, atlas, AFID animation, M2/WMO, conditional character, Data cross-page/DDL, NPC equipment skin, WDC2 map, 8K/16K split, split/combined alpha maps, Zones batch, install, MPQ, encrypted CASC, font and text. Blender 0.3.19 ZIP verified.
 - 393 dependency license folders; 14 package root license texts absent, review before public redistribution. No signing, publishing, installation, real client or Blender/UE rendering validation.
+
+## Refreshed 2026-12-31 candidate
+
+- Package: target/dist/wow-export-rust-0.1.0-win-x64-3d67a2de.zip (10,798,924 bytes), commit 3d67a2de
+- ZIP SHA-256: ac4af5ba0afd26221f4cbae305b1ebcb5b7a702ce94ff911ce2458f7b2c406a6
+- Executable 24,038,400 bytes; SHA-256 3f3d78a05b2a950d24e543181282afdfce348d3c1edcc09f7a3ed0c0a28f9b5e
+- 115 passing Rust workspace tests, one live network test ignored; extracted archive EXE and Blender 0.3.19 ZIP verified. Seven current regression scenarios passed: Data column/regex/DDL and cross-page, model navigation/export, modern M2 PHY OBJ, actual synthetic DB2 GameObjects/two tiles, terrain hole/liquid/child collision options, nested WMO, and Zones batch. Prior candidate's broader 17-scenario suite was verified at a753291a. No public distribution, signing, real-client or Blender/UE validation.
