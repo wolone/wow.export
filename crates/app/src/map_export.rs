@@ -452,6 +452,9 @@ pub struct MapSource<'a> {
     pub map_name: Option<&'a str>,
     pub include_m2: bool,
     pub include_wmo: bool,
+    pub include_holes: bool,
+    pub include_liquid: bool,
+    pub include_collision: bool,
     pub game_objects: &'a BTreeMap<(u8, u8), Vec<Placement>>,
     pub game_object_missing: usize,
 }
@@ -471,6 +474,9 @@ pub fn export_tiles(
         map_name,
         include_m2,
         include_wmo,
+        include_holes,
+        include_liquid,
+        include_collision,
         game_objects,
         game_object_missing,
     } = source;
@@ -541,7 +547,7 @@ pub fn export_tiles(
         }
         let folder = directory.join(&stem);
         std::fs::create_dir_all(&folder)?;
-        let mut mesh = terrain.mesh(true)?;
+        let mut mesh = terrain.mesh(include_holes)?;
         let mut atlas = false;
         let mut split_chunks = BTreeSet::new();
         let combined_alpha = options.texture == TextureQuality::CombinedAlphaMaps;
@@ -704,7 +710,7 @@ pub fn export_tiles(
             }
             Ok(())
         })?;
-        if let Some(liquid) = liquids(&bytes, &terrain)? {
+        if include_liquid && let Some(liquid) = liquids(&bytes, &terrain)? {
             write_atomic(
                 &folder.join(format!(
                     "liquid_{}.json",
@@ -836,6 +842,24 @@ pub fn export_tiles(
                                 &mut read,
                             )?
                             .missing_textures;
+                            if include_collision {
+                                let collision = read(p.id).and_then(|bytes| {
+                                    wow_export_core::model::m2_collision_mesh(&bytes)
+                                });
+                                match collision {
+                                    Ok(Some(collision)) => {
+                                        if crate::model_export::export_collision(
+                                            &models, p.id, &collision, overwrite, cancel,
+                                        )
+                                        .is_err()
+                                        {
+                                            missing += 1;
+                                        }
+                                    }
+                                    Ok(None) => {}
+                                    Err(_) => missing += 1,
+                                }
+                            }
                             Ok((format!("models/file_{}.obj", p.id), String::new()))
                         }
                     })();

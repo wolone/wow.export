@@ -221,6 +221,9 @@ impl Language {
             "Export WMO Minimap" => "导出 WMO 小地图",
             "Include ADT M2" => "包含 ADT M2",
             "Include ADT WMO" => "包含 ADT WMO",
+            "Include terrain holes" => "保留地形穴洞",
+            "Include liquid JSON" => "包含液体 JSON",
+            "Export child M2 collision OBJ" => "导出子 M2 碰撞 OBJ",
             "Include GameObjects" => "包含数据库场景物件",
             "Game objects require a resolved Map DB2 ID and Listfile" => {
                 "数据库场景物件需要已解析的 Map DB2 ID 和 Listfile"

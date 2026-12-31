@@ -425,6 +425,12 @@ impl SourceView {
                                             ("Include ADT M2", self.map_include_m2),
                                             ("Include ADT WMO", self.map_include_wmo),
                                             ("Include GameObjects", self.map_include_game_objects),
+                                            ("Include terrain holes", self.map_include_holes),
+                                            ("Include liquid JSON", self.map_include_liquid),
+                                            (
+                                                "Export child M2 collision OBJ",
+                                                self.model_export_collision,
+                                            ),
                                         ]
                                         .into_iter()
                                         .enumerate()
@@ -457,9 +463,21 @@ impl SourceView {
                                                                     view.map_include_wmo =
                                                                         !view.map_include_wmo
                                                                 }
-                                                                _ => view
+                                                                2 => view
                                                                     .map_include_game_objects =
                                                                     !view.map_include_game_objects,
+                                                                3 => {
+                                                                    view.map_include_holes =
+                                                                        !view.map_include_holes
+                                                                }
+                                                                4 => {
+                                                                    view.map_include_liquid =
+                                                                        !view.map_include_liquid
+                                                                }
+                                                                _ => {
+                                                                    view.model_export_collision =
+                                                                        !view.model_export_collision
+                                                                }
                                                             }
                                                             cx.notify();
                                                         }

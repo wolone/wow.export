@@ -157,6 +157,8 @@ struct SourceView {
     map_include_m2: bool,
     map_include_wmo: bool,
     map_include_game_objects: bool,
+    map_include_holes: bool,
+    map_include_liquid: bool,
     group_page: usize,
     character_options: Vec<wow_export_core::customization::OptionGroup>,
     character_choices: std::collections::BTreeMap<usize, usize>,
@@ -275,6 +277,8 @@ impl SourceView {
             map_include_m2: true,
             map_include_wmo: true,
             map_include_game_objects: false,
+            map_include_holes: true,
+            map_include_liquid: true,
             group_page: 0,
             character_options: Vec::new(),
             character_choices: Default::default(),
@@ -3312,6 +3316,7 @@ fn verify_source(
         let mut minimap_step=0;
         let mut map_directory_step=0;
         let mut game_object_step=0;
+        let mut map_options_step=0;
         let mut mpq_step=0;
         let mut animation_step=0;
         let output = verify_texture.then(|| tempfile::tempdir().expect("smoke output directory"));
@@ -4010,6 +4015,14 @@ fn verify_source(
                                 println!("MAP GAME OBJECTS SMOKE PASS: actual DB2 OwnerID/DisplayID/Pos/Rot/Scale, two tile bounds, model OBJ and gobj quaternion CSV, ordinary ADT options");
                             }
                             game_object_step+=1;return false;
+                        }
+                        if view.installation.as_ref().is_some_and(|p|p.join("map-options.fixture").is_file())&&map_options_step<3 {
+                            match map_options_step {
+                                0=>{view.toggle_map_tile(43,_cx);view.model_export_collision=true;let output=path.join("scene-full");std::fs::create_dir(&output).unwrap();view.export_map(MapExport::Scene,Some(output),_cx);}
+                                1=>{let d=path.join("scene-full/adt_2_3");assert_eq!(std::fs::read_to_string(d.join("adt_2_3.obj")).unwrap().lines().filter(|line|line.starts_with("f ")).count(),65520);assert!(d.join("liquid_2_3.json").is_file());assert!(d.join("models/file_48.phys.obj").is_file());view.map_include_holes=false;view.map_include_liquid=false;view.model_export_collision=false;let output=path.join("scene-flat");std::fs::create_dir(&output).unwrap();view.export_map(MapExport::Scene,Some(output),_cx);}
+                                _=>{let d=path.join("scene-flat/adt_2_3");assert_eq!(std::fs::read_to_string(d.join("adt_2_3.obj")).unwrap().lines().filter(|line|line.starts_with("f ")).count(),65536);assert!(!d.join("liquid_2_3.json").exists());assert!(!d.join("models/file_48.phys.obj").exists());assert!(d.join("models/file_48.obj").is_file());view.map_include_holes=true;view.map_include_liquid=true;view.map_selected.clear();println!("MAP SCENE OPTIONS SMOKE PASS: real ADT hole, filled mesh, liquid sidecar toggle and optional child collision OBJ");}
+                            }
+                            map_options_step+=1;return false;
                         }
                         match map_step {
                             0 => {
