@@ -4,10 +4,10 @@
 
 1. Extract the portable ZIP into a writable directory.
 2. Start wow-export-app.exe from the extracted folder. No Node.js/NW.js/Bun installation is needed.
-3. Select a local WoW installation (modern CASC or older MPQ). Import a matching listfile for CASC names and local WoWDBDefs for typed DB2/catalog browsing.
-4. Use the resource inspector and export controls; existing files are not overwritten unless Overwrite is enabled.
+3. Select a local WoW installation (modern CASC or older MPQ) or a CDN build. Listfile, TACT and matching DBD definitions load automatically; use local overrides when necessary. Game resource language is independent of interface language.
+4. Use Settings to select a default export directory, interface/game language and output formats. Batch exports use that directory when configured; single-file exports still open a save dialog. Existing files are not overwritten unless Overwrite is explicitly enabled.
 
-This unsigned development build targets Windows x64 with a supported graphics driver and native GPUI windowing. It is not an installer, an automatically updated release, or a replacement for the existing shared JS release. It contains no game assets, listfiles, encryption keys, or database definitions. The original JavaScript program and Blender addon remain in the source repository.
+This unsigned development build targets Windows x64 with a supported graphics driver and native GPUI windowing. It is not an installer, an automatically updated release, or a replacement for the existing shared JS release. It contains no game assets, listfiles, encryption keys, or database definitions. The original JavaScript program remains in the source repository. The portable archive includes the installable Blender add-on ZIP.
 
 ## Build and package
 
@@ -19,7 +19,7 @@ Omit -Offline for a first build. The script builds the locked release, copies th
 
 ## Validation and known limits
 
-See roadmap.md for the current implementation and tested synthetic fixture scope. Real client version parity, Blender/UE imports, GPU material/shader parity, full character customization, older format variants, built-in media decoding and installer/updater compatibility remain unverified or incomplete. External distribution needs a review of third-party license notices and actual installation compatibility.
+See docs/parity-checklist.md in the source repository for the current implementation and tested synthetic fixture scope. Real client version parity, Blender/UE imports, GPU material/shader parity, full character customization, older format variants, built-in media decoding and installer/updater compatibility remain unverified or incomplete. External distribution needs a review of third-party license notices and actual installation compatibility.
 
 ## Verified development candidate
 
@@ -29,3 +29,7 @@ The extracted archive includes a dependency inventory and 393 packages' availabl
 ### Blender Add-on
 
 便携版包含 wow-export-blender-addon.zip。通过 Blender 的 Preferences / Add-ons / Install from Disk 选择 ZIP 并启用插件，更新后重启。Rust 原生导出支持嵌套 OBJ/MTL/布局 CSV 和原版液体 JSON。仓库内 addons/blender/tests 可在普通 Python 执行静态兼容验收；实际 Blender 渲染和导入仍需本地 Blender。
+
+## Current local candidate preparation
+
+截至 2026-12-31，Rust 版本已完成原版资源导航及双语设置、纹理/角色装备/动画/场景、地形 Alpha Maps 与 8K/16K 分块 CPU 烘焙、WDC2 稀疏 DB2、Data 跨页 CSV/SQL、Zones 和地图选区导出等实施。111 项离线 Rust 测试及 4 项 Blender Python 文件契约测试已通过；真实客户端、Blender/UE 渲染及像素级 GPU 等价尚未验收。便携包 Blender 插件为 0.3.19，实际 Blender 渲染需本机安装 Blender 后验证。由 BUILD.txt 确认精确提交、版本及文件校验值。
