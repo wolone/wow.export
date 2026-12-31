@@ -89,6 +89,10 @@ impl Language {
             "Show All" => "显示全部",
             "Minimaps {0}/{1} loaded | {2} unavailable" => "小地图已加载 {0}/{1} | 不可用 {2}",
             "Load more minimaps" => "加载更多小地图",
+            "Export Selected Map PNG" => "导出选区地图 PNG",
+            "Exported map PNG ({0} tiles) | Missing {1}" => {
+                "已导出地图 PNG（{0} 个地块） | 缺失 {1}"
+            }
             "Export Selected Minimap Tiles" => "导出选中小地图地块",
             "Select minimap export directory" => "选择小地图导出目录",
             "Exported {0} minimaps | Failed {1}" => "已导出 {0} 个小地图 | 失败 {1}",

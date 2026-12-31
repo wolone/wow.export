@@ -3726,9 +3726,19 @@ fn verify_source(
                         use wow_export_core::terrain::HeightFormat;
                         use map_export::{MapExport,MapTile};
                         let asset=view.inspected.as_ref().expect("map asset");
-                        if view.installation.as_ref().is_some_and(|p|p.join("minimap.fixture").is_file())&&minimap_step<2{
+                        if view.installation.as_ref().is_some_and(|p|p.join("minimap.fixture").is_file())&&minimap_step<3{
                             let (wdt,_)=asset.map.as_ref().unwrap();let preview=asset.minimap.as_ref().unwrap();assert_eq!((preview.loaded,preview.missing,preview.next),(2,0,2));assert_eq!(preview.tile_pixel(wdt.tiles[0]),[10,20,230,255]);assert_eq!(preview.tile_pixel(wdt.tiles[1]),[10,20,230,255]);
-                            if minimap_step==0{let ids=wdt.tiles.iter().map(|t|t.root_adt).collect::<Vec<_>>();for id in ids{view.toggle_map_tile(id,_cx);}view.export_minimap_tiles(Some(path.clone()),_cx);}else{for name in ["map03_02.png","map04_02.png"]{let image=image::open(path.join(name)).unwrap().to_rgba8();assert_eq!(image.dimensions(),(512,512));assert!(image.pixels().all(|p|p.0==[230,20,10,255]));}view.map_selected.clear();println!("MINIMAP SMOKE PASS: automatic MAID and original named path, original 512px selected PNG");}
+                            if minimap_step==0{let ids=wdt.tiles.iter().map(|t|t.root_adt).collect::<Vec<_>>();for id in ids{view.toggle_map_tile(id,_cx);}view.export_minimap_tiles(Some(path.clone()),_cx);}
+                            else if minimap_step==1{for name in ["map03_02.png","map04_02.png"]{let image=image::open(path.join(name)).unwrap().to_rgba8();assert_eq!(image.dimensions(),(512,512));assert!(image.pixels().all(|p|p.0==[230,20,10,255]));}view.export_stitched_minimap(Some(path.clone()),_cx);}
+                            else{
+                                let hash=format!("{:x}",md5::compute("194,258"));
+                                let stem=format!("SyntheticValley_{}",&hash[..8]);
+                                let image=image::open(path.join(format!("{stem}.png"))).unwrap().to_rgba8();
+                                assert_eq!(image.dimensions(),(1024,512));assert!(image.pixels().all(|p|p.0==[230,20,10,255]));
+                                let meta:serde_json::Value=serde_json::from_slice(&std::fs::read(path.join(format!("{stem}.json"))).unwrap()).unwrap();
+                                assert_eq!(meta["map_id"],100);assert_eq!(meta["map_name"],"Synthetic Valley");assert_eq!(meta["tiles"]["min_x"],3);assert_eq!(meta["tiles"]["min_y"],2);assert_eq!(meta["image"]["width"],1024);assert!((meta["corners"]["top_left"]["world_x"].as_f64().unwrap()-16000.).abs()<0.001);
+                                view.map_selected.clear();println!("MINIMAP SMOKE PASS: automatic MAID and original named path, individual and stitched 512px tiles, original MD5 and world coordinates");
+                            }
                             minimap_step+=1;return false;
                         }
                         if view.installation.as_ref().is_some_and(|p|p.join("raw-map.fixture").is_file())&&raw_map_step<2{

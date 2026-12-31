@@ -566,6 +566,12 @@ impl SourceView {
                                         |view, _, _, cx| view.export_minimap_tiles(None, cx),
                                     )),
                                 )
+                                .child(
+                                    button("export-map-stitched", "Export Selected Map PNG", true)
+                                        .on_click(cx.listener(|view, _, _, cx| {
+                                            view.export_stitched_minimap(None, cx)
+                                        })),
+                                )
                             })
                             .when_some(
                                 asset.terrain.as_ref().and(asset.model.as_ref()),
