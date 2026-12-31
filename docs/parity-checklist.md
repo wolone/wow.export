@@ -1,6 +1,6 @@
 # Rust 与原版功能等价清单
 
-**2026-12-31 复核**：M0–M7 可运行候选已完成；下表以 rust 分支 d9fc4461 及后续实际验收为基准。110 项 Rust 离线测试、1 项需公开网络的测试忽略、4 项 Blender Python 静态测试；合成 GPUI 验收按功能执行。不是按代码行估算的迁移百分比，也不等同于真实客户端像素级验收。
+**2026-12-31 复核**：M0–M7 可运行候选已完成；下表以 rust 分支 d9fc4461 及后续实际验收为基准。111 项 Rust 离线测试、1 项需公开网络的测试忽略、4 项 Blender Python 静态测试；合成 GPUI 验收按功能执行。不是按代码行估算的迁移百分比，也不等同于真实客户端像素级验收。
 
 | 优先级 | 原版入口/模块 | 已实现并有合成验收 | 仍待迁移/验收 |
 | --- | --- | --- | --- |
@@ -9,7 +9,7 @@
 | P0 | Characters/Creatures/ItemSets/Items/Decor | 真实目录关系、默认/条件身体模型、外部蒙皮集合、固定外观、皮肤合成、NPC/角色装备及原版槽位、套装成员、附着/复位和模型导出 | 真实复杂装备组合、未支持材质及视觉核对 |
 | P1 | Models M2/WMO | 静态纹理 CPU 预览、几何组、M2/SKEL/AFID 动画、WMO 附属组与布局 CSV、全局 WMO WDT、原版 WMO 小地图 | GPU 材质/透明混合、更多动画插值、真实 3D 交互性能和场景 |
 | P1 | Maps | WDT/ADT 分块 RAW、MPHD 附件、OBJ0/1、LOD、嵌套 M2/WMO、洞/高度图/液体、遭遇标记、512 小地图与选区 PNG/JSON、Alpha Maps 分块及整图、CPU 1K/4K 和分块8K/16K | 原版完整 GPU 地形烘焙、完整超高分辨率真实性能、更多地图渲染与真实场景 |
-| P1 | Zones | Area/UiMap 目录、资料片、相位图层、底图/叠加层与原分辨率 PNG | 批量导出、真实客户端数据与视觉核对 |
+| P1 | Zones | Area/UiMap 目录、资料片、相位图层、底图/叠加层、独立相位多选及原分辨率 PNG/WebP 批量导出 |真实客户端数据与视觉核对 |
 | P1 | Data/DB2 | WDBC、WDC2–5 固定记录、WDC2/1SLC/WDC3–5 无压缩稀疏、DBD typed CSV、分页筛选与跨页选择 CSV/SQL、整表 SQL、显式可选 DDL | 更多稀疏压缩/加密与不一致记录计数；正则；真实表/版本 |
 | P1 | Textures/Legacy | BLP1 JPEG/调色板、BLP2 常用压缩与透明通道、mip 与 PNG/WebP/RAW、Atlas 裁切；旧 MPQ/M2/WMO、MDX/M3 基础 | 旧版复杂材质/动画/alpha WMO、BLP0 和更多异常压缩；真实资源 |
 | P1 | Blender | OBJ/GLB/glTF/STL、布局 CSV、液体、0.3.19 插件分块/整图 Alpha Maps、静态契约与可安装 ZIP | 实际 Blender 节点/渲染及 UE 导入；一键安装和完整材质支持 |
@@ -132,3 +132,5 @@
 - Data 跨页选择：按 DBC 原始记录序号、WDC 稳定记录 ID 保存选择，换页/筛选保留并高亮当前可见记录，显示总选择数与清除按钮。8192 行或 16 MiB 上限，CSV/SQL 导出涵盖所有已选记录而非仅当前页。109 项 Rust 测试、Clippy、真实合成 65 记录 GPUI HouseDecor 分页筛选、双页 CSV/SQL 文件及清空验收通过。
 
 - Data 可选建表 SQL：默认始终仅 INSERT；明确选择包含 DROP/CREATE TABLE 后，仅生成所选/整表 SQL 文件，界面提醒执行会替换现有表，剪贴板仍仅 INSERT。按 DBD 类型处理有符号/无符号整数宽度、浮点和 TEXT 数组/字符串，标记 ID 主键，安全引用标识符；不执行数据库语句。110 项 Rust 测试、Clippy、65 记录 GPUI 选中及整表 DDL 与默认 INSERT 导出验收通过。
+
+- Zones 批量：跨筛选/分页保留区域选择及每区相位，原版 Zone_地图ID_名称_内部名_Phase 命名、安全路径组件；顺序有界渲染完整底图及叠加层，独立于预览开关，PNG/无损 WebP 文件原子写入；支持取消、失败继续、默认不覆盖及统计。111 项 Rust 测试、Clippy，两真实合成区域不同相位/透明叠加 PNG/WebP 逐像素、重名不覆盖与现有单区图层 GPUI 验收通过。

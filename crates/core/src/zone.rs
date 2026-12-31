@@ -17,6 +17,8 @@ pub struct Zone {
     pub id: u32,
     pub ui_map: u32,
     pub label: String,
+    pub name: String,
+    pub internal_name: String,
     pub expansion: u32,
     pub phases: Vec<Phase>,
 }
@@ -92,6 +94,8 @@ pub fn load_catalog(
             id,
             ui_map,
             label: format!("[{id}] {name} ({area})"),
+            name: name.to_owned(),
+            internal_name: area.to_owned(),
             expansion,
             phases,
         });

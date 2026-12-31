@@ -88,6 +88,9 @@ impl Language {
             "☑ Include DROP/CREATE TABLE" => "☑ 包含 DROP/CREATE TABLE",
             "☐ Include DROP/CREATE TABLE" => "☐ 包含 DROP/CREATE TABLE",
             "Running this SQL replaces the existing table." => "执行此 SQL 会替换现有表。",
+            "Selected zones {0}" => "已选区域 {0}",
+            "Export selected zones" => "导出所选区域",
+            "Select zone export directory" => "选择区域导出目录",
             "Selected records {0}" => "已选记录 {0}",
             "Data selection limit reached (8192 rows or 16 MiB)" => {
                 "已达到记录选择上限（8192 行或 16 MiB）"

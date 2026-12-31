@@ -117,6 +117,8 @@ struct SourceView {
     map_expansion: Option<u32>,
     zone_catalog: Option<Arc<Vec<wow_export_core::zone::Zone>>>,
     zone_area: Option<u32>,
+    zone_selected: std::collections::BTreeMap<u32, u32>,
+    zone_batch_webp: bool,
     zone_phase: Option<u32>,
     zone_preview: Option<zone_ui::ZonePreview>,
     zone_expansion: Option<u32>,
@@ -227,6 +229,8 @@ impl SourceView {
             map_expansion: None,
             zone_catalog: None,
             zone_area: None,
+            zone_selected: Default::default(),
+            zone_batch_webp: false,
             zone_phase: None,
             zone_preview: None,
             zone_expansion: None,
@@ -3323,6 +3327,18 @@ fn verify_source(
                         }
                     }
                     if let Some(path)=zone_output.as_ref(){
+                        if view.installation.as_ref().is_some_and(|p|p.join("zone-batch.fixture").is_file()){
+                            match zone_step {
+                                0=>view.load_zones(_cx),
+                                1=>{assert_eq!(view.zone_catalog.as_ref().unwrap().len(),2);view.toggle_zone_selection(100,_cx);view.toggle_zone_selection(101,_cx);assert_eq!(view.zone_selected.len(),2);view.search_query="100".into();view.apply_filter(_cx);assert_eq!(view.filtered_zones().len(),1);assert_eq!(view.zone_selected.len(),2);view.select_zone(100,Some(7),_cx);},
+                                2=>{assert_eq!(view.zone_selected.get(&100),Some(&7));assert_eq!(view.zone_selected.get(&101),Some(&0));view.set_zone_options(wow_export_core::zone::Options{base:false,overlays:false},_cx);},
+                                3=>{assert!(view.zone_preview.as_ref().unwrap().source.pixels().all(|p|p.0==[0,0,0,0]));let dir=path.join("png");std::fs::create_dir(&dir).unwrap();view.zone_batch_webp=false;view.export_selected_zones(Some(dir),_cx);},
+                                4=>{let a=image::open(path.join("png/Zone_100_Valley_Test_Phase7.png")).unwrap().into_rgba8();let b=image::open(path.join("png/Zone_101_Harbor_Coast.png")).unwrap().into_rgba8();assert_eq!(a.get_pixel(0,0).0,[4,137,114,254]);assert_eq!(a.get_pixel(1,0).0,[230,20,10,255]);assert_eq!(b.get_pixel(0,0).0,[230,20,10,255]);assert_eq!(b.get_pixel(1,0).0,[4,137,114,254]);let dir=path.join("webp");std::fs::create_dir(&dir).unwrap();view.zone_batch_webp=true;view.export_selected_zones(Some(dir),_cx);},
+                                5=>{for name in ["Zone_100_Valley_Test_Phase7","Zone_101_Harbor_Coast"]{let a=image::open(path.join(format!("png/{name}.png"))).unwrap().into_rgba8();let b=image::open(path.join(format!("webp/{name}.webp"))).unwrap().into_rgba8();assert_eq!(a,b);}view.zone_batch_webp=false;view.export_selected_zones(Some(path.join("png")),_cx);},
+                                _=>{assert!(view.export_status.as_ref().unwrap().render(view.prefs.language).contains("Failed 2"));assert_eq!(view.zone_selected.len(),2);println!("ZONE BATCH SMOKE PASS: multi-select, independent phases, filter retained, full art/overlay PNG/WebP and no overwrite");window.remove_window();return true;}
+                            }
+                            zone_step+=1;return false;
+                        }
                         if zone_step==2 && zone_overlay_step<5 && view.installation.as_ref().is_some_and(|p|p.join("zone-overlay.fixture").is_file()){
                             let p=view.zone_preview.as_ref().unwrap();match zone_overlay_step{
                                 0=>{let mixed=p.source.get_pixel(1,0).0;assert_eq!(p.source.get_pixel(0,0).0,[230,20,10,255]);assert!(mixed[0]<=5&&(136..=139).contains(&mixed[1])&&(113..=116).contains(&mixed[2])&&mixed[3]>=254);view.export_zone_png(Some(path.join("overlays.png")),_cx);},

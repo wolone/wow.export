@@ -5,17 +5,21 @@ use crate::{
     sources::ActiveBuild,
 };
 use gpui::{
-    AppContext, Context, IntoElement, ObjectFit, RenderImage, Role, Window, div, img, prelude::*,
-    px, rgb,
+    AppContext, Context, IntoElement, ObjectFit, PathPromptOptions, RenderImage, Role, Window, div,
+    img, prelude::*, px, rgb,
 };
 use image::{Frame, RgbaImage};
 use std::{
-    path::PathBuf,
-    sync::{Arc, atomic::AtomicBool},
+    io,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use wow_export_core::{
-    blp::write_png,
-    zone::{self, Zone},
+    blp::{write_png, write_webp},
+    zone::{self, Phase, Zone},
 };
 
 pub(super) struct ZonePreview {
@@ -27,6 +31,92 @@ pub(super) struct ZonePreview {
     missing: usize,
     overlay_unavailable: bool,
 }
+fn zone_filename(zone: &Zone, phase: &Phase, webp: bool) -> String {
+    fn component(name: &str) -> String {
+        let value = name
+            .chars()
+            .filter(|c| {
+                c.is_ascii_alphanumeric() || matches!(c, '_' | '-') || c.is_ascii_whitespace()
+            })
+            .map(|c| if c.is_ascii_whitespace() { '_' } else { c })
+            .take(64)
+            .collect::<String>();
+        if value.is_empty() {
+            "unknown".into()
+        } else {
+            value
+        }
+    }
+    let suffix = if phase.id == 0 {
+        String::new()
+    } else {
+        format!("_Phase{}", phase.id)
+    };
+    format!(
+        "Zone_{}_{}_{}{}.{}",
+        zone.id,
+        component(&zone.name),
+        component(&zone.internal_name),
+        suffix,
+        if webp { "webp" } else { "png" }
+    )
+}
+fn export_zone_batch(
+    dir: &Path,
+    items: &[(Zone, Phase)],
+    context: &TableContext<'_>,
+    webp: bool,
+    overwrite: bool,
+) -> assets::BatchReport {
+    let mut report = assets::BatchReport::default();
+    for (entry, phase) in items {
+        if context.cancel.load(Ordering::Relaxed) {
+            report.cancelled += 1;
+            report.retry.push(entry.id);
+            continue;
+        }
+        let result = (|| -> io::Result<()> {
+            // Export full map art and overlays, independent of preview visibility.
+            let plan = zone::load_plan(
+                entry.ui_map,
+                phase,
+                zone::Options::default(),
+                |table, fields| read_table(context, table, fields),
+            )?;
+            let rendered = zone::render(&plan, context.cancel, |id| {
+                context.build.read_file(id, context.locale, context.cancel)
+            })?;
+            assets::write_atomic(
+                &dir.join(zone_filename(entry, phase, webp)),
+                overwrite,
+                context.cancel,
+                |f| {
+                    if webp {
+                        write_webp(&rendered.image, f)
+                    } else {
+                        write_png(&rendered.image, f)
+                    }
+                    .map_err(io::Error::other)
+                },
+            )
+        })();
+        match result {
+            Ok(()) => report.written += 1,
+            Err(e) => {
+                report.retry.push(entry.id);
+                if context.cancel.load(Ordering::Relaxed) {
+                    report.cancelled += 1;
+                } else {
+                    report.failed += 1;
+                    if report.first_failure.is_none() {
+                        report.first_failure = Some(format!("Zone {}: {e}", entry.id));
+                    }
+                }
+            }
+        }
+    }
+    report
+}
 impl SourceView {
     fn clear_zone_preview(&mut self) {
         if let Some(preview) = self.zone_preview.take() {
@@ -36,6 +126,7 @@ impl SourceView {
     pub(super) fn clear_zones(&mut self) {
         self.clear_zone_preview();
         self.zone_catalog = None;
+        self.zone_selected.clear();
         self.zone_area = None;
         self.zone_phase = None;
         self.zone_page = 0;
@@ -136,6 +227,9 @@ impl SourceView {
         self.clear_zone_preview();
         self.zone_area = Some(id);
         self.zone_phase = Some(phase.id);
+        if let Some(selected) = self.zone_selected.get_mut(&id) {
+            *selected = phase.id;
+        }
         self.zone_menu_open = false;
         self.loading = true;
         self.error = None;
@@ -253,6 +347,128 @@ impl SourceView {
             .ok();
         }));
     }
+    pub(super) fn toggle_zone_selection(&mut self, id: u32, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        if self.zone_selected.remove(&id).is_none()
+            && let Some(entry) = self
+                .zone_catalog
+                .as_ref()
+                .and_then(|zones| zones.iter().find(|z| z.id == id))
+        {
+            let phase = if self.zone_area == Some(id) {
+                self.zone_phase
+                    .and_then(|phase| entry.phases.iter().find(|p| p.id == phase))
+            } else {
+                None
+            }
+            .or_else(|| entry.phases.first());
+            if let Some(phase) = phase {
+                self.zone_selected.insert(id, phase.id);
+            }
+        }
+        cx.notify();
+    }
+    pub(super) fn export_selected_zones(&mut self, dir: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        let (Some(build), Some(list), Some(zones)) = (
+            self.active_build.clone(),
+            self.listfile.clone(),
+            self.zone_catalog.as_ref(),
+        ) else {
+            return;
+        };
+        let items: Vec<_> = zones
+            .iter()
+            .filter_map(|zone| {
+                let id = self.zone_selected.get(&zone.id)?;
+                let phase = zone.phases.iter().find(|p| p.id == *id)?;
+                Some((zone.clone(), phase.clone()))
+            })
+            .collect();
+        if items.is_empty() {
+            return;
+        }
+        let schema_dir = self.schema_directory();
+        let cache = self.prefs.schema_cache();
+        let version = if self.builds.len() == 1 {
+            Some(self.builds[0].version.clone())
+        } else {
+            None
+        };
+        let locale = self.locale;
+        let webp = self.zone_batch_webp;
+        let overwrite = self.overwrite;
+        let receiver = dir.is_none().then(|| {
+            cx.prompt_for_paths(PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some(self.t("Select zone export directory").into()),
+            })
+        });
+        let token = Arc::new(AtomicBool::new(false));
+        self.cancel_token = Some(token.clone());
+        self.loading = true;
+        self.error = None;
+        self.export_status = None;
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let picked = match receiver {
+                Some(r) => match r.await {
+                    Ok(Ok(paths)) => Ok(paths.and_then(|p| p.into_iter().next())),
+                    Ok(Err(e)) => Err(e.to_string()),
+                    Err(e) => Err(e.to_string()),
+                },
+                None => Ok(dir),
+            };
+            let result = match picked {
+                Ok(Some(dir)) => Ok(Some(
+                    cx.background_spawn(async move {
+                        let context = TableContext {
+                            build: &build,
+                            list: &list,
+                            dir: schema_dir.as_deref(),
+                            cache: cache.as_deref(),
+                            version: version.as_deref(),
+                            locale,
+                            cancel: &token,
+                        };
+                        export_zone_batch(&dir, &items, &context, webp, overwrite)
+                    })
+                    .await,
+                )),
+                Ok(None) => Ok(None),
+                Err(e) => Err(e),
+            };
+            this.update(cx, |view, cx| {
+                view.loading = false;
+                view.cancel_token = None;
+                match result {
+                    Ok(Some(report)) => {
+                        view.export_status = Some(crate::i18n::Notice::new(
+                            "Exported {0} | Failed {1} | Cancelled {2}{3}",
+                            &[
+                                &report.written,
+                                &report.failed,
+                                &report.cancelled,
+                                &report
+                                    .first_failure
+                                    .map_or(String::new(), |e| format!(" | {e}")),
+                            ],
+                        ));
+                    }
+                    Ok(None) => {}
+                    Err(e) => view.error = Some(e),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
     pub(super) fn set_zone_options(&mut self, options: zone::Options, cx: &mut Context<Self>) {
         if self.loading {
             return;
@@ -360,6 +576,62 @@ impl SourceView {
                         )
                         .child(
                             div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .items_center()
+                                .child(self.fmt("Selected zones {0}", &[&self.zone_selected.len()]))
+                                .child(
+                                    button(
+                                        "zones-clear",
+                                        "Clear selection",
+                                        !self.zone_selected.is_empty(),
+                                    )
+                                    .on_click(cx.listener(
+                                        |view, _, _, cx| {
+                                            if !view.loading {
+                                                view.zone_selected.clear();
+                                                cx.notify();
+                                            }
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    button("zones-format-png", "PNG", !self.zone_batch_webp)
+                                        .on_click(cx.listener(|view, _, _, cx| {
+                                            if !view.loading {
+                                                view.zone_batch_webp = false;
+                                                cx.notify();
+                                            }
+                                        })),
+                                )
+                                .child(
+                                    button("zones-format-webp", "WebP", self.zone_batch_webp)
+                                        .on_click(cx.listener(|view, _, _, cx| {
+                                            if !view.loading {
+                                                view.zone_batch_webp = true;
+                                                cx.notify();
+                                            }
+                                        })),
+                                )
+                                .child(
+                                    button(
+                                        "zones-export",
+                                        "Export selected zones",
+                                        !self.zone_selected.is_empty(),
+                                    )
+                                    .on_click(cx.listener(
+                                        |view, _, _, cx| view.export_selected_zones(None, cx),
+                                    )),
+                                ),
+                        )
+                        .when(!wide, |p| {
+                            p.when_some(self.export_status.as_ref(), |p, status| {
+                                p.child(status.render(self.prefs.language))
+                            })
+                        })
+                        .child(
+                            div()
                                 .id("zone-list")
                                 .flex_1()
                                 .min_h_0()
@@ -387,6 +659,34 @@ impl SourceView {
                                                 .flex()
                                                 .items_center()
                                                 .gap_2()
+                                                .when(!zone.phases.is_empty(), |p| {
+                                                    p.child(
+                                                        div()
+                                                            .id(("zone-selected", id as usize))
+                                                            .role(Role::Button)
+                                                            .cursor_pointer()
+                                                            .px_1()
+                                                            .text_sm()
+                                                            .child(
+                                                                if self
+                                                                    .zone_selected
+                                                                    .contains_key(&id)
+                                                                {
+                                                                    "[x]"
+                                                                } else {
+                                                                    "[ ]"
+                                                                },
+                                                            )
+                                                            .on_click(cx.listener(
+                                                                move |view, _, _, cx| {
+                                                                    cx.stop_propagation();
+                                                                    view.toggle_zone_selection(
+                                                                        id, cx,
+                                                                    );
+                                                                },
+                                                            )),
+                                                    )
+                                                })
                                                 .when_some(
                                                     self.expansion_icons
                                                         .get(zone.expansion as usize)
@@ -570,5 +870,41 @@ impl SourceView {
                         }),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn zone_filename_is_safe_and_phase_specific() {
+        let zone = Zone {
+            id: 42,
+            ui_map: 1,
+            label: String::new(),
+            name: "../A B".into(),
+            internal_name: "X:Y".into(),
+            expansion: 0,
+            phases: vec![],
+        };
+        let phase = Phase {
+            id: 7,
+            arts: vec![],
+        };
+        assert_eq!(
+            zone_filename(&zone, &phase, true),
+            "Zone_42_A_B_XY_Phase7.webp"
+        );
+        assert_eq!(
+            zone_filename(
+                &zone,
+                &Phase {
+                    id: 0,
+                    arts: vec![]
+                },
+                false
+            ),
+            "Zone_42_A_B_XY.png"
+        );
     }
 }
