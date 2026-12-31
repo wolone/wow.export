@@ -1,25 +1,22 @@
 # Rust 与原版功能等价清单
 
-基线：Rust M0–M7 本地候选已完成；持续补齐原版 UI 与功能等价。当前 91 项离线测试通过，另 1 项在线测试忽略，合成 GPUI 验收已按阶段执行。此清单描述实际实现范围，不代表真实客户端功能覆盖率。
+**2026-12-31 复核**：M0–M7 可运行候选已完成；下表以 rust 分支 d9fc4461 及后续实际验收为基准。108 项 Rust 离线测试、1 项需公开网络的测试忽略、4 项 Blender Python 静态测试；合成 GPUI 验收按功能执行。不是按代码行估算的迁移百分比，也不等同于真实客户端像素级验收。
 
-| 优先级 | 原版入口或模块 | 已实现 | 仍待迁移 / 验收 |
+| 优先级 | 原版入口/模块 | 已实现并有合成验收 | 仍待迁移/验收 |
 | --- | --- | --- | --- |
-| P0 | CASC 初始化与 DB2 | 本地/CDN 读取、Listfile 和 TACT 自动加载、目录/角色/Data 自动 DBD 与 manifest，手工覆盖与缓存 | 真实在线元数据与游戏版本验收（遵守授权原始数据边界） |
-| P0 | 资源浏览 | 原版源选择/图标导航、Data/Textures/Text/Fonts/Models/Maps 专用工作区及目录 | 未知文件识别、原始文件细节与真实视觉对比 |
-| P0 | Character / Creature / ItemSet | 角色/NPC/物品/套装/装饰目录、几何组/材质/皮肤合成、NPC 默认外观及装备、Characters 实际槽位物品挑选/替换/移除/外观切换和导出 | 条件模型、真实复杂装备组合与视觉验收 |
-| P1 | Zones | Area/UiMap 目录、资料片筛选、相位切换、底图与叠加层透明拼接及原尺寸 PNG | 批量导出、真实客户端数据与截图验收 |
-| P1 | Blender | OBJ、glTF、GLB、STL 和放置 CSV 等输出 | Blender addon 安装/检测/导入工作流，真实 Blender 和 UE 场景验证 |
-| P1 | Audio / Video / Fonts / Text | 资源签名和本地系统查看器、RAW；Text 等宽分页、Fonts 实际字形与进程内预览 | 应用内音视频播放、VP9 AVI 解码、完整字体输入法与字体覆盖、真实资源验收（不下载未授权音乐） |
-| P1 | M2 / WMO | 静态带纹理预览、分组、M2/SKEL 基础动画和导出 | 完整材质、透明混合/GPU Shader、更多动画插值、WMO doodad set 与附属模型 |
-| P1 | 地图 / 地形 | WDT/ADT、穴洞、共享高度图、基础纹理、OBJ、CSV、液体 JSON | OBJ1/LOD、WMO 集合、原版复杂地形材质、地图和场景渲染 |
-| P2 | 纹理 / Legacy | 主流 BLP2、旧 MPQ/M2/WMO、MDX/M3 基础 | BLP1（含旧版 JPEG/调色板）、旧版完整材质动画和 alpha WMO |
-| P2 | DB2/DBC/DBD | WDBC、WDC2–5 常见固定记录，WDC3–5 部分 sparse、typed CSV | WDC2 sparse、更多压缩和加密 sparse，以及不同真实表/版本核对 |
-| P2 | 设置、更新与发行 | 简中/英文、部分持久偏好、自适应布局、Windows 本地 ZIP 及 CI | 真实视觉审阅、完整原版设置、帮助、更新机制、许可证审查和签名发行 |
+| P0 | CASC 初始化、Listfile、DBD | 本地/CDN、MPQ，Listfile、TACT、DBD/FDID manifest 自动读取/缓存与手动覆盖 | 实际公开在线元数据及用户的真实版本、异常与加密资源 |
+| P0 | 资源浏览 | 原版布局的源选择、图标导航、Raw、Install、Data/Text/Fonts/Textures/Models/Maps/目录工作区，中英界面 | 原版帮助、变更日志、完整设置与真实视觉对照；未知文件识别 |
+| P0 | Characters/Creatures/ItemSets/Items/Decor | 真实目录关系、默认/条件身体模型、外部蒙皮集合、固定外观、皮肤合成、NPC/角色装备及原版槽位、套装成员、附着/复位和模型导出 | 真实复杂装备组合、未支持材质及视觉核对 |
+| P1 | Models M2/WMO | 静态纹理 CPU 预览、几何组、M2/SKEL/AFID 动画、WMO 附属组与布局 CSV、全局 WMO WDT、原版 WMO 小地图 | GPU 材质/透明混合、更多动画插值、真实 3D 交互性能和场景 |
+| P1 | Maps | WDT/ADT 分块 RAW、MPHD 附件、OBJ0/1、LOD、嵌套 M2/WMO、洞/高度图/液体、遭遇标记、512 小地图与选区 PNG/JSON、Alpha Maps 分块及整图、CPU 1K/4K 和分块8K/16K | 原版完整 GPU 地形烘焙、完整超高分辨率真实性能、更多地图渲染与真实场景 |
+| P1 | Zones | Area/UiMap 目录、资料片、相位图层、底图/叠加层与原分辨率 PNG | 批量导出、真实客户端数据与视觉核对 |
+| P1 | Data/DB2 | WDBC、WDC2–5 固定记录、WDC2/1SLC/WDC3–5 无压缩稀疏、DBD typed CSV、分页筛选与当前页选择 CSV/SQL、整表 SQL | 更多稀疏压缩/加密与不一致记录计数；跨页选择、正则、可选 DDL；真实表/版本 |
+| P1 | Textures/Legacy | BLP1 JPEG/调色板、BLP2 常用压缩与透明通道、mip 与 PNG/WebP/RAW、Atlas 裁切；旧 MPQ/M2/WMO、MDX/M3 基础 | 旧版复杂材质/动画/alpha WMO、BLP0 和更多异常压缩；真实资源 |
+| P1 | Blender | OBJ/GLB/glTF/STL、布局 CSV、液体、0.3.19 插件分块/整图 Alpha Maps、静态契约与可安装 ZIP | 实际 Blender 节点/渲染及 UE 导入；一键安装和完整材质支持 |
+| P2 | Audio/Video/Fonts/Text | 资源签名、授权本地系统查看器、RAW；Text 分页复制、Fonts 实际字形及进程内预览 | 应用内音视频、VP9 AVI 解码、完整输入法和字体覆盖（不下载受保护音乐） |
+| P2 | 发行 | Windows 本地便携 ZIP、CI、第三方依赖清单、双语持久偏好、自适应布局 | 最新候选打包验收、签名、更新机制、真实高清/窄窗视觉验收 |
 
-优先顺序：先补自动初始化和资源分类，再补角色/NPC 装备和外观等价；地图、旧格式、Blender 集成逐步推进。每个切片更新此清单与 roadmap，按 AGENTS.md 验证后提交，不用原始游戏资产作为仓库测试数据。
-
-最终验收须使用用户合法提供的真实客户端及对应 Blender/UE，核对资源名称/文件内容、几何层级、坐标、材质、地图连续性、动画与性能；尚未执行，不宣称完成。
-
+**后续优先级**：补原版帮助/变更记录及可用设置入口，其次 Data 跨页选择/DDL 和 Zones 批量导出；持续按 AGENTS.md/Ponytail 逐片测试并本地提交。CPU 渲染不是原版 WebGL 像素级替代；真实验收须使用用户合法提供的客户端与 Blender/UE，检查坐标、纹理、几何、动画、连续性与性能，不把游戏资产提交到仓库。
 ### 自动 DBD（目录与角色/NPC）
 
 - 目录、角色自定义和 NPC 装备使用与游戏版本或 DB2 layout 匹配的 WoWDBDefs。先读取用户选择的目录（或安装目录 definitions），再读取独立缓存，缺失时后台请求原版项目配置的公开元数据源；最大 4 MiB，安全表名、取消请求、验证后原子写入缓存。
