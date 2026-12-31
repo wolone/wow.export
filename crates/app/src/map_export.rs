@@ -20,7 +20,7 @@ use wow_export_core::{
     },
     terrain::{HeightFormat, Terrain, Tile},
     terrain_liquid::liquids,
-    terrain_scene::{placements, write_placements},
+    terrain_scene::{Placement, placements, write_placements},
     terrain_texture::TerrainTextures,
 };
 use wow_export_storage::listfile::Listfile;
@@ -450,6 +450,10 @@ pub struct MapSource<'a> {
     pub cancel: &'a AtomicBool,
     pub options: TerrainOptions,
     pub map_name: Option<&'a str>,
+    pub include_m2: bool,
+    pub include_wmo: bool,
+    pub game_objects: &'a BTreeMap<(u8, u8), Vec<Placement>>,
+    pub game_object_missing: usize,
 }
 pub fn export_tiles(
     directory: &Path,
@@ -465,6 +469,10 @@ pub fn export_tiles(
         cancel,
         options,
         map_name,
+        include_m2,
+        include_wmo,
+        game_objects,
+        game_object_missing,
     } = source;
     let mut read = |id| build.read_file(id, locale, cancel);
     let check = || {
@@ -489,7 +497,7 @@ pub fn export_tiles(
             range = (range.0.min(lo), range.1.max(hi));
         }
     }
-    let mut missing = 0;
+    let mut missing = game_object_missing;
     for entry in tiles {
         check()?;
         let tile = entry.tile;
@@ -707,8 +715,16 @@ pub fn export_tiles(
                 |f| f.write_all(liquid.to_string().as_bytes()),
             )?;
         }
-        if tile.obj0_adt != 0 {
-            let mut objects = placements(&read(tile.obj0_adt)?)?;
+        let mut objects = if tile.obj0_adt != 0 && (include_m2 || include_wmo) {
+            placements(&read(tile.obj0_adt)?)?
+        } else {
+            Vec::new()
+        };
+        objects.retain(|p| if p.wmo { include_wmo } else { include_m2 });
+        if let Some(extra) = game_objects.get(&(tile.x, tile.y)) {
+            objects.extend(extra.iter().cloned());
+        }
+        if !objects.is_empty() {
             let models = folder.join("models");
             std::fs::create_dir_all(&models)?;
             // A WMO used with different doodad sets needs an independent child

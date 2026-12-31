@@ -294,6 +294,25 @@ impl SourceView {
         }
         let list = self.listfile.clone();
         let options = self.prefs.terrain;
+        let (include_m2, include_wmo) = (self.map_include_m2, self.map_include_wmo);
+        let mut game_map_id = None;
+        if format == MapExport::Scene && self.map_include_game_objects {
+            game_map_id = tiles
+                .first()
+                .and_then(|t| self.map_entries.as_ref()?.get(&t.map_id)?.map_id);
+            if game_map_id.is_none() || list.is_none() {
+                self.error = Some("Game objects require a resolved Map DB2 ID and Listfile".into());
+                cx.notify();
+                return;
+            }
+        }
+        let game_schema_dir = self.schema_directory();
+        let game_cache = self.prefs.schema_cache();
+        let game_version = if self.builds.len() == 1 {
+            Some(self.builds[0].version.clone())
+        } else {
+            None
+        };
         let raw_name = tiles.first().and_then(|entry| {
             self.map_entries
                 .as_ref()
@@ -346,6 +365,39 @@ impl SourceView {
                                 |id| build.read_file(id, locale, &token),
                             )
                         } else {
+                            let (game_objects, game_object_missing) =
+                                if let Some(map_id) = game_map_id {
+                                    let context = crate::catalog_ui::TableContext {
+                                        build: &build,
+                                        list: list
+                                            .as_deref()
+                                            .ok_or_else(|| "Listfile not available".to_owned())?,
+                                        dir: game_schema_dir.as_deref(),
+                                        cache: game_cache.as_deref(),
+                                        version: game_version.as_deref(),
+                                        locale,
+                                        cancel: &token,
+                                    };
+                                    let objects = crate::catalog_ui::read_table(
+                                        &context,
+                                        "GameObjects",
+                                        &["OwnerID", "DisplayID", "Pos", "Rot", "Scale"],
+                                    )
+                                    .map_err(|e| e.to_string())?;
+                                    let displays = crate::catalog_ui::read_table(
+                                        &context,
+                                        "GameObjectDisplayInfo",
+                                        &["FileDataID"],
+                                    )
+                                    .map_err(|e| e.to_string())?;
+                                    let selection =
+                                        tiles.iter().map(|t| (t.tile.x, t.tile.y)).collect();
+                                    wow_export_core::terrain_scene::game_objects(
+                                        map_id, &selection, &objects, &displays,
+                                    )
+                                } else {
+                                    Default::default()
+                                };
                             map_export::export_tiles(
                                 &path,
                                 &tiles,
@@ -358,6 +410,10 @@ impl SourceView {
                                     cancel: &token,
                                     options,
                                     map_name: raw_name.as_deref(),
+                                    include_m2,
+                                    include_wmo,
+                                    game_objects: &game_objects,
+                                    game_object_missing,
                                 },
                             )
                         }

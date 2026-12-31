@@ -1,6 +1,6 @@
 # Rust 与原版功能等价清单
 
-**2026-12-31 复核**：M0–M7 可运行候选已完成；下表以 rust 分支 d9fc4461 及后续实际验收为基准。112 项 Rust 离线测试、1 项需公开网络的测试忽略、4 项 Blender Python 静态测试；合成 GPUI 验收按功能执行。不是按代码行估算的迁移百分比，也不等同于真实客户端像素级验收。
+**2026-12-31 复核**：M0–M7 可运行候选已完成；下表以 rust 分支 d9fc4461 及后续实际验收为基准。113 项 Rust 离线测试、1 项需公开网络的测试忽略、4 项 Blender Python 静态测试；合成 GPUI 验收按功能执行。不是按代码行估算的迁移百分比，也不等同于真实客户端像素级验收。
 
 | 优先级 | 原版入口/模块 | 已实现并有合成验收 | 仍待迁移/验收 |
 | --- | --- | --- | --- |
@@ -8,7 +8,7 @@
 | P0 | 资源浏览 | 原版布局的源选择、图标导航、Raw、Install、Data/Text/Fonts/Textures/Models/Maps/目录工作区，帮助/变更日志/设置，中英界面 | 其余原版高级设置与真实视觉对照；未知文件识别 |
 | P0 | Characters/Creatures/ItemSets/Items/Decor | 真实目录关系、默认/条件身体模型、外部蒙皮集合、固定外观、皮肤合成、NPC/角色装备及原版槽位、套装成员、附着/复位和模型导出 | 真实复杂装备组合、未支持材质及视觉核对 |
 | P1 | Models M2/WMO | 静态纹理 CPU 预览、几何组、M2/SKEL/AFID 动画、WMO 附属组与布局 CSV、全局 WMO WDT、原版 WMO 小地图 | GPU 材质/透明混合、更多动画插值、真实 3D 交互性能和场景 |
-| P1 | Maps | WDT/ADT 分块 RAW、MPHD 附件、OBJ0/1、LOD、嵌套 M2/WMO、洞/高度图/液体、遭遇标记、512 小地图与选区 PNG/JSON、Alpha Maps 分块及整图、CPU 1K/4K 和分块8K/16K | 原版完整 GPU 地形烘焙、完整超高分辨率真实性能、更多地图渲染与真实场景 |
+| P1 | Maps | WDT/ADT 分块 RAW、MPHD 附件、OBJ0/1、LOD、嵌套 M2/WMO、DB2 GameObjects、洞/高度图/液体、遭遇标记、512 小地图与选区 PNG/JSON、Alpha Maps 分块及整图、CPU 1K/4K 和分块8K/16K | 原版完整 GPU 地形烘焙、完整超高分辨率真实性能、更多地图渲染与真实场景 |
 | P1 | Zones | Area/UiMap 目录、资料片、相位图层、底图/叠加层、独立相位多选及原分辨率 PNG/WebP 批量导出 |真实客户端数据与视觉核对 |
 | P1 | Data/DB2 | WDBC、WDC2–5 固定记录、WDC2/1SLC/WDC3–5 无压缩稀疏、DBD typed CSV、字段/正则筛选与跨页选择 CSV/SQL、整表 SQL、显式可选 DDL | 更多稀疏压缩/加密与不一致记录计数；真实表/版本 |
 | P1 | Textures/Legacy | BLP1 JPEG/调色板、BLP2 常用压缩与透明通道、mip 与 PNG/WebP/RAW、Atlas 裁切；旧 MPQ/M2/WMO、MDX/M3 基础 | 旧版复杂材质/动画/alpha WMO、BLP0 和更多异常压缩；真实资源 |
@@ -138,3 +138,5 @@
 - Settings：顶部恢复独立设置入口，默认导出目录（选中本地目录时批量直达、单文件对话框默认打开），独立界面和游戏语言、PNG/WebP/RAW 与 OBJ/glTF/GLB/STL/RAW 格式持久化，现有各资源菜单同步保存。覆盖文件、DROP/CREATE SQL 仍每次启动默认关闭，显式启用；无网络、密钥或游戏文件写入。111 项 Rust 测试（含本地设置回读）、Clippy、GPUI 设置与两个区域配置目录实际导出、Data 默认/显式 SQL 回归通过；原版其余高级设置与真实视觉仍待验收。
 
 - Data 字段筛选：支持原版 列名:值 语法、双引号包含空格、列名/文本不区分大小写、多列 AND 与普通搜索共同匹配；可选持久化正则，复用已锁定 regex 1.13.2，编译/缓存限制，非法或不支持的正则回退普通文本匹配。跨筛选选择仍按稳定记录 ID 保存。112 项 Rust 测试、Clippy、65 条 WDC 合成 GPUI 列筛选、正则、选择保留及 CSV/SQL 回归通过。Rust regex 不支持 JS 的回溯引用和环视，原版其他资源列表正则尚未迁移。
+
+- Maps 数据库场景物件：独立 ADT M2/WMO 和 GameObjects 勾选，后者显式启用；真实 Map DB2 ID 对应 GameObjects.OwnerID，DisplayID 关联 GameObjectDisplayInfo.FileDataID，使用原版 MAP_OFFSET 与选定瓦片严格内部范围筛选，保留 Pos、Rot 四元数和 Scale、记录 ID、Type=gobj，复用已验证 M2 模型导出及 Blender CSV 契约。未知地图 ID/Listfile 明确提示，无法解析模型跳过并计数。113 项 Rust 测试、Clippy、12 资源合成两瓦片真实 GPUI 浮点/数组 DB2 及 GOBJ OBJ/CSV、Python Blender 文件契约和既有嵌套 WMO 场景回归通过；真实游戏物件和 Blender 渲染未验证。字段参考 [GameObjects](https://github.com/wowdev/WoWDBDefs/blob/master/definitions/GameObjects.dbd)、[GameObjectDisplayInfo](https://github.com/wowdev/WoWDBDefs/blob/master/definitions/GameObjectDisplayInfo.dbd) 与原版 tab_maps/ADTExporter。

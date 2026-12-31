@@ -152,6 +152,9 @@ struct SourceView {
     map_zoom: u8,
     map_export_format: map_export::MapExport,
     map_menu_open: bool,
+    map_include_m2: bool,
+    map_include_wmo: bool,
+    map_include_game_objects: bool,
     group_page: usize,
     character_options: Vec<wow_export_core::customization::OptionGroup>,
     character_choices: std::collections::BTreeMap<usize, usize>,
@@ -266,6 +269,9 @@ impl SourceView {
             map_zoom: 1,
             map_export_format: map_export::MapExport::Scene,
             map_menu_open: false,
+            map_include_m2: true,
+            map_include_wmo: true,
+            map_include_game_objects: false,
             group_page: 0,
             character_options: Vec::new(),
             character_choices: Default::default(),
@@ -3259,6 +3265,7 @@ fn verify_source(
         let mut split_step=0;
         let mut minimap_step=0;
         let mut map_directory_step=0;
+        let mut game_object_step=0;
         let mut mpq_step=0;
         let mut animation_step=0;
         let output = verify_texture.then(|| tempfile::tempdir().expect("smoke output directory"));
@@ -3917,6 +3924,25 @@ fn verify_source(
                                 }
                             }
                             split_step+=1;return false;
+                        }
+                        if view.installation.as_ref().is_some_and(|p|p.join("gameobjects.fixture").is_file())&&game_object_step<2{
+                            if game_object_step==0{
+                                view.map_include_m2=false;view.map_include_wmo=false;view.map_include_game_objects=true;
+                                let ids=asset.map.as_ref().unwrap().0.tiles.iter().map(|t|t.root_adt).collect::<Vec<_>>();
+                                for id in ids{view.toggle_map_tile(id,_cx);}
+                                let dir=path.join("game-objects");std::fs::create_dir(&dir).unwrap();view.export_map(MapExport::Scene,Some(dir),_cx);
+                            }else{
+                                let d=path.join("game-objects");
+                                let a=std::fs::read_to_string(d.join("adt_2_3/adt_2_3_ModelPlacementInformation.csv")).unwrap();
+                                let b=std::fs::read_to_string(d.join("adt_2_4/adt_2_4_ModelPlacementInformation.csv")).unwrap();
+                                assert_eq!(a.lines().count(),2);assert_eq!(b.lines().count(),2);
+                                assert!(a.contains("models/file_48.obj;15200;15600;10;0.7;0.1;0.2;0.3;1.25;9001;gobj;48;0;"));
+                                assert!(b.contains("models/file_48.obj;14600;15600;12;0;0;0;1;2;9002;gobj;48;0;"));
+                                assert!(d.join("adt_2_3/models/file_48.obj").is_file());assert!(!a.contains("9003")&&!a.contains("9004"));
+                                view.map_include_m2=true;view.map_include_wmo=true;view.map_include_game_objects=false;view.map_selected.clear();
+                                println!("MAP GAME OBJECTS SMOKE PASS: actual DB2 OwnerID/DisplayID/Pos/Rot/Scale, two tile bounds, model OBJ and gobj quaternion CSV, ordinary ADT options");
+                            }
+                            game_object_step+=1;return false;
                         }
                         match map_step {
                             0 => {

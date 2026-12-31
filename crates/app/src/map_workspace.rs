@@ -420,6 +420,57 @@ impl SourceView {
                             )
                             .when(mode == MapExport::Scene, |p| {
                                 p.child(
+                                    div().flex().flex_wrap().gap_2().items_center().children(
+                                        [
+                                            ("Include ADT M2", self.map_include_m2),
+                                            ("Include ADT WMO", self.map_include_wmo),
+                                            ("Include GameObjects", self.map_include_game_objects),
+                                        ]
+                                        .into_iter()
+                                        .enumerate()
+                                        .map(
+                                            |(i, (label, active))| {
+                                                div()
+                                                    .id(("map-scene-object", i))
+                                                    .role(Role::Button)
+                                                    .cursor_pointer()
+                                                    .px_2()
+                                                    .py_1()
+                                                    .bg(rgb(if active {
+                                                        0x22b549
+                                                    } else {
+                                                        0x3c4147
+                                                    }))
+                                                    .child(format!(
+                                                        "{} {}",
+                                                        if active { "[x]" } else { "[ ]" },
+                                                        self.t(label)
+                                                    ))
+                                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                                        if !view.loading {
+                                                            match i {
+                                                                0 => {
+                                                                    view.map_include_m2 =
+                                                                        !view.map_include_m2
+                                                                }
+                                                                1 => {
+                                                                    view.map_include_wmo =
+                                                                        !view.map_include_wmo
+                                                                }
+                                                                _ => view
+                                                                    .map_include_game_objects =
+                                                                    !view.map_include_game_objects,
+                                                            }
+                                                            cx.notify();
+                                                        }
+                                                    }))
+                                            },
+                                        ),
+                                    ),
+                                )
+                            })
+                            .when(mode == MapExport::Scene, |p| {
+                                p.child(
                                     div()
                                         .flex()
                                         .flex_wrap()

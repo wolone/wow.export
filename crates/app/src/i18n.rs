@@ -210,6 +210,12 @@ impl Language {
             "Global WMO: {0}" => "全局 WMO：{0}",
             "Export Global WMO" => "导出全局 WMO",
             "Export WMO Minimap" => "导出 WMO 小地图",
+            "Include ADT M2" => "包含 ADT M2",
+            "Include ADT WMO" => "包含 ADT WMO",
+            "Include GameObjects" => "包含数据库场景物件",
+            "Game objects require a resolved Map DB2 ID and Listfile" => {
+                "数据库场景物件需要已解析的 Map DB2 ID 和 Listfile"
+            }
             "Terrain texture quality" => "地形纹理质量",
             "Alpha Maps (combined)" => "Alpha Maps（整图合并）",
             "Alpha Maps" => "Alpha 权重图",
