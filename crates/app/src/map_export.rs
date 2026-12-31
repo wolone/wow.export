@@ -195,6 +195,7 @@ pub fn export_raw_tiles(
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TextureQuality {
     AlphaMaps,
+    CombinedAlphaMaps,
     None,
     Minimap,
     #[default]
@@ -205,8 +206,9 @@ pub enum TextureQuality {
     Shaded16k,
 }
 impl TextureQuality {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::AlphaMaps,
+        Self::CombinedAlphaMaps,
         Self::None,
         Self::Minimap,
         Self::Diffuse1k,
@@ -218,6 +220,7 @@ impl TextureQuality {
     pub fn code(self) -> i64 {
         match self {
             Self::AlphaMaps => -1,
+            Self::CombinedAlphaMaps => -3,
             Self::None => 0,
             Self::Minimap => 512,
             Self::Diffuse1k => -2,
@@ -243,6 +246,7 @@ impl TextureQuality {
     pub fn label(self) -> &'static str {
         match self {
             Self::AlphaMaps => "Alpha Maps",
+            Self::CombinedAlphaMaps => "Alpha Maps (combined)",
             Self::None => "None (geometry)",
             Self::Minimap => "Minimap (512)",
             Self::Diffuse1k => "ADT LoD (1k)",
@@ -262,13 +266,21 @@ fn chunk_material(stem: &str, index: usize) -> String {
 }
 fn export_alpha_maps(
     folder: &Path,
-    stem: &str,
+    combined: bool,
     terrain: &Terrain,
     textures: &TerrainTextures,
     overwrite: bool,
     cancel: &AtomicBool,
     mut read: impl FnMut(u32) -> io::Result<Vec<u8>>,
 ) -> io::Result<(BTreeSet<usize>, usize)> {
+    let stem = folder
+        .file_name()
+        .and_then(|p| p.to_str())
+        .ok_or_else(|| io::Error::other("Invalid terrain folder"))?;
+    let tile_material = format!("tex_{}", stem.strip_prefix("adt_").unwrap_or(stem));
+    let mut combined_images = Vec::<image::RgbaImage>::new();
+    let mut combined_layers = Vec::new();
+    let mut combined_colors = Vec::new();
     let mut available = BTreeSet::new();
     let mut missing = 0;
     let check = || {
@@ -327,6 +339,22 @@ fn export_alpha_maps(
             .enumerate()
         {
             check()?;
+            if combined {
+                if i >= combined_images.len() {
+                    combined_images.push(image::RgbaImage::from_pixel(
+                        1024,
+                        1024,
+                        image::Rgba([0, 0, 0, 255]),
+                    ));
+                }
+                image::imageops::replace(
+                    &mut combined_images[i],
+                    &image,
+                    (index % 16 * 64) as i64,
+                    (index / 16 * 64) as i64,
+                );
+                continue;
+            }
             let suffix = if i == 0 {
                 String::new()
             } else {
@@ -339,7 +367,7 @@ fn export_alpha_maps(
                 |f| write_png(&image, f).map_err(io::Error::other),
             )?;
         }
-        let layers:Vec<_>=layers.iter().enumerate().map(|(i,layer)|{
+        let mut layers:Vec<_>=layers.iter().enumerate().map(|(i,layer)|{
             let mut value=serde_json::json!({"index":i,"effectID":layer.effect_id,"imageIndex":i.saturating_sub(1)/4,"channelIndex":if i==0{-1}else{((i-1)%4) as i32},
                 "scale":layer.scale,"fileDataID":layer.diffuse_id,"file":format!("textures/file_{}.png",layer.diffuse_id),"heightScale":layer.height_scale,"heightOffset":layer.height_offset});
             if layer.height_id!=0{
@@ -348,6 +376,17 @@ fn export_alpha_maps(
             }
             value
         }).collect();
+        if combined {
+            for layer in &mut layers {
+                layer["chunkIndex"] = serde_json::json!(index);
+            }
+            combined_layers.extend(layers);
+            if let Some(colors) = colors {
+                combined_colors.push(serde_json::json!({"chunkIndex":index,"shading":colors}));
+            }
+            available.insert(index);
+            continue;
+        }
         let mut data = serde_json::json!({"layers":layers});
         if let Some(colors) = colors {
             data["vertexColors"] = serde_json::json!(colors);
@@ -359,6 +398,32 @@ fn export_alpha_maps(
             |f| serde_json::to_writer(f, &data).map_err(io::Error::other),
         )?;
         available.insert(index);
+    }
+    if combined && !available.is_empty() {
+        for (i, image) in combined_images.iter().enumerate() {
+            check()?;
+            let suffix = if i == 0 {
+                String::new()
+            } else {
+                format!("_{i}")
+            };
+            write_atomic(
+                &folder.join(format!("{tile_material}{suffix}.png")),
+                overwrite,
+                cancel,
+                |f| write_png(image, f).map_err(io::Error::other),
+            )?;
+        }
+        let mut data = serde_json::json!({"layers":combined_layers});
+        if !combined_colors.is_empty() {
+            data["vertexColors"] = serde_json::json!(combined_colors);
+        }
+        write_atomic(
+            &folder.join(format!("{tile_material}.json")),
+            overwrite,
+            cancel,
+            |f| serde_json::to_writer(f, &data).map_err(io::Error::other),
+        )?;
     }
     Ok((available, missing))
 }
@@ -471,6 +536,8 @@ pub fn export_tiles(
         let mut mesh = terrain.mesh(true)?;
         let mut atlas = false;
         let mut split_chunks = BTreeSet::new();
+        let combined_alpha = options.texture == TextureQuality::CombinedAlphaMaps;
+        let tile_material = format!("tex_{}", stem.strip_prefix("adt_").unwrap_or(&stem));
         let split_resolution = options.texture.split_resolution();
         let split = options.texture == TextureQuality::AlphaMaps || split_resolution.is_some();
         if split {
@@ -478,11 +545,17 @@ pub fn export_tiles(
                 vertex.uv = vertex.uv2;
             }
         }
-        if options.texture == TextureQuality::AlphaMaps {
+        if options.texture == TextureQuality::AlphaMaps || combined_alpha {
             if tile.tex0_adt != 0 {
                 let textures = TerrainTextures::parse(&read(tile.tex0_adt)?, Some(entry.flags))?;
                 let (chunks, skipped) = export_alpha_maps(
-                    &folder, &stem, &terrain, &textures, overwrite, cancel, &mut read,
+                    &folder,
+                    combined_alpha,
+                    &terrain,
+                    &textures,
+                    overwrite,
+                    cancel,
+                    &mut read,
                 )?;
                 split_chunks = chunks;
                 missing += skipped;
@@ -595,7 +668,9 @@ pub fn export_tiles(
             .iter()
             .enumerate()
             .map(|(i, p)| {
-                if split && let Some(index) = chunk_index(&p.name) {
+                if combined_alpha {
+                    tile_material.clone()
+                } else if split && let Some(index) = chunk_index(&p.name) {
                     chunk_material(&stem, index)
                 } else {
                     format!("material_{i}")
@@ -605,10 +680,14 @@ pub fn export_tiles(
         let mtl = format!("{stem}.mtl");
         write_atomic(&folder.join(&mtl), overwrite, cancel, |f| {
             for (i, name) in material_names.iter().enumerate() {
+                if combined_alpha && i != 0 {
+                    continue;
+                }
                 writeln!(f, "newmtl {name}\nKd 1 1 1\nd 1")?;
-                if split
-                    && chunk_index(&mesh.primitives[i].name)
-                        .is_some_and(|index| split_chunks.contains(&index))
+                if (combined_alpha && !split_chunks.is_empty())
+                    || (split
+                        && chunk_index(&mesh.primitives[i].name)
+                            .is_some_and(|index| split_chunks.contains(&index)))
                 {
                     writeln!(f, "map_Kd {name}.png")?;
                 } else if atlas {

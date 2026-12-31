@@ -3773,12 +3773,12 @@ fn verify_source(
                             }
                             quality_step+=1;return false;
                         }
-                        if view.installation.as_ref().is_some_and(|p|p.join("alpha-map.fixture").is_file())&&alpha_map_step<2{
+                        if view.installation.as_ref().is_some_and(|p|p.join("alpha-map.fixture").is_file())&&alpha_map_step<3{
                             if alpha_map_step==0{
                                 view.toggle_map_tile(43,_cx);
                                 view.prefs.remember_terrain(map_export::TerrainOptions{texture:map_export::TextureQuality::AlphaMaps,height_resolution:1024});
                                 let output=path.join("alpha");std::fs::create_dir(&output).unwrap();view.export_map(MapExport::Scene,Some(output),_cx);
-                            }else{
+                            }else if alpha_map_step==1{
                                 let dir=path.join("alpha/adt_2_3");
                                 let png=image::open(dir.join("tex_2_3_0.png")).unwrap().into_rgba8();
                                 assert_eq!(png.dimensions(),(64,64));assert_eq!(png.get_pixel(0,0).0,[32,0,0,255]);assert_eq!(png.get_pixel(63,0).0,[77,0,0,255]);assert_eq!(png.get_pixel(63,63).0,[99,0,0,255]);
@@ -3788,8 +3788,19 @@ fn verify_source(
                                 assert!(std::fs::read_to_string(dir.join("adt_2_3.obj")).unwrap().contains("usemtl tex_2_3_0"));
                                 assert!(std::fs::read_to_string(dir.join("adt_2_3.mtl")).unwrap().contains("map_Kd tex_2_3_0.png"));
                                 assert!(dir.join("tex_2_3_255.json").is_file());
+                                view.prefs.remember_terrain(map_export::TerrainOptions{texture:map_export::TextureQuality::CombinedAlphaMaps,height_resolution:1024});
+                                let output=path.join("combined-alpha");std::fs::create_dir(&output).unwrap();view.export_map(MapExport::Scene,Some(output),_cx);
+                            }else{
+                                let dir=path.join("combined-alpha/adt_2_3");
+                                let png=image::open(dir.join("tex_2_3.png")).unwrap().into_rgba8();
+                                assert_eq!(png.dimensions(),(1024,1024));assert_eq!(png.get_pixel(0,0).0,[32,0,0,255]);assert_eq!(png.get_pixel(63,0).0,[77,0,0,255]);assert_eq!(png.get_pixel(63,63).0,[99,0,0,255]);assert_eq!(png.get_pixel(64,0).0,[0,0,0,255]);
+                                let meta:serde_json::Value=serde_json::from_slice(&std::fs::read(dir.join("tex_2_3.json")).unwrap()).unwrap();
+                                assert_eq!(meta["layers"][1]["chunkIndex"],0);assert_eq!(meta["layers"][1]["heightFileDataID"],51);assert_eq!(meta["layers"][2]["chunkIndex"],1);assert_eq!(meta["layers"].as_array().unwrap().last().unwrap()["chunkIndex"],255);
+                                assert_eq!(meta["vertexColors"][0]["chunkIndex"],0);assert_eq!(meta["vertexColors"][0]["shading"][0],16909060);
+                                let mtl=std::fs::read_to_string(dir.join("adt_2_3.mtl")).unwrap();assert_eq!(mtl.matches("newmtl ").count(),1);assert!(mtl.contains("map_Kd tex_2_3.png"));
+                                assert!(std::fs::read_to_string(dir.join("adt_2_3.obj")).unwrap().contains("usemtl tex_2_3\n"));assert!(!dir.join("tex_2_3_0.png").exists());
                                 view.prefs.remember_terrain(map_export::TerrainOptions::default());view.map_selected.clear();
-                                println!("ALPHA MAP SMOKE PASS: actual MCAL/MTXP/MCCV, exact packed edge weights, layer textures and Blender material metadata");
+                                println!("ALPHA MAP SMOKE PASS: actual MCAL/MTXP/MCCV, split and combined RGBA, exact edges, layer and shading metadata");
                             }
                             alpha_map_step+=1;return false;
                         }
