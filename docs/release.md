@@ -32,7 +32,7 @@ The extracted archive includes a dependency inventory and 393 packages' availabl
 
 ## Current local candidate preparation
 
-截至 2026-12-31，Rust 版本已完成原版资源导航及双语设置、纹理/角色装备/动画/场景、地形 Alpha Maps 与 8K/16K 分块 CPU 烘焙、WDC2 稀疏 DB2、Data 跨页 CSV/SQL、Zones 和地图选区导出等实施。111 项离线 Rust 测试及 4 项 Blender Python 文件契约测试已通过；真实客户端、Blender/UE 渲染及像素级 GPU 等价尚未验收。便携包 Blender 插件为 0.3.19，实际 Blender 渲染需本机安装 Blender 后验证。由 BUILD.txt 确认精确提交、版本及文件校验值。
+截至 2026-12-31，Rust 版本已完成原版资源导航及双语设置、纹理/角色装备/动画/场景、地形 Alpha Maps 与 8K/16K 分块 CPU 烘焙、WDC2 稀疏 DB2、Data 跨页 CSV/SQL、全局正则筛选、Zones、地图选区及 GameObjects.db2 场景物件、独立 M2 碰撞 OBJ 与地图穴洞/液体/碰撞选项等实施。115 项离线 Rust 测试及 4 项 Blender Python 文件契约测试已通过；真实客户端、Blender/UE 渲染及像素级 GPU 等价尚未验收。便携包 Blender 插件为 0.3.19，实际 Blender 渲染需本机安装 Blender 后验证。由 BUILD.txt 确认精确提交、版本及文件校验值。
 
 ## Verified 2026-12-31 development candidate
 
