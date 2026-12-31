@@ -3476,7 +3476,7 @@ fn verify_source(
                     if map_output.is_some()&&view.category!=Some(ui_nav::Category::Maps){view.select_category(ui_nav::Category::Maps,_cx);return false;}
                     if view.listfile.is_some() && !attempted_search {
                         attempted_search = true;
-                        view.search_query = if view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-global-wmo-encounters")){"100".to_owned()}else if view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-collision-legacy")){"synthetic/asset.m2".to_owned()}else{"synthetic/asset".to_owned()};
+                        view.search_query = if view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-global-wmo-encounters")){"100".to_owned()}else if view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-collision-legacy")||p.ends_with("smoke-casc-animation-legacy")){"synthetic/asset.m2".to_owned()}else{"synthetic/asset".to_owned()};
                         view.apply_filter(_cx);
                         return false;
                     }
@@ -4278,6 +4278,15 @@ fn verify_source(
                                 if model.mesh.rig.pending_count()>0 {view.load_preview_tracks(_cx);}
                             }
                             1 => {
+                                if view.installation.as_ref().is_some_and(|p|p.join("legacy-animation.fixture").is_file()){
+                                    assert_eq!(model.mesh.rig.bones.len(),1);
+                                    assert_eq!(model.mesh.rig.clips.len(),2);
+                                    assert_eq!(model.mesh.rig.pending_count(),0);
+                                    assert_eq!(model.mesh.rig.clips[0].channels[0].values[1],[1.,3.,-2.,0.]);
+                                    assert_eq!(model.mesh.rig.clips[1].channels[0].values[1],[4.,6.,-5.,0.]);
+                                    assert_eq!(model.mesh.rig.unsupported_tracks,0);
+                                    println!("LEGACY WOTLK ANIMATION SMOKE PASS: embedded and named external tracks");
+                                }
                                 let clip=model.mesh.rig.clips.iter().position(|clip|!clip.channels.is_empty()).expect("animation clip");
                                 if let Some(model)=view.inspected.as_mut().and_then(|a|a.model.as_mut()){model.options.bones=true;}
                                 view.preview_pose(Some((clip,500)),_cx);

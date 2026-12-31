@@ -227,12 +227,24 @@ impl Asset {
                 resolve,
                 &mut read,
             ) {
-                Ok((mesh, missing)) => (
-                    Some(ModelPreview::with_textures(Arc::new(mesh), &mut read)),
-                    Some(format!(
-                        "Legacy static mesh | Unresolved texture names: {missing} | Animation not yet supported"
-                    )),
-                ),
+                Ok((mesh, missing)) => {
+                    let status = if bytes.starts_with(b"MD20")
+                        && bytes.get(4..8) == Some(&264u32.to_le_bytes())
+                    {
+                        format!(
+                            "Legacy M2 mesh | Unresolved texture names: {missing} | Animation clips: {}",
+                            mesh.rig.clips.len()
+                        )
+                    } else {
+                        format!(
+                            "Legacy static mesh | Unresolved texture names: {missing} | Animation not yet supported"
+                        )
+                    };
+                    (
+                        Some(ModelPreview::with_textures(Arc::new(mesh), &mut read)),
+                        Some(status),
+                    )
+                }
                 Err(error) => (None, Some(error.to_string())),
             }
         } else if legacy_source && (bytes.starts_with(b"MD21") || bytes.starts_with(b"REVM")) {

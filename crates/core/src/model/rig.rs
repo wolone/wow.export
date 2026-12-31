@@ -224,6 +224,22 @@ impl Rig {
         Ok(())
     }
 
+    /// Bind WotLK named .anim files without loading their keys until preview/export.
+    pub(super) fn bind_legacy_names(
+        &mut self,
+        stem: &str,
+        mut resolve: impl FnMut(&str) -> Option<u32>,
+    ) {
+        let mut files = BTreeMap::new();
+        for pending in &mut self.pending {
+            let clip = &self.clips[pending.clip];
+            pending.file = *files.entry(pending.clip).or_insert_with(|| {
+                resolve(&format!("{stem}{:04}-{:02}.anim", clip.id, clip.variation))
+                    .filter(|&id| id != 0)
+            });
+        }
+    }
+
     /// Resolve each external AFID once, preferring the skeleton-bone chunk over AFM2.
     /// Missing or malformed tracks are reported rather than replaced with invented keyframes.
     pub fn resolve_external(&mut self, mut read: impl FnMut(u32) -> io::Result<Vec<u8>>) -> usize {

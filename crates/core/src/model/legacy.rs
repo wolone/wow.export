@@ -88,6 +88,15 @@ pub fn legacy_mesh(
             .iter()
             .map(|v| (u16_at(v, 0), u16_at(v, 2)))
             .collect();
+        let rig = if version == 264 {
+            let mut rig = Rig::parse(data, 44, data, 28)?;
+            if rig.pending_count() != 0 {
+                rig.bind_legacy_names(stem(name)?, &mut resolve);
+            }
+            rig
+        } else {
+            Rig::default()
+        };
         let model = M2 {
             vertices,
             skin_ids: Vec::new(),
@@ -96,7 +105,7 @@ pub fn legacy_mesh(
             texture_lookup,
             material_flags,
             skeleton_id: None,
-            rig: Rig::default(),
+            rig,
         };
         let mesh = if inline {
             let headers = array(data, views, 44, 32)?;
@@ -244,6 +253,78 @@ mod tests {
             assert_eq!(mesh.primitives[0].materials[0].texture_ids, [3]);
             assert_eq!(missing, 0);
         }
+    }
+
+    #[test]
+    fn wotlk_embedded_and_named_external_animation() {
+        let (mut body, skin) = m2(264);
+        let mut sequences = [0; 128];
+        put(&mut sequences, 4, 1000);
+        put(&mut sequences, 12, 0x20);
+        sequences[64..66].copy_from_slice(&5u16.to_le_bytes());
+        sequences[66..68].copy_from_slice(&2u16.to_le_bytes());
+        put(&mut sequences, 68, 1000);
+        pair(&mut body, 28, &sequences, 2);
+        let mut time_desc = [0; 16];
+        put(&mut time_desc, 0, 2);
+        put(&mut time_desc, 4, body.len() as u32);
+        body.extend([0u32, 1000].into_iter().flat_map(u32::to_le_bytes));
+        put(&mut time_desc, 8, 2);
+        let mut value_desc = [0; 16];
+        put(&mut value_desc, 0, 2);
+        put(&mut value_desc, 4, body.len() as u32);
+        body.extend(
+            [0f32, 0., 0., 1., 2., 3.]
+                .into_iter()
+                .flat_map(f32::to_le_bytes),
+        );
+        put(&mut value_desc, 8, 2);
+        put(&mut value_desc, 12, 8);
+        let mut bone = [0; 88];
+        bone[8..10].copy_from_slice(&(-1i16).to_le_bytes());
+        bone[16..18].copy_from_slice(&1u16.to_le_bytes());
+        bone[18..20].copy_from_slice(&u16::MAX.to_le_bytes());
+        put(&mut bone, 20, 2);
+        put(&mut bone, 24, body.len() as u32);
+        body.extend(time_desc);
+        put(&mut bone, 28, 2);
+        put(&mut bone, 32, body.len() as u32);
+        body.extend(value_desc);
+        pair(&mut body, 44, &bone, 1);
+        let (mut mesh, _) = legacy_mesh(
+            &body,
+            "test.m2",
+            |name| match name {
+                "test00.skin" => Some(2),
+                "art\\red.blp" => Some(3),
+                "test0005-02.anim" => Some(4),
+                _ => None,
+            },
+            |id| {
+                assert_eq!(id, 2);
+                Ok(skin.clone())
+            },
+        )
+        .unwrap();
+        assert_eq!(mesh.rig.bones.len(), 1);
+        assert_eq!(mesh.rig.clips[0].channels[0].values[1], [1., 3., -2., 0.]);
+        assert_eq!(mesh.rig.pending_count(), 1);
+        let mut external = Vec::new();
+        external.extend([0u32, 1000].into_iter().flat_map(u32::to_le_bytes));
+        external.extend(
+            [0f32, 0., 0., 4., 5., 6.]
+                .into_iter()
+                .flat_map(f32::to_le_bytes),
+        );
+        assert_eq!(
+            mesh.rig.resolve_external(|id| {
+                assert_eq!(id, 4);
+                Ok(external.clone())
+            }),
+            0
+        );
+        assert_eq!(mesh.rig.clips[1].channels[0].values[1], [4., 6., -5., 0.]);
+        assert_eq!(mesh.rig.pending_count(), 0);
     }
 
     fn chunk(tag: &[u8; 4], body: &[u8], out: &mut Vec<u8>) {
