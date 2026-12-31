@@ -53,18 +53,35 @@ def check_scene(root_obj):
                 if metadata.is_file():
                     layer_data = json.loads(metadata.read_text("utf-8"))
                     if "layers" in layer_data:
-                        for index, layer in enumerate(layer_data["layers"]):
-                            assert layer["index"] == index
-                            assert layer["imageIndex"] == max(0, index - 1) // 4
-                            assert layer["channelIndex"] == (-1 if index == 0 else (index - 1) % 4)
-                            assert (path.parent / layer["file"]).is_file()
-                            if "heightFile" in layer:
-                                assert (path.parent / layer["heightFile"]).is_file()
-                            if layer["imageIndex"]:
-                                extra = texture.with_name(f"{texture.stem}_{layer['imageIndex']}{texture.suffix}")
-                                assert extra.is_file()
-                        if "vertexColors" in layer_data:
-                            assert len(layer_data["vertexColors"]) == 145
+                        groups = compat.combined_layers_by_chunk(layer_data["layers"])
+                        if groups:
+                            group_ids = {compat.terrain_chunk_index(line.split()[1]) for line in content if line.startswith("g ")}
+                            assert groups.keys() <= group_ids
+                            assert sum(map(len, groups.values())) == len(layer_data["layers"])
+                            if "vertexColors" in layer_data:
+                                for chunk in layer_data["vertexColors"]:
+                                    assert chunk["chunkIndex"] in groups
+                                    assert len(chunk["shading"]) == 145
+                        else:
+                            groups = {None: layer_data["layers"]}
+                            if "vertexColors" in layer_data:
+                                assert len(layer_data["vertexColors"]) == 145
+                        for chunk_index, layers in groups.items():
+                            for index, layer in enumerate(layers):
+                                assert layer["index"] == index
+                                assert layer["imageIndex"] == max(0, index - 1) // 4
+                                assert layer["channelIndex"] == (-1 if index == 0 else (index - 1) % 4)
+                                assert (path.parent / layer["file"]).is_file()
+                                if "heightFile" in layer:
+                                    assert (path.parent / layer["heightFile"]).is_file()
+                                if layer["imageIndex"]:
+                                    extra = texture.with_name(f"{texture.stem}_{layer['imageIndex']}{texture.suffix}")
+                                    assert extra.is_file()
+                                if chunk_index is not None:
+                                    repeat, (u, v) = compat.terrain_texture_transform(layer["scale"], chunk_index)
+                                    row, col = divmod(chunk_index, 16)
+                                    assert math.isclose(col / 16 * repeat + u, 0, abs_tol=1e-6)
+                                    assert math.isclose((15-row) / 16 * repeat + v, 0, abs_tol=1e-6)
         group = False
         for line in content:
             if line.startswith("g "):

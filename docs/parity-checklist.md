@@ -125,3 +125,5 @@
 - Maps 选区 PNG 拼接：原版 512px 小地图瓦片，按选区包围盒及转置 XY 排布，未选/不可用瓦片保持透明，原版排序索引 MD5 八位命名，Map DB2 地图 ID/名称/目录、图像尺寸与世界坐标四角 JSON。复用 Cargo.lock 已有 png 0.18.1/md5 0.8.0，逐瓦片行流式写入，最大瓦片行仅 64 MiB，取消不保留未完成文件。107 项 Rust 测试、Clippy、10 资源 GPUI 两真实合成小地图及普通地图回归通过；完整世界实际资源/性能未验收。
 
 - Maps Alpha Maps 整图合并模式：与原版 splitAlphaMaps=false 一致，16×16 个 64px RGBA 权重块合并为 1024×1024 图，支持多权重图后缀、局部边缘修正、整瓦片 UV 与单一 tex_瓦片材质，JSON 每层 chunkIndex 及每块 MCCV shading 元数据。107 项 Rust 测试、Clippy、10 资源 GPUI 分块/整图精确边缘像素和 JSON/OBJ/MTL 验收通过。Blender 插件现有每块材质混合器尚不支持合并图层的分块选择，建议 Blender 使用分块 Alpha Maps，整图供外部工具处理；下一阶段完善导入器。
+
+- Blender 0.3.19：兼容原版与 Rust 整图 Alpha Maps，按 OBJ 的 chunk_row_col 或数字块索引分组图层，基于 OBJ 路径分配独立材质，保持权重图全局 UV，漫反射/高度映射还原每块局部重复及偏移，RGBA 权重使用 CHANNEL_PACKED。4 个 Python 测试、合成分块及整图的 2 OBJ/1 placement 文件契约、6 文件插件 ZIP 验证通过。真实 Blender 节点渲染仍需安装 Blender 后验收；未宣称渲染像素等价。

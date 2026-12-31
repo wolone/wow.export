@@ -14,3 +14,5 @@ MANUAL INSTALLATION:
 
 RUST PORTABLE BUILD:
 Use the bundled wow-export-blender-addon.zip with Blender Preferences > Add-ons > Install from Disk, then enable the add-on. Restart Blender after updating. Rust terrain layout CSV, nested WMO layouts and liquid JSON are supported; actual Blender runtime testing requires a local Blender installation.
+
+Combined terrain alpha maps: version 0.3.19 groups atlas metadata by chunk and uses global RGBA atlas UVs with chunk-local diffuse/height texture mapping. Both split and combined formats have headless contract tests; actual Blender render testing remains pending.

@@ -9,7 +9,7 @@ from collections import defaultdict
 from math import radians
 from mathutils import Quaternion
 from .animation_processor import process_texture_transform
-from .rust_compat import RUST_OBJ_HEADER, scoped_material, scoped_image, liquid_path
+from .rust_compat import (RUST_OBJ_HEADER, scoped_material, scoped_image, liquid_path, terrain_chunk_index, combined_layers_by_chunk, terrain_texture_transform)
 
 IS_B40 = bpy.app.version >= (4, 0, 0)
 
@@ -1533,7 +1533,7 @@ def createAdvancedM2Material(material_name, texture_unit, materials, textures, t
     
     return material
 
-def createBlendedTerrain(materialName, textureLocation, layers, baseDir, extension_mode='REPEAT'):
+def createBlendedTerrain(materialName, textureLocation, layers, baseDir, extension_mode='REPEAT', chunk_index=None):
     material = bpy.data.materials.new(name=materialName)
 
     try:
@@ -1596,6 +1596,7 @@ def createBlendedTerrain(materialName, textureLocation, layers, baseDir, extensi
             alpha_map.width = 140
             alpha_map.image = loadImage(alpha_map_path)
             alpha_map.image.colorspace_settings.name = 'Non-Color'
+            alpha_map.image.alpha_mode = 'CHANNEL_PACKED'
             alpha_map.interpolation = 'Cubic'
             alpha_map.extension = 'EXTEND'
             alpha_map.parent = alpha_map_frame
@@ -1630,10 +1631,12 @@ def createBlendedTerrain(materialName, textureLocation, layers, baseDir, extensi
             # create texture mapping for this layer
             texture_mapping = nodes.new('ShaderNodeMapping')
             texture_mapping.location = (-2000, 500 - layer_idx * 150)
-            layer_scale = layer.get('scale', 1)
-            texture_mapping.inputs[3].default_value[0] = 8 / layer_scale
-            texture_mapping.inputs[3].default_value[1] = 8 / layer_scale
-            texture_mapping.inputs[3].default_value[2] = 8 / layer_scale
+            repeat, offset = terrain_texture_transform(layer.get('scale', 1), chunk_index)
+            texture_mapping.inputs[3].default_value[0] = repeat
+            texture_mapping.inputs[3].default_value[1] = repeat
+            texture_mapping.inputs[3].default_value[2] = 8 / layer.get('scale', 1)
+            texture_mapping.inputs[1].default_value[0] = offset[0]
+            texture_mapping.inputs[1].default_value[1] = offset[1]
             texture_mapping.parent = layer_frame
             node_tree.links.new(texture_coords.outputs['UV'], texture_mapping.inputs['Vector'])
 
@@ -1924,6 +1927,34 @@ def importWoWOBJ(objectFile, givenParent = None, settings = None):
     newmesh = bpy.data.meshes.new(objname)
     obj = bpy.data.objects.new(objname, newmesh)
 
+    # Combined atlases share alpha UVs, but every terrain chunk has its own
+    # diffuse/height layer list and chunk-local texture mapping.
+    combined_materials = {}
+    combined_sources = set()
+    if settings.importTextures and settings.useTerrainBlending and isTerrainFile(fileName):
+        for material_name, texture_path in list(materials.items()):
+            raw_name = material_metadata_names.get(material_name, material_name)
+            try:
+                with open(os.path.join(baseDir, raw_name + '.json'), encoding='utf-8') as fp:
+                    data = json.load(fp)
+                    layers = data.get('layers', []) if isinstance(data, dict) else []
+            except (OSError, ValueError):
+                continue
+            if not isinstance(layers, list) or not any(isinstance(layer, dict) and 'chunkIndex' in layer for layer in layers):
+                continue
+            combined_sources.add(material_name)
+            groups = combined_layers_by_chunk(layers)
+            for mesh in meshes:
+                if mesh.usemtl != material_name:
+                    continue
+                index = terrain_chunk_index(mesh.name)
+                if index not in groups:
+                    continue
+                name = normalizeName(scoped_material(objectFile, f'{raw_name}_chunk_{index}'))
+                materials[name] = texture_path
+                combined_materials[name] = (index, groups[index])
+                mesh.usemtl = name
+
     # Create a new material instance for each material entry.
     if settings.importTextures:
         usedMaterials = {mesh.usemtl for mesh in meshes}
@@ -1942,7 +1973,10 @@ def importWoWOBJ(objectFile, givenParent = None, settings = None):
                 materialB[bm] = (materialBName, bpy.data.materials.get(materialBName))
 
             if material is None:
-                if settings.useTerrainBlending:
+                if materialName in combined_materials:
+                    index, layers = combined_materials[materialName]
+                    material = createBlendedTerrain(materialName, textureLocation, layers, baseDir, 'EXTEND', index)
+                elif settings.useTerrainBlending and materialName not in combined_sources:
                     material_json = {}
                     try:
                         with open(os.path.join(baseDir, material_metadata_names.get(materialName, materialName) + '.json')) as fp:
