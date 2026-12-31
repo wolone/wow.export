@@ -6233,6 +6233,7 @@ dependencies = [
  "image",
  "md5",
  "png",
+ "regex",
  "serde_json",
  "tempfile",
  "ttf-parser",

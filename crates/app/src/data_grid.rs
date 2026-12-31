@@ -22,6 +22,7 @@ const ROWS: usize = 32;
 pub struct TablePage {
     pub page: usize,
     query: String,
+    regex: bool,
     pub rows: Vec<Vec<String>>,
     pub more: bool,
     row_ids: Vec<usize>,
@@ -29,10 +30,11 @@ pub struct TablePage {
     selected_bytes: usize,
 }
 impl TablePage {
-    fn new(page: usize, query: &str) -> Self {
+    fn new(page: usize, query: &str, regex: bool) -> Self {
         Self {
             page,
             query: query.to_owned(),
+            regex,
             rows: Vec::new(),
             more: false,
             row_ids: Vec::new(),
@@ -119,8 +121,83 @@ impl TablePage {
         Some(text)
     }
 }
-fn matches_row(row: &[String], needle: &str) -> bool {
-    needle.is_empty() || row.iter().any(|v| v.to_lowercase().contains(needle))
+enum Matcher {
+    Literal(String),
+    Regex(regex::Regex),
+}
+impl Matcher {
+    fn new(query: &str, regex: bool) -> Self {
+        if regex
+            && let Ok(pattern) = regex::RegexBuilder::new(query)
+                .case_insensitive(true)
+                .size_limit(1024 * 1024)
+                .dfa_size_limit(1024 * 1024)
+                .build()
+        {
+            return Self::Regex(pattern);
+        }
+        Self::Literal(query.to_lowercase())
+    }
+    fn matches(&self, value: &str) -> bool {
+        match self {
+            Self::Literal(needle) => value.to_lowercase().contains(needle),
+            Self::Regex(pattern) => pattern.is_match(value),
+        }
+    }
+}
+struct RowFilter {
+    columns: BTreeMap<usize, Matcher>,
+    general: Option<Matcher>,
+}
+impl RowFilter {
+    fn new(schema: &Schema, query: &str, regex: bool) -> Self {
+        let mut columns = BTreeMap::new();
+        let mut general = Vec::new();
+        let mut token = String::new();
+        let mut quoted = false;
+        let mut parts = Vec::new();
+        for c in query.chars() {
+            match c {
+                '"' => quoted = !quoted,
+                c if c.is_whitespace() && !quoted => {
+                    if !token.is_empty() {
+                        parts.push(std::mem::take(&mut token));
+                    }
+                }
+                _ => token.push(c),
+            }
+        }
+        if !token.is_empty() {
+            parts.push(token);
+        }
+        for part in parts {
+            if let Some((name, value)) = part.split_once(':')
+                && !value.is_empty()
+                && let Some(index) = schema
+                    .fields
+                    .iter()
+                    .position(|field| field.name.eq_ignore_ascii_case(name))
+            {
+                columns.insert(index, Matcher::new(value, regex));
+            } else {
+                general.push(part);
+            }
+        }
+        let general = (!general.is_empty()).then(|| Matcher::new(&general.join(" "), regex));
+        Self { columns, general }
+    }
+    fn matches(&self, row: &[String]) -> bool {
+        self.columns
+            .iter()
+            .all(|(&index, matcher)| row.get(index).is_some_and(|cell| matcher.matches(cell)))
+            && self
+                .general
+                .as_ref()
+                .is_none_or(|matcher| row.iter().any(|cell| matcher.matches(cell)))
+    }
+    fn empty(&self) -> bool {
+        self.columns.is_empty() && self.general.is_none()
+    }
 }
 
 fn check_cancel(cancel: &AtomicBool) -> io::Result<()> {
@@ -138,19 +215,20 @@ pub(super) fn dbc_page(
     schema: &Schema,
     page: usize,
     query: &str,
+    regex: bool,
     cancel: &AtomicBool,
 ) -> io::Result<TablePage> {
     let start = page
         .checked_mul(ROWS)
         .ok_or_else(|| io::Error::other("Data page overflow"))?;
-    let mut result = TablePage::new(page, query);
-    let needle = query.to_lowercase();
-    let offset = if needle.is_empty() { start } else { 0 };
+    let mut result = TablePage::new(page, query, regex);
+    let filter = RowFilter::new(schema, query, regex);
+    let offset = if filter.empty() { start } else { 0 };
     let mut matched = offset;
     for index in offset..table.record_count {
         check_cancel(cancel)?;
         let row = schema.dbc_row(table, index)?;
-        if !matches_row(&row, &needle) {
+        if !filter.matches(&row) {
             continue;
         }
         if matched >= start {
@@ -170,17 +248,18 @@ pub(super) fn wdc_page(
     schema: &Schema,
     page: usize,
     query: &str,
+    regex: bool,
     cancel: &AtomicBool,
 ) -> io::Result<TablePage> {
     let start = page
         .checked_mul(ROWS)
         .ok_or_else(|| io::Error::other("Data page overflow"))?;
-    let mut result = TablePage::new(page, query);
-    let needle = query.to_lowercase();
+    let mut result = TablePage::new(page, query, regex);
+    let filter = RowFilter::new(schema, query, regex);
     let mut matched = 0;
     let visited = table.visit_typed(schema, |id, row| {
         check_cancel(cancel)?;
-        if !matches_row(&row, &needle) {
+        if !filter.matches(&row) {
             return Ok(());
         }
         if matched >= start {
@@ -205,12 +284,13 @@ fn read_page(
     schema: &Schema,
     page: usize,
     query: &str,
+    regex: bool,
     cancel: &AtomicBool,
 ) -> io::Result<TablePage> {
     if bytes.starts_with(b"WDBC") {
-        dbc_page(&Dbc::parse(bytes)?, schema, page, query, cancel)
+        dbc_page(&Dbc::parse(bytes)?, schema, page, query, regex, cancel)
     } else {
-        wdc_page(&Wdc::parse(bytes)?, schema, page, query, cancel)
+        wdc_page(&Wdc::parse(bytes)?, schema, page, query, regex, cancel)
     }
 }
 fn sql_table_name(asset: &crate::assets::Asset) -> String {
@@ -260,6 +340,14 @@ impl SourceView {
         };
         self.load_data_page(page, query, cx);
     }
+    pub(super) fn toggle_data_regex(&mut self, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        self.prefs.remember_data_regex(!self.prefs.data_regex);
+        self.apply_data_filter(cx);
+        cx.notify();
+    }
     pub(super) fn apply_data_filter(&mut self, cx: &mut Context<Self>) {
         self.load_data_page(0, self.data_query.trim().to_owned(), cx);
     }
@@ -276,7 +364,9 @@ impl SourceView {
         let Some(current) = asset.data.as_ref().and_then(|data| data.table.as_ref()) else {
             return;
         };
+        let regex = self.prefs.data_regex;
         if query == current.query
+            && regex == current.regex
             && (page == current.page || (page > current.page && !current.more))
         {
             return;
@@ -290,7 +380,9 @@ impl SourceView {
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move { read_page(&bytes, &schema, page, &query, &cancel) })
+                .background_spawn(async move {
+                    read_page(&bytes, &schema, page, &query, regex, &cancel)
+                })
                 .await;
             this.update(cx, |view, cx| {
                 view.loading = false;
@@ -631,7 +723,7 @@ impl SourceView {
                             .border_color(rgb(0x6c757d))
                             .rounded_md()
                             .child(if self.data_query.is_empty() {
-                                self.t("Filter data rows").to_owned()
+                                self.t("Filter data rows (Column:value)").to_owned()
                             } else {
                                 self.data_query.clone()
                             })
@@ -643,6 +735,18 @@ impl SourceView {
                             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                                 view.data_filter_key(event, window, cx)
                             })),
+                    )
+                    .child(
+                        btn(
+                            "data-regex",
+                            if self.prefs.data_regex {
+                                "☑ Regex"
+                            } else {
+                                "☐ Regex"
+                            },
+                            self.prefs.data_regex,
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| view.toggle_data_regex(cx))),
                     )
                     .child(
                         btn("data-filter", "Search", true)
@@ -745,6 +849,26 @@ impl SourceView {
 mod tests {
     use super::*;
     #[test]
+    fn column_filter_and_regex_are_bounded_and_literal_fallback_works() {
+        let schema = Schema::select(
+            "COLUMNS\nint ID\nstring Name\n\nBUILD 1.2.3.4\n$id$ID<u32>\nName\n",
+            Some("1.2.3.4"),
+            None,
+        )
+        .unwrap();
+        let row = vec!["42".into(), "Test Chair".into()];
+        assert!(RowFilter::new(&schema, "id:42 Name:\"Test Chair\"", false).matches(&row));
+        assert!(RowFilter::new(&schema, "NAME:chair 42", false).matches(&row));
+        assert!(!RowFilter::new(&schema, "id:chair", false).matches(&row));
+        assert!(RowFilter::new(&schema, "Name:^test.*chair$ ID:^42$", true).matches(&row));
+        assert!(!RowFilter::new(&schema, "Name:^Test$", true).matches(&row));
+        assert!(RowFilter::new(&schema, "Name:[", true).matches(&["42".into(), "a[b".into()]));
+        assert!(
+            RowFilter::new(&schema, "unknown:value", false)
+                .matches(&["1".into(), "unknown:value".into()])
+        );
+    }
+    #[test]
     fn paged_dbc_and_selected_csv() {
         let mut bytes = b"WDBC".to_vec();
         for n in [65u32, 1, 4, 1] {
@@ -761,7 +885,7 @@ mod tests {
         )
         .unwrap();
         let token = AtomicBool::new(false);
-        let mut page = read_page(&bytes, &schema, 1, "", &token).unwrap();
+        let mut page = read_page(&bytes, &schema, 1, "", false, &token).unwrap();
         assert_eq!(page.rows.len(), 32);
         assert!(page.more);
         assert_eq!(page.rows[0], ["32"]);
@@ -775,13 +899,13 @@ mod tests {
         let mut all = Vec::new();
         write_table_sql(&bytes, &schema, "Test", &mut all, &token, false).unwrap();
         assert!(String::from_utf8(all).unwrap().contains("(64);"));
-        let mut last = read_page(&bytes, &schema, 2, "", &token).unwrap();
+        let mut last = read_page(&bytes, &schema, 2, "", false, &token).unwrap();
         assert_eq!(last.rows, [vec!["64".to_string()]]);
         assert!(!last.more);
         last.inherit_selection(&mut page);
         last.toggle(0).unwrap();
         assert_eq!(last.copy_csv(&schema).unwrap(), "ID\n32\n63\n64\n");
-        let mut filtered = read_page(&bytes, &schema, 0, "64", &token).unwrap();
+        let mut filtered = read_page(&bytes, &schema, 0, "64", false, &token).unwrap();
         filtered.inherit_selection(&mut last);
         assert!(filtered.is_selected(0));
         filtered.toggle(0).unwrap();
@@ -789,16 +913,16 @@ mod tests {
         assert_eq!(filtered.copy_csv(&schema).unwrap(), "ID\n32\n63\n");
         filtered.clear_selection();
         assert!(filtered.copy_csv(&schema).is_none());
-        let matching = read_page(&bytes, &schema, 0, "64", &token).unwrap();
+        let matching = read_page(&bytes, &schema, 0, "64", false, &token).unwrap();
         assert_eq!(matching.rows, [vec!["64".to_string()]]);
         assert!(!matching.more);
         assert!(
-            read_page(&bytes, &schema, 0, "no match", &token)
+            read_page(&bytes, &schema, 0, "no match", false, &token)
                 .unwrap()
                 .rows
                 .is_empty()
         );
         token.store(true, Ordering::Relaxed);
-        assert!(read_page(&bytes, &schema, 1, "", &token).is_err());
+        assert!(read_page(&bytes, &schema, 1, "", false, &token).is_err());
     }
 }

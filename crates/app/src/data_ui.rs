@@ -39,7 +39,7 @@ fn typed_preview(
             let row = schema.dbc_row(&table, i)?;
             preview.push_str(&format!("\n{i}: {:?}", &row[..row.len().min(8)]));
         }
-        let grid = crate::data_grid::dbc_page(&table, &schema, 0, "", cancel)?;
+        let grid = crate::data_grid::dbc_page(&table, &schema, 0, "", false, cancel)?;
         (schema, preview, grid)
     } else {
         let table = Wdc::parse(bytes)?;
@@ -60,7 +60,7 @@ fn typed_preview(
         for (id, row) in table.typed_preview(&schema, 6)? {
             preview.push_str(&format!("\n{id}: {:?}", &row[..row.len().min(8)]));
         }
-        let grid = crate::data_grid::wdc_page(&table, &schema, 0, "", cancel)?;
+        let grid = crate::data_grid::wdc_page(&table, &schema, 0, "", false, cancel)?;
         (schema, preview, grid)
     };
     Ok((
