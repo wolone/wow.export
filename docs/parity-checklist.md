@@ -1,13 +1,13 @@
 # Rust 与原版功能等价清单
 
-**2026-12-31 复核**：M0–M7 可运行候选已完成；下表以 rust 分支 d9fc4461 及后续实际验收为基准。114 项 Rust 离线测试、1 项需公开网络的测试忽略、4 项 Blender Python 静态测试；合成 GPUI 验收按功能执行。不是按代码行估算的迁移百分比，也不等同于真实客户端像素级验收。
+**2026-12-31 复核**：M0–M7 可运行候选已完成；下表以 rust 分支 d9fc4461 及后续实际验收为基准。115 项 Rust 离线测试、1 项需公开网络的测试忽略、4 项 Blender Python 静态测试；合成 GPUI 验收按功能执行。不是按代码行估算的迁移百分比，也不等同于真实客户端像素级验收。
 
 | 优先级 | 原版入口/模块 | 已实现并有合成验收 | 仍待迁移/验收 |
 | --- | --- | --- | --- |
 | P0 | CASC 初始化、Listfile、DBD | 本地/CDN、MPQ，Listfile、TACT、DBD/FDID manifest 自动读取/缓存与手动覆盖 | 实际公开在线元数据及用户的真实版本、异常与加密资源 |
 | P0 | 资源浏览 | 原版布局的源选择、图标导航、Raw、Install、Data/Text/Fonts/Textures/Models/Maps/目录工作区，帮助/变更日志/设置，中英界面 | 其余原版高级设置与真实视觉对照；未知文件识别 |
 | P0 | Characters/Creatures/ItemSets/Items/Decor | 真实目录关系、默认/条件身体模型、外部蒙皮集合、固定外观、皮肤合成、NPC/角色装备及原版槽位、套装成员、附着/复位和模型导出 | 真实复杂装备组合、未支持材质及视觉核对 |
-| P1 | Models M2/WMO | 静态纹理 CPU 预览、几何组、M2/SKEL/AFID 动画、WMO 附属组与布局 CSV、全局 WMO WDT、原版 WMO 小地图 | GPU 材质/透明混合、更多动画插值、真实 3D 交互性能和场景 |
+| P1 | Models M2/WMO | 静态纹理 CPU 预览、现代 M2 碰撞网格、几何组、M2/SKEL/AFID 动画、WMO 附属组与布局 CSV、全局 WMO WDT、原版 WMO 小地图 | GPU 材质/透明混合、更多动画插值、真实 3D 交互性能和场景 |
 | P1 | Maps | WDT/ADT 分块 RAW、MPHD 附件、OBJ0/1、LOD、嵌套 M2/WMO、DB2 GameObjects、洞/高度图/液体、遭遇标记、512 小地图与选区 PNG/JSON、Alpha Maps 分块及整图、CPU 1K/4K 和分块8K/16K | 原版完整 GPU 地形烘焙、完整超高分辨率真实性能、更多地图渲染与真实场景 |
 | P1 | Zones | Area/UiMap 目录、资料片、相位图层、底图/叠加层、独立相位多选及原分辨率 PNG/WebP 批量导出 |真实客户端数据与视觉核对 |
 | P1 | Data/DB2 | WDBC、WDC2–5 固定记录、WDC2/1SLC/WDC3–5 无压缩稀疏、DBD typed CSV、字段/正则筛选与跨页选择 CSV/SQL、整表 SQL、显式可选 DDL | 更多稀疏压缩/加密与不一致记录计数；真实表/版本 |
@@ -142,3 +142,5 @@
 - Maps 数据库场景物件：独立 ADT M2/WMO 和 GameObjects 勾选，后者显式启用；真实 Map DB2 ID 对应 GameObjects.OwnerID，DisplayID 关联 GameObjectDisplayInfo.FileDataID，使用原版 MAP_OFFSET 与选定瓦片严格内部范围筛选，保留 Pos、Rot 四元数和 Scale、记录 ID、Type=gobj，复用已验证 M2 模型导出及 Blender CSV 契约。未知地图 ID/Listfile 明确提示，无法解析模型跳过并计数。113 项 Rust 测试、Clippy、12 资源合成两瓦片真实 GPUI 浮点/数组 DB2 及 GOBJ OBJ/CSV、Python Blender 文件契约和既有嵌套 WMO 场景回归通过；真实游戏物件和 Blender 渲染未验证。字段参考 [GameObjects](https://github.com/wowdev/WoWDBDefs/blob/master/definitions/GameObjects.dbd)、[GameObjectDisplayInfo](https://github.com/wowdev/WoWDBDefs/blob/master/definitions/GameObjectDisplayInfo.dbd) 与原版 tab_maps/ADTExporter。
 
 - 全局正则筛选：Settings/资源搜索/数据表共用持久化开关，抽取同一受限 matcher，应用于原始 FDID/路径、分类交集、Map ID/地图名、角色/物品/装饰目录与成员 ID、Zones、安装文件、角色装备选择和 Data 列搜索；无效正则回退普通匹配，普通 ID 保持准确数字匹配。114 项 Rust 测试、Clippy、GPUI 实际模型目录正则 ID 交集/普通筛选恢复以及 65 记录 Data 列筛选/导出回归通过。外部 JS 环视/回溯引用不支持。
+
+- M2 碰撞网格：显式可选现代 MD21 碰撞三角索引、位置及法线数组，边界/数值/索引验证，坐标转换与既有 WoW -> OBJ 一致；面法线逐三角扩展，缺法线按几何计算。OBJ/STL 主模型导出可附带独立 file_ID.phys.obj，默认关闭，缺碰撞给出提示，不覆盖已有文件。115 项 Rust 测试、Clippy、实际合成 MD21 4 资源 GPUI 碰撞 OBJ 坐标与法线、独立主 OBJ/MTL 和数据回归通过；旧格式碰撞和地图附属模型碰撞尚待迁移。

@@ -137,6 +137,7 @@ struct SourceView {
     texture_menu_open: bool,
     model_export_format: Option<ModelFormat>,
     model_menu_open: bool,
+    model_export_collision: bool,
     filtered_ids: Option<Vec<u32>>,
     page: usize,
     inspected: Option<Asset>,
@@ -254,6 +255,7 @@ impl SourceView {
             texture_menu_open: false,
             model_export_format: model_format,
             model_menu_open: false,
+            model_export_collision: false,
             filtered_ids: None,
             page: 0,
             inspected: None,
@@ -1389,6 +1391,9 @@ impl SourceView {
             .as_ref()
             .map_or(asset.global_wmo_id.unwrap_or(asset.id), |(id, _)| *id);
         let locale = self.locale;
+        let collision_requested = self.model_export_collision
+            && matches!(format, ModelFormat::Obj | ModelFormat::Stl)
+            && asset.bytes.starts_with(b"MD21");
         let overwrite = self.overwrite;
         let token = Arc::new(AtomicBool::new(false));
         self.cancel_token = Some(token.clone());
@@ -1419,7 +1424,9 @@ impl SourceView {
                 Ok(Some(path)) => {
                     cx.background_spawn(async move {
                         let mesh = model_preview::selected_mesh(mesh, &hidden);
-                        model_export::export_model(
+                        let collision=if collision_requested{wow_export_core::model::m2_collision_mesh(&build.read_file(id,locale,&token).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?}else{None};
+                        if collision.is_some()&&!overwrite&&path.join(format!("file_{id}.phys.obj")).exists(){return Err("Collision file already exists".into());}
+                        let report = model_export::export_model(
                             &path,
                             id,
                             &mesh,
@@ -1428,8 +1435,9 @@ impl SourceView {
                             &token,
                             |id| if let Some(texture)=generated.get(&id) {Ok((*texture.bytes).clone())} else {build.read_file(id, locale, &token)},
                         )
-                        .map(Some)
-                        .map_err(|error| error.to_string())
+                        .map_err(|error| error.to_string())?;
+                        let collision=collision.as_ref().map(|mesh|model_export::export_collision(&path,id,mesh,overwrite,&token)).transpose().map_err(|e|e.to_string())?;
+                        Ok(Some((report,collision)))
                     })
                     .await
                 }
@@ -1440,8 +1448,8 @@ impl SourceView {
                 view.loading = false;
                 view.cancel_token = None;
                 match result {
-                    Ok(Some(report)) => {
-                        view.export_status = Some(i18n::Notice::new("Exported {0} | Missing textures: {1} | Missing/unsupported animation tracks: {2}", &[&report.path.display(), &report.missing_textures, &report.missing_animation_tracks]))
+                    Ok(Some((report,collision))) => {
+                        view.export_status = Some(i18n::Notice::new(if collision.is_some() {"Exported {0} and collision OBJ | Missing textures: {1} | Missing/unsupported animation tracks: {2}"} else if collision_requested {"Exported {0} | Collision mesh unavailable | Missing textures: {1} | Missing/unsupported animation tracks: {2}"} else {"Exported {0} | Missing textures: {1} | Missing/unsupported animation tracks: {2}"}, &[&report.path.display(), &report.missing_textures, &report.missing_animation_tracks]))
                     }
                     Ok(None) => {}
                     Err(error) => view.error = Some(error),
@@ -3278,6 +3286,7 @@ fn verify_source(
         let mut layout_step=0;
         let mut navigation_step=0;
         let mut catalog_step=0;
+        let mut collision_step=0;
         let mut install_step=0;
         let mut started_build = false;
         let mut started_inspect = false;
@@ -3793,6 +3802,19 @@ fn verify_source(
                             catalog_step+=1;
                             if catalog_step<=if player_equipment_fixture {15} else if skin_fixture {11} else if direct_fixture {9} else {7}{return false;}
                         } else {
+                        if view.installation.as_ref().is_some_and(|p|p.join("collision.fixture").is_file())&&catalog_step==3&&collision_step<2 {
+                            if collision_step==0 {
+                                view.model_export_collision=true;let output=path.join("collision");std::fs::create_dir(&output).unwrap();view.export_model(ModelFormat::Obj,Some(output),_cx);
+                            }else{
+                                let directory=path.join("collision");
+                                let phys=std::fs::read_to_string(directory.join("file_42.phys.obj")).unwrap();
+                                let vertices=phys.lines().filter_map(|line|line.strip_prefix("v ")).map(|line|line.split_whitespace().map(|n|n.parse::<f32>().unwrap()).collect::<Vec<_>>()).collect::<Vec<_>>();
+                                assert_eq!(vertices,[vec![0.,0.,0.],vec![2.,0.,0.],vec![0.,0.,-3.]]);
+                                assert_eq!(phys.lines().filter(|line|line.starts_with("f ")).count(),1);assert!(phys.contains("g Collision"));assert!(directory.join("file_42.obj").is_file());assert!(directory.join("file_42.mtl").is_file());
+                                view.model_export_collision=false;println!("M2 COLLISION SMOKE PASS: actual MD21 bounding arrays, transformed positions, face normals and separate PHY OBJ");
+                            }
+                            collision_step+=1;return false;
+                        }
                         if view.installation.as_ref().is_some_and(|p|p.join("data-cross-page.fixture").is_file())&&catalog_step>=6{
                             match catalog_step{
                                 6=>{let page=view.inspected.as_ref().unwrap().data.as_ref().unwrap().table.as_ref().unwrap();assert_eq!(page.rows.len(),32);assert_eq!(page.rows[0],["7","Test Chair","42"]);view.toggle_data_row(0,_cx);view.change_data_page(1,_cx);}

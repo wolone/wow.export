@@ -41,6 +41,15 @@ impl Language {
                 "批量导出使用已配置目录；单文件导出对话框默认打开该目录。"
             }
             "Use default directory" => "使用默认目录",
+            "☑ Export collision OBJ" => "☑ 导出碰撞网格 OBJ",
+            "☐ Export collision OBJ" => "☐ 导出碰撞网格 OBJ",
+            "Collision file already exists" => "碰撞文件已存在",
+            "Exported {0} and collision OBJ | Missing textures: {1} | Missing/unsupported animation tracks: {2}" => {
+                "已导出 {0} 和碰撞 OBJ | 缺失纹理：{1} | 缺失/不支持的动画轨道：{2}"
+            }
+            "Exported {0} | Collision mesh unavailable | Missing textures: {1} | Missing/unsupported animation tracks: {2}" => {
+                "已导出 {0} | 碰撞网格不可用 | 缺失纹理：{1} | 缺失/不支持的动画轨道：{2}"
+            }
             "Texture export format" => "纹理导出格式",
             "Model export format" => "模型导出格式",
             "Export safety" => "导出安全",

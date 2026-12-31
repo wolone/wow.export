@@ -49,6 +49,20 @@ fn sidecar(path: &Path, bytes: &[u8], overwrite: bool, cancel: &AtomicBool) -> i
     write_atomic(path, overwrite, cancel, |file| file.write_all(bytes))
 }
 
+/// Optional physics OBJ, kept separate from visual mesh/material export.
+pub fn export_collision(
+    directory: &Path,
+    id: u32,
+    mesh: &Mesh,
+    overwrite: bool,
+    cancel: &AtomicBool,
+) -> io::Result<PathBuf> {
+    let path = directory.join(format!("file_{id}.phys.obj"));
+    write_atomic(&path, overwrite, cancel, |file| {
+        write_obj(mesh, None, std::io::BufWriter::new(file))
+    })?;
+    Ok(path)
+}
 pub fn export_model(
     directory: &Path,
     id: u32,

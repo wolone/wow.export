@@ -57,6 +57,97 @@ impl Mesh {
     }
 }
 
+/// Decode the optional modern M2 bounding collision mesh independently of the rendered skin.
+/// Face normals are expanded per triangle; absent normals are derived from geometry.
+pub fn m2_collision_mesh(data: &[u8]) -> io::Result<Option<Mesh>> {
+    if !data.starts_with(b"MD21") {
+        return Ok(None);
+    }
+    let entries = chunks(data)?;
+    let body = required(&entries, b"MD21")?;
+    if body.len() < 240 || !body.starts_with(b"MD20") {
+        return Ok(None);
+    }
+    let indices = u16s(array(body, 216, 2, MAX_INDICES)?)?;
+    let positions = array(body, 224, 12, MAX_VERTICES)?
+        .as_chunks::<12>()
+        .0
+        .iter()
+        .map(|v| vector(v, 0))
+        .collect::<io::Result<Vec<_>>>()?;
+    if indices.is_empty() && positions.is_empty() {
+        return Ok(None);
+    }
+    if indices.is_empty()
+        || positions.is_empty()
+        || !indices.len().is_multiple_of(3)
+        || indices.iter().any(|&i| usize::from(i) >= positions.len())
+    {
+        return Err(invalid("invalid M2 collision triangles"));
+    }
+    let normals = array(body, 232, 12, MAX_VERTICES)?
+        .as_chunks::<12>()
+        .0
+        .iter()
+        .map(|v| vector(v, 0))
+        .collect::<io::Result<Vec<_>>>()?;
+    let vertex = |position, normal| Vertex {
+        position,
+        normal,
+        uv: [0.; 2],
+        uv2: [0.; 2],
+        weights: [0; 4],
+        joints: [0; 4],
+    };
+    let (vertices, indices) = if normals.len() == positions.len() {
+        (
+            positions
+                .into_iter()
+                .zip(normals)
+                .map(|(p, n)| vertex(p, n))
+                .collect(),
+            indices.into_iter().map(u32::from).collect(),
+        )
+    } else {
+        if !normals.is_empty() && normals.len() != indices.len() / 3 {
+            return Err(invalid("invalid M2 collision normal count"));
+        }
+        if indices.len() > MAX_VERTICES {
+            return Err(invalid("M2 collision face expansion exceeds item budget"));
+        }
+        let mut vertices = Vec::with_capacity(indices.len());
+        for (face, triangle) in indices.as_chunks::<3>().0.iter().enumerate() {
+            let [a, b, c] = triangle.map(|i| positions[usize::from(i)]);
+            let normal = normals.get(face).copied().unwrap_or_else(|| {
+                let u: [f64; 3] = std::array::from_fn(|i| f64::from(b[i]) - f64::from(a[i]));
+                let v: [f64; 3] = std::array::from_fn(|i| f64::from(c[i]) - f64::from(a[i]));
+                let n = [
+                    u[1] * v[2] - u[2] * v[1],
+                    u[2] * v[0] - u[0] * v[2],
+                    u[0] * v[1] - u[1] * v[0],
+                ];
+                let length = n.iter().map(|x| x * x).sum::<f64>().sqrt();
+                if length > f64::EPSILON {
+                    n.map(|x| (x / length) as f32)
+                } else {
+                    [0., 1., 0.]
+                }
+            });
+            vertices.extend([vertex(a, normal), vertex(b, normal), vertex(c, normal)]);
+        }
+        let indices = (0..vertices.len() as u32).collect();
+        (vertices, indices)
+    };
+    Ok(Some(Mesh {
+        vertices,
+        primitives: vec![Primitive {
+            name: "Collision".into(),
+            indices,
+            materials: Vec::new(),
+        }],
+        rig: Rig::default(),
+    }))
+}
 /// Chunked modern M2. Skin meshes reference a separate SFID resource.
 pub struct M2 {
     vertices: Vec<Vertex>,
@@ -604,6 +695,46 @@ pub(crate) fn invalid(message: &'static str) -> io::Error {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn modern_m2_collision_bounds_face_normals_and_geometry() {
+        let mut body = vec![0u8; 240];
+        body[..4].copy_from_slice(b"MD20");
+        let put = |b: &mut [u8], at: usize, n: u32| b[at..at + 4].copy_from_slice(&n.to_le_bytes());
+        for (at, n) in [
+            (216, 3),
+            (220, 240),
+            (224, 3),
+            (228, 246),
+            (232, 1),
+            (236, 282),
+        ] {
+            put(&mut body, at, n);
+        }
+        for i in [0u16, 1, 2] {
+            body.extend(i.to_le_bytes());
+        }
+        for n in [0f32, 0., 0., 2., 0., 0., 0., 3., 0., 0., 0., 1.] {
+            body.extend(n.to_le_bytes());
+        }
+        let wrap = |body: &[u8]| {
+            let mut data = b"MD21".to_vec();
+            data.extend((body.len() as u32).to_le_bytes());
+            data.extend(body);
+            data
+        };
+        let data = wrap(&body);
+        let mesh = super::m2_collision_mesh(&data).unwrap().unwrap();
+        assert_eq!(mesh.triangle_count(), 1);
+        assert_eq!(mesh.vertices[1].position, [2., 0., 0.]);
+        assert_eq!(mesh.vertices[2].position, [0., 0., -3.]);
+        assert_eq!(mesh.vertices[0].normal, [0., 1., 0.]);
+        put(&mut body, 232, 0);
+        let mesh = super::m2_collision_mesh(&wrap(&body)).unwrap().unwrap();
+        assert_eq!(mesh.vertices[0].normal, [0., 1., 0.]);
+        put(&mut body, 220, u32::MAX);
+        assert!(super::m2_collision_mesh(&wrap(&body)).is_err());
+        assert!(super::m2_collision_mesh(b"MD20").unwrap().is_none());
+    }
     use super::*;
     #[test]
     fn creature_variant_slots_preserve_zero_and_nonreplaceable_textures() {

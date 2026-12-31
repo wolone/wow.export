@@ -487,6 +487,10 @@ impl SourceView {
                                         }),
                                     )),
                             )
+                            .when(asset.bytes.starts_with(b"MD21")&&matches!(selected_format,Some(ModelFormat::Obj|ModelFormat::Stl)),|p|p.child(
+                                button("model-export-collision",if self.model_export_collision{"☑ Export collision OBJ"}else{"☐ Export collision OBJ"},self.model_export_collision)
+                                    .on_click(cx.listener(|view,_,_,cx|{if !view.loading{view.model_export_collision = !view.model_export_collision;cx.notify();}}))
+                            ))
                             .when(self.model_menu_open, |p| {
                                 p.child(
                                     div().flex().flex_wrap().justify_end().gap_2().children(
