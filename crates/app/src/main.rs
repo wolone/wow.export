@@ -1642,6 +1642,20 @@ impl SourceView {
         path: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
+        self.export_asset_impl(format, path, false, cx);
+    }
+
+    fn export_model_raw(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.export_asset_impl(ExportFormat::Raw, path, true, cx);
+    }
+
+    fn export_asset_impl(
+        &mut self,
+        format: ExportFormat,
+        path: Option<PathBuf>,
+        model_raw: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.loading {
             return;
         }
@@ -1661,7 +1675,21 @@ impl SourceView {
             .display_name
             .as_deref()
             .or_else(|| self.listfile.as_ref().and_then(|list| list.name(asset.id)));
-        let suggested = format.filename(asset.id, name);
+        let raw_options = self.prefs.raw_model_options;
+        let raw_bundle = model_raw && bytes.starts_with(b"MD21") && raw_options.enabled();
+        let build = self.active_build.clone();
+        if raw_bundle && build.is_none() {
+            return;
+        }
+        let (id, locale, textures) = (asset.id, self.locale, self.prefs.model_options.textures);
+        let suggested = format.filename(
+            asset.id,
+            name.or(if model_raw && bytes.starts_with(b"MD21") {
+                Some("model.m2")
+            } else {
+                None
+            }),
+        );
         let options = ExportOptions {
             format,
             level,
@@ -1690,6 +1718,25 @@ impl SourceView {
             let result = match picked {
                 Ok(Some(path)) => {
                     cx.background_spawn(async move {
+                        if raw_bundle && let Some(build) = build {
+                            return model_export::export_raw_model(
+                                &path,
+                                id,
+                                &bytes,
+                                raw_options,
+                                textures,
+                                options.overwrite,
+                                &token,
+                                |id| build.read_file(id, locale, &token),
+                            )
+                            .map(|(count, missing)| {
+                                Some(i18n::Notice::new(
+                                    "Exported {0} | Raw dependencies: {1} | Missing: {2}",
+                                    &[&path.display(), &count, &missing],
+                                ))
+                            })
+                            .map_err(|error| error.to_string());
+                        }
                         let result = if format == ExportFormat::Csv
                             && let Some(schema) = schema
                         {
@@ -1710,7 +1757,7 @@ impl SourceView {
                             assets::export(&path, &bytes, options, &token)
                         };
                         result
-                            .map(|()| Some(path))
+                            .map(|()| Some(i18n::Notice::new("Exported {0}", &[&path.display()])))
                             .map_err(|error| error.to_string())
                     })
                     .await
@@ -1722,10 +1769,7 @@ impl SourceView {
                 view.loading = false;
                 view.cancel_token = None;
                 match result {
-                    Ok(Some(path)) => {
-                        view.export_status =
-                            Some(i18n::Notice::new("Exported {0}", &[&path.display()]))
-                    }
+                    Ok(Some(notice)) => view.export_status = Some(notice),
                     Ok(None) => {}
                     Err(error) => view.error = Some(error),
                 }
@@ -3683,6 +3727,16 @@ fn verify_source(
                             }
                             catalog_step+=1;
                             if catalog_step<=if minimap_fixture{4}else{3}{return false;}
+                        } else if view.installation.as_ref().is_some_and(|p|p.join("raw-model.fixture").is_file()) {
+                            match catalog_step {
+                                0=>view.inspect_variant(42,None,Vec::new(),None,None,_cx),
+                                1=>{assert!(view.inspected.as_ref().unwrap().bytes.starts_with(b"MD21"));view.prefs.remember_raw_model_options(Default::default());view.export_model_raw(Some(path.join("single.m2")),_cx);}
+                                2=>{assert_eq!(std::fs::read(path.join("single.m2")).unwrap(),*view.inspected.as_ref().unwrap().bytes);assert!(!path.join("single.manifest.json").exists());view.prefs.remember_raw_model_options(model_export::RawModelOptions{skins:true,skeleton:true,bones:true,animations:true});view.export_asset(ExportFormat::Raw,Some(path.join("generic.m2")),_cx);}
+                                3=>{assert!(!path.join("generic.manifest.json").exists());view.export_model_raw(Some(path.join("bundle.m2")),_cx);}
+                                _=>{let build=view.active_build.as_ref().unwrap();let token=AtomicBool::new(false);assert_eq!(std::fs::read(path.join("bundle.m2")).unwrap(),build.read_file(42,view.locale,&token).unwrap());for (id,ext) in [(43,"skin"),(44,"blp"),(48,"anim")]{assert_eq!(std::fs::read(path.join(format!("file_{id}.{ext}"))).unwrap(),build.read_file(id,view.locale,&token).unwrap());}let doc:serde_json::Value=serde_json::from_slice(&std::fs::read(path.join("bundle.manifest.json")).unwrap()).unwrap();assert_eq!(doc["fileDataID"],42);assert_eq!(doc["missing"],0);assert_eq!(doc["dependencies"].as_array().unwrap().len(),3);println!("RAW MODEL SMOKE PASS: exact M2, SKIN, BLP, AFID sources, manifest, defaults and generic RAW isolation");}
+                            }
+                            catalog_step+=1;
+                            if catalog_step<=4{return false;}
                         } else if view.installation.as_ref().is_some_and(|p|p.join("pose-export.fixture").is_file()) {
                             match catalog_step {
                                 0=>{view.inspect_variant(42,None,Vec::new(),None,None,_cx);}

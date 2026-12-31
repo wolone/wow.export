@@ -283,6 +283,12 @@ impl SourceView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let options = self.prefs.model_options;
+        let raw_skins = format.is_none()
+            && self.prefs.raw_model_options.skins
+            && self
+                .inspected
+                .as_ref()
+                .is_some_and(|asset| asset.bytes.starts_with(b"MD21"));
         let is_m2 = self.inspected.as_ref().is_some_and(|asset| {
             asset.bytes.starts_with(b"MD20") || asset.bytes.starts_with(b"MD21")
         });
@@ -291,7 +297,7 @@ impl SourceView {
                 (
                     "Export model textures",
                     options.textures,
-                    format.is_some_and(|f| f != ModelFormat::Stl),
+                    raw_skins || format.is_some_and(|f| f != ModelFormat::Stl),
                 ),
                 (
                     "Export texture alpha",
@@ -337,6 +343,46 @@ impl SourceView {
                                 _ => options.apply_pose = !options.apply_pose,
                             }
                             view.prefs.remember_model_options(options);
+                            cx.notify();
+                        }
+                    }))
+            }),
+        )
+    }
+    fn raw_model_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let options = self.prefs.raw_model_options;
+        div().flex().flex_wrap().gap_1().children(
+            [
+                ("Export raw skins", options.skins),
+                ("Export raw skeleton", options.skeleton),
+                ("Export raw bones", options.bones),
+                ("Export raw animations", options.animations),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (label, active))| {
+                div()
+                    .id(("raw-model-option", index))
+                    .role(Role::Button)
+                    .cursor_pointer()
+                    .px_2()
+                    .py_1()
+                    .bg(rgb(if active { 0x22b549 } else { 0x3c4147 }))
+                    .child(format!(
+                        "{} {}",
+                        if active { "[x]" } else { "[ ]" },
+                        self.t(label)
+                    ))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if !view.loading {
+                            let mut options = view.prefs.raw_model_options;
+                            match index {
+                                0 => options.skins = !options.skins,
+                                1 => options.skeleton = !options.skeleton,
+                                2 => options.bones = !options.bones,
+                                _ => options.animations = !options.animations,
+                            }
+                            view.prefs.remember_raw_model_options(options);
                             cx.notify();
                         }
                     }))
@@ -538,11 +584,7 @@ impl SourceView {
                                                     Some(format) => {
                                                         view.export_model(format, None, cx)
                                                     }
-                                                    None => view.export_asset(
-                                                        ExportFormat::Raw,
-                                                        None,
-                                                        cx,
-                                                    ),
+                                                    None => view.export_model_raw(None,cx),
                                                 },
                                             ),
                                         ),
@@ -554,6 +596,7 @@ impl SourceView {
                                         }),
                                     )),
                             )
+                            .when(selected_format.is_none() && asset.bytes.starts_with(b"MD21"),|p|p.child(self.raw_model_controls(cx)))
                             .child(self.model_export_option_controls(selected_format,false,cx))
                              .when((asset.bytes.starts_with(b"MD21")||asset.bytes.starts_with(b"MD20"))&&matches!(selected_format,Some(ModelFormat::Obj|ModelFormat::Stl)),|p|p.child(
                                 button("model-export-collision",if self.model_export_collision{"☑ Export collision OBJ"}else{"☐ Export collision OBJ"},self.model_export_collision)

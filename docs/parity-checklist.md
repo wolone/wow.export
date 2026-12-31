@@ -162,3 +162,5 @@
 - 原版模型的纹理/Alpha/动画导出选项：Models 导出面板和 Maps 子模型共享本地持久偏好，纹理关闭不读取/写入 PNG，Alpha 关闭输出不透明 RGB 保留色值，glTF/GLB 动画关闭保留 skin 和骨骼、跳过外部轨道读取；WMO 根及嵌套模型沿用设置，地图地形 atlas 独立。默认继续保持 Rust 已有全开启行为（原 JS 动画默认关闭，现可自由切换）。120 项测试、Clippy；实际合成 GPUI 验证无纹理/动画 GLB、Alpha 128/255 OBJ PNG、完整双动画 GLB、WMO/ADT 子模型关闭纹理和默认碰撞四项路径共五场景通过。原版 Apply pose、RAW 依赖选项与拆分 WMO 组待后续。
 
 - 原版 Apply pose：OBJ/STL 当前所选动画时间与可见组按已验证的 CPU 骨骼矩阵烘焙位置及归一化混合法线（原版 mat3 不含平移），不修改预览绑定模型、UV、碰撞附加网格或 glTF/GLB 骨骼动画；无权重顶点保持原状，超 20 万顶点/无效姿态明确报错可关闭开关，默认开启并持久化。121 项 Rust 测试、Clippy；实际 5 资源 GPUI 验证 500ms 平移+90°法线旋转、STL 坐标、关闭后绑定 OBJ、GLB 骨骼及 2 动画且保持原始顶点，普通模型选项和 AFID 回归通过。真实客户端/GPU 变形对照待验收。
+
+- 现代 M2 RAW 依赖导出：Models RAW 独立设置（默认关闭，保留单文件行为），按原始 SFID 主皮肤/LOD、TXID 原始 BLP、SKID/SKPD 骨架及父骨架、BFID、AFID 动画 ID 与变体输出；使用安全的 FileDataID 文件名，保持字节不变，骨架链与总依赖有界、去重读取、缺失记录、取消和禁止覆盖。清单提供原版分组字段与完整父子关系，普通 RAW 不附带依赖。122 项 Rust 测试和 Clippy 通过；合成 CASC GPUI 验证 M2/SKIN/BLP/ANIM 字节完全一致、默认和普通 RAW 不附带清单，既有 AFID 动画预览回归通过；嵌套骨架/LOD/BFID/缺失/重复/取消使用合成单测。旧版名称依赖及 WMO RAW 尚待继续，真实客户端资产仍未验收。

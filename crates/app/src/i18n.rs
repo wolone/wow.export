@@ -51,6 +51,13 @@ impl Language {
                 "已导出 {0} | 碰撞网格不可用 | 缺失纹理：{1} | 缺失/不支持的动画轨道：{2}"
             }
             "Texture export format" => "纹理导出格式",
+            "Export raw skins" => "导出原始皮肤文件",
+            "Export raw skeleton" => "导出原始骨架文件",
+            "Export raw bones" => "导出原始骨骼文件",
+            "Export raw animations" => "导出原始动画文件",
+            "Exported {0} | Raw dependencies: {1} | Missing: {2}" => {
+                "已导出 {0} | 原始依赖：{1} | 缺失：{2}"
+            }
             "Model export format" => "模型导出格式",
             "Export model textures" => "导出模型纹理",
             "Export texture alpha" => "导出纹理 Alpha",

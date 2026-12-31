@@ -158,6 +158,94 @@ pub fn m2_collision_mesh(data: &[u8]) -> io::Result<Option<Mesh>> {
         rig: Rig::default(),
     }))
 }
+/// One raw FileDataID dependency, without decoding mesh or animation data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RawReference {
+    pub id: u32,
+    pub group: &'static str,
+    pub extension: &'static str,
+    pub animation: Option<(u16, u16)>,
+}
+
+/// Enumerate raw modern M2 or SKEL references, including extra SFID LODs.
+pub fn raw_references(data: &[u8], skeleton: bool) -> io::Result<Vec<RawReference>> {
+    let tables = chunks(data)?;
+    let mut refs = Vec::new();
+    let mut add = |id, group, extension, animation| {
+        if id != 0 {
+            refs.push(RawReference {
+                id,
+                group,
+                extension,
+                animation,
+            });
+        }
+    };
+    let read_ids = |chunk: &[u8; 4]| -> io::Result<Vec<u32>> {
+        let bytes = get(&tables, chunk).unwrap_or_default();
+        if bytes.len() > 8192 * 4 {
+            return Err(invalid("raw model dependency budget exceeded"));
+        }
+        ids(bytes)
+    };
+    if skeleton {
+        required(&tables, b"SKB1")?;
+        required(&tables, b"SKS1")?;
+        if let Some(parent) = get(&tables, b"SKPD") {
+            if parent.len() < 12 {
+                return Err(invalid("truncated SKPD"));
+            }
+            add(u32_at(parent, 8), "parentSkeleton", "skel", None);
+        }
+    } else {
+        let header = required(&tables, b"MD21")?;
+        if header.len() < 72 || !header.starts_with(b"MD20") {
+            return Err(invalid("invalid MD21 model header"));
+        }
+        let skins = read_ids(b"SFID")?;
+        let views = u32_at(header, 68) as usize;
+        if views > skins.len() {
+            return Err(invalid("M2 SFID does not contain its declared skins"));
+        }
+        for (i, id) in skins.into_iter().enumerate() {
+            add(
+                id,
+                if i < views { "skins" } else { "lodSkins" },
+                "skin",
+                None,
+            );
+        }
+        for id in read_ids(b"TXID")? {
+            add(id, "textures", "blp", None);
+        }
+        if let Some(skel) = get(&tables, b"SKID") {
+            if skel.len() != 4 {
+                return Err(invalid("invalid SKID"));
+            }
+            add(u32_at(skel, 0), "skeleton", "skel", None);
+        }
+    }
+    for id in read_ids(b"BFID")? {
+        add(id, "bones", "bone", None);
+    }
+    let (animations, tail) = get(&tables, b"AFID").unwrap_or_default().as_chunks::<8>();
+    if !tail.is_empty() || animations.len() > 8192 {
+        return Err(invalid("invalid AFID table"));
+    }
+    for entry in animations {
+        add(
+            u32_at(entry, 4),
+            "anims",
+            "anim",
+            Some((u16_at(entry, 0), u16_at(entry, 2))),
+        );
+    }
+    if refs.len() > 8192 {
+        return Err(invalid("raw model dependency budget exceeded"));
+    }
+    Ok(refs)
+}
+
 /// Chunked modern M2. Skin meshes reference a separate SFID resource.
 pub struct M2 {
     vertices: Vec<Vertex>,
