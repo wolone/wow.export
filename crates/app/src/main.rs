@@ -4278,7 +4278,15 @@ fn verify_source(
                                 if model.mesh.rig.pending_count()>0 {view.load_preview_tracks(_cx);}
                             }
                             1 => {
-                                if view.installation.as_ref().is_some_and(|p|p.join("legacy-animation.fixture").is_file()){
+                                if view.installation.as_ref().is_some_and(|p|p.join("alias-animation.fixture").is_file()){
+                                    assert_eq!(model.mesh.rig.clips.len(),5);
+                                    assert_eq!(model.mesh.rig.pending_count(),0);
+                                    assert_eq!(model.mesh.rig.clips[2].channels[0].values[1],[4.,6.,-5.,0.]);
+                                    assert_eq!(model.mesh.rig.clips[3].channels[0].values[1],[1.,3.,-2.,0.]);
+                                    assert!(model.mesh.rig.clips[4].channels.is_empty());
+                                    assert_eq!(model.mesh.rig.unsupported_tracks,1);
+                                    println!("M2 ALIAS SMOKE PASS: external/embedded target, invalid alias skipped");
+                                }else if view.installation.as_ref().is_some_and(|p|p.join("legacy-animation.fixture").is_file()){
                                     assert_eq!(model.mesh.rig.bones.len(),1);
                                     assert_eq!(model.mesh.rig.clips.len(),2);
                                     assert_eq!(model.mesh.rig.pending_count(),0);

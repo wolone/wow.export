@@ -57,6 +57,7 @@ pub struct Clip {
 #[derive(Clone, Debug, PartialEq)]
 struct Pending {
     clip: usize,
+    source: (u16, u16),
     bone: usize,
     path: TrackPath,
     step: bool,
@@ -95,8 +96,19 @@ impl Rig {
                 channels: Vec::new(),
             })
             .collect();
+        let sources: Vec<_> = (0..sequence_data.len())
+            .map(|i| animation_source(sequence_data, i))
+            .collect();
+        for (i, source) in sources.iter().enumerate() {
+            if let Some(source) = source
+                && *source != i
+                && clips[i].duration_ms == 0
+            {
+                clips[i].duration_ms = u32_at(&sequence_data[*source], 4);
+            }
+        }
         let mut bones = Vec::new();
-        let mut unsupported = 0usize;
+        let mut unsupported = sources.iter().filter(|source| source.is_none()).count();
         let mut total = 0usize;
         let mut pending = Vec::new();
         for (bone_index, bone) in bone_data.iter().enumerate() {
@@ -131,19 +143,33 @@ impl Rig {
                     if count != u32_at(vs, 0) as usize {
                         return Err(invalid("M2 keyframe timestamp/value count mismatch"));
                     }
+                    if i >= clips.len() && count != 0 {
+                        unsupported += 1;
+                    }
+                }
+                for (i, (&source, clip)) in sources.iter().zip(&mut clips).enumerate() {
+                    let Some(source) = source else { continue };
+                    // Alias descriptors can explicitly override the source offsets.
+                    let own = times
+                        .get(i)
+                        .zip(values.get(i))
+                        .filter(|(ts, _)| u32_at(*ts, 0) != 0);
+                    let Some((ts, vs)) = own.or_else(|| times.get(source).zip(values.get(source)))
+                    else {
+                        continue;
+                    };
+                    let count = u32_at(ts, 0) as usize;
                     if count == 0 {
                         continue;
                     }
-                    let Some(clip) = clips.get_mut(i) else {
-                        unsupported += 1;
-                        continue;
-                    };
                     total = total
                         .checked_add(count)
                         .filter(|&total| total <= MAX_KEYS)
                         .ok_or_else(|| invalid("M2 keyframe budget exceeded"))?;
+                    let source_seq = &sequence_data[source];
                     let track = Pending {
                         clip: i,
+                        source: (u16_at(source_seq, 0), u16_at(source_seq, 2)),
                         bone: bone_index,
                         path,
                         step: interpolation == 0,
@@ -151,7 +177,7 @@ impl Rig {
                         values: *vs,
                         file: None,
                     };
-                    if clip.flags & 0x20 == 0 {
+                    if u32_at(source_seq, 12) & 0x20 == 0 {
                         pending.push(track);
                     } else {
                         clip.channels.push(decode_channel(body, &track)?);
@@ -323,11 +349,7 @@ impl Rig {
             .map(|entry| ((u16_at(entry, 0), u16_at(entry, 2)), u32_at(entry, 4)))
             .collect();
         for pending in &mut self.pending {
-            let clip = &self.clips[pending.clip];
-            pending.file = files
-                .get(&(clip.id, clip.variation))
-                .copied()
-                .filter(|&id| id != 0);
+            pending.file = files.get(&pending.source).copied().filter(|&id| id != 0);
         }
         Ok(())
     }
@@ -340,10 +362,9 @@ impl Rig {
     ) {
         let mut files = BTreeMap::new();
         for pending in &mut self.pending {
-            let clip = &self.clips[pending.clip];
-            pending.file = *files.entry(pending.clip).or_insert_with(|| {
-                resolve(&format!("{stem}{:04}-{:02}.anim", clip.id, clip.variation))
-                    .filter(|&id| id != 0)
+            pending.file = *files.entry(pending.source).or_insert_with(|| {
+                let (id, variation) = pending.source;
+                resolve(&format!("{stem}{id:04}-{variation:02}.anim")).filter(|&id| id != 0)
             });
         }
     }
@@ -442,6 +463,19 @@ impl Rig {
             .map_or([0.; 3], |parent| self.bones[parent].pivot);
         std::array::from_fn(|i| bone.pivot[i] - parent[i])
     }
+}
+
+fn animation_source(sequences: &[[u8; 64]], index: usize) -> Option<usize> {
+    let mut current = index;
+    for _ in 0..sequences.len() {
+        let source = sequences.get(current)?;
+        if u32_at(source, 12) & 0x40 == 0 {
+            return Some(current);
+        }
+        current = u16_at(source, 62) as usize;
+    }
+    // Invalid/cyclic aliases are unsupported, rather than making a valid mesh unusable.
+    None
 }
 
 fn bone_parent(bone: &[u8], index: usize, count: usize) -> io::Result<Option<usize>> {
@@ -587,6 +621,73 @@ mod tests {
         assert_eq!(rig.local_pivot(0), [1., 3., -2.]);
     }
     #[test]
+    fn chained_aliases_share_source_file_and_keep_clip_ids() {
+        let mut body = vec![0; 8 + 88 + 8 + 8];
+        put32(&mut body, 0, 1);
+        put32(&mut body, 4, 8);
+        body[16..18].copy_from_slice(&(-1i16).to_le_bytes());
+        body[24..26].copy_from_slice(&1u16.to_le_bytes());
+        body[26..28].copy_from_slice(&u16::MAX.to_le_bytes());
+        put32(&mut body, 28, 1);
+        put32(&mut body, 32, 96);
+        put32(&mut body, 36, 1);
+        put32(&mut body, 40, 104);
+        put32(&mut body, 96, 2);
+        put32(&mut body, 104, 2);
+        put32(&mut body, 108, 8);
+        let mut sequences = vec![0; 8 + 4 * 64];
+        put32(&mut sequences, 0, 4);
+        put32(&mut sequences, 4, 8);
+        for i in 0..4 {
+            let offset = 8 + 64 * i;
+            sequences[offset..offset + 2].copy_from_slice(&(5 + i as u16).to_le_bytes());
+            if i == 0 {
+                sequences[offset + 2..offset + 4].copy_from_slice(&2u16.to_le_bytes());
+                put32(&mut sequences, offset + 4, 1000);
+            } else {
+                put32(&mut sequences, offset + 12, 0x40);
+                let target = if i == 3 { 3 } else { i - 1 };
+                sequences[offset + 62..offset + 64].copy_from_slice(&(target as u16).to_le_bytes());
+            }
+        }
+        let mut rig = Rig::parse(&body, 0, &sequences, 0).unwrap();
+        assert_eq!(rig.pending_count(), 3);
+        assert_eq!(rig.unsupported_tracks, 1);
+        assert_eq!(rig.clips[1].duration_ms, 1000);
+        let mut afid = [0; 8];
+        afid[..2].copy_from_slice(&5u16.to_le_bytes());
+        afid[2..4].copy_from_slice(&2u16.to_le_bytes());
+        put32(&mut afid, 4, 42);
+        rig.bind_afids(Some(&afid)).unwrap();
+        let mut payload = vec![0; 32];
+        put32(&mut payload, 4, 1000);
+        put32(&mut payload, 20, 3f32.to_bits());
+        let mut reads = 0;
+        assert_eq!(
+            rig.resolve_external(|id| {
+                assert_eq!(id, 42);
+                reads += 1;
+                Ok(payload.clone())
+            }),
+            0
+        );
+        assert_eq!(reads, 1);
+        for (i, clip) in rig.clips.iter().take(3).enumerate() {
+            assert_eq!(clip.id, 5 + i as u16);
+            assert_eq!(clip.channels[0].values[1], [3., 0., 0., 0.]);
+        }
+        assert!(rig.clips[3].channels.is_empty());
+        // An out-of-range alias is also isolated.
+        sequences[8 + 3 * 64 + 62..8 + 3 * 64 + 64].copy_from_slice(&u16::MAX.to_le_bytes());
+        assert_eq!(
+            Rig::parse(&body, 0, &sequences, 0)
+                .unwrap()
+                .unsupported_tracks,
+            1
+        );
+    }
+
+    #[test]
     fn afid_resolves_external_afsb_and_reports_missing() {
         let mut rig = Rig {
             bones: vec![Bone {
@@ -611,6 +712,7 @@ mod tests {
         put32(&mut values, 4, 8);
         rig.pending.push(Pending {
             clip: 0,
+            source: (7, 2),
             bone: 0,
             path: TrackPath::Translation,
             step: false,
