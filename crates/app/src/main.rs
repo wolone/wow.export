@@ -1397,7 +1397,7 @@ impl SourceView {
         let locale = self.locale;
         let collision_requested = self.model_export_collision
             && matches!(format, ModelFormat::Obj | ModelFormat::Stl)
-            && asset.bytes.starts_with(b"MD21");
+            && (asset.bytes.starts_with(b"MD21") || asset.bytes.starts_with(b"MD20"));
         let overwrite = self.overwrite;
         let token = Arc::new(AtomicBool::new(false));
         self.cancel_token = Some(token.clone());
@@ -3476,7 +3476,7 @@ fn verify_source(
                     if map_output.is_some()&&view.category!=Some(ui_nav::Category::Maps){view.select_category(ui_nav::Category::Maps,_cx);return false;}
                     if view.listfile.is_some() && !attempted_search {
                         attempted_search = true;
-                        view.search_query = if view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-global-wmo-encounters")){"100".to_owned()}else{"synthetic/asset".to_owned()};
+                        view.search_query = if view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-global-wmo-encounters")){"100".to_owned()}else if view.installation.as_ref().is_some_and(|p|p.ends_with("smoke-casc-collision-legacy")){"synthetic/asset.m2".to_owned()}else{"synthetic/asset".to_owned()};
                         view.apply_filter(_cx);
                         return false;
                     }
@@ -3816,7 +3816,7 @@ fn verify_source(
                                 let vertices=phys.lines().filter_map(|line|line.strip_prefix("v ")).map(|line|line.split_whitespace().map(|n|n.parse::<f32>().unwrap()).collect::<Vec<_>>()).collect::<Vec<_>>();
                                 assert_eq!(vertices,[vec![0.,0.,0.],vec![2.,0.,0.],vec![0.,0.,-3.]]);
                                 assert_eq!(phys.lines().filter(|line|line.starts_with("f ")).count(),1);assert!(phys.contains("g Collision"));assert!(directory.join("file_42.obj").is_file());assert!(directory.join("file_42.mtl").is_file());
-                                view.model_export_collision=false;println!("M2 COLLISION SMOKE PASS: actual MD21 bounding arrays, transformed positions, face normals and separate PHY OBJ");
+                                view.model_export_collision=false;println!("M2 COLLISION SMOKE PASS: actual M2 bounding arrays, transformed positions, face normals and separate PHY OBJ");
                             }
                             collision_step+=1;return false;
                         }

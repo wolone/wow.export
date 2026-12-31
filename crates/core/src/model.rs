@@ -57,19 +57,29 @@ impl Mesh {
     }
 }
 
-/// Decode the optional modern M2 bounding collision mesh independently of the rendered skin.
+/// Decode optional MD21 or supported legacy MD20 collision meshes independently of the skin.
 /// Face normals are expanded per triangle; absent normals are derived from geometry.
 pub fn m2_collision_mesh(data: &[u8]) -> io::Result<Option<Mesh>> {
-    if !data.starts_with(b"MD21") {
+    let entries;
+    let (body, header) = if data.starts_with(b"MD21") {
+        entries = chunks(data)?;
+        (required(&entries, b"MD21")?, 216)
+    } else if data.starts_with(b"MD20") && data.len() >= 8 {
+        let header = match u32_at(data, 4) {
+            256 | 257 => 236, // playable animation lookup, inline skins, texture flipbooks
+            260..=263 => 220, // inline skins
+            264 => 216,       // external skins
+            _ => return Ok(None),
+        };
+        (data, header)
+    } else {
+        return Ok(None);
+    };
+    if body.len() < header + 24 || !body.starts_with(b"MD20") {
         return Ok(None);
     }
-    let entries = chunks(data)?;
-    let body = required(&entries, b"MD21")?;
-    if body.len() < 240 || !body.starts_with(b"MD20") {
-        return Ok(None);
-    }
-    let indices = u16s(array(body, 216, 2, MAX_INDICES)?)?;
-    let positions = array(body, 224, 12, MAX_VERTICES)?
+    let indices = u16s(array(body, header, 2, MAX_INDICES)?)?;
+    let positions = array(body, header + 8, 12, MAX_VERTICES)?
         .as_chunks::<12>()
         .0
         .iter()
@@ -85,7 +95,7 @@ pub fn m2_collision_mesh(data: &[u8]) -> io::Result<Option<Mesh>> {
     {
         return Err(invalid("invalid M2 collision triangles"));
     }
-    let normals = array(body, 232, 12, MAX_VERTICES)?
+    let normals = array(body, header + 16, 12, MAX_VERTICES)?
         .as_chunks::<12>()
         .0
         .iter()
@@ -695,6 +705,43 @@ pub(crate) fn invalid(message: &'static str) -> io::Error {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn legacy_m2_collision_header_layouts() {
+        for (version, header) in [
+            (256u32, 236usize),
+            (257, 236),
+            (260, 220),
+            (263, 220),
+            (264, 216),
+        ] {
+            let start = header + 24;
+            let mut data = vec![0; start];
+            data[..4].copy_from_slice(b"MD20");
+            let put =
+                |b: &mut [u8], at: usize, n: u32| b[at..at + 4].copy_from_slice(&n.to_le_bytes());
+            put(&mut data, 4, version);
+            for (offset, n) in [
+                (0, 3),
+                (4, start as u32),
+                (8, 3),
+                (12, (start + 6) as u32),
+                (16, 1),
+                (20, (start + 42) as u32),
+            ] {
+                put(&mut data, header + offset, n);
+            }
+            for i in [0u16, 1, 2] {
+                data.extend(i.to_le_bytes());
+            }
+            for n in [0f32, 0., 0., 2., 0., 0., 0., 3., 0., 0., 0., 1.] {
+                data.extend(n.to_le_bytes());
+            }
+            let mesh = super::m2_collision_mesh(&data).unwrap().unwrap();
+            assert_eq!(mesh.triangle_count(), 1);
+            assert_eq!(mesh.vertices[2].position, [0., 0., -3.]);
+            assert_eq!(mesh.vertices[0].normal, [0., 1., 0.]);
+        }
+    }
     #[test]
     fn modern_m2_collision_bounds_face_normals_and_geometry() {
         let mut body = vec![0u8; 240];
