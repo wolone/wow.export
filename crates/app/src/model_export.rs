@@ -63,6 +63,18 @@ pub fn export_collision(
     })?;
     Ok(path)
 }
+pub fn export_optional_collision(
+    directory: &Path,
+    id: u32,
+    data: &[u8],
+    overwrite: bool,
+    cancel: &AtomicBool,
+) -> io::Result<()> {
+    if let Some(mesh) = wow_export_core::model::m2_collision_mesh(data)? {
+        export_collision(directory, id, &mesh, overwrite, cancel)?;
+    }
+    Ok(())
+}
 pub fn export_model(
     directory: &Path,
     id: u32,

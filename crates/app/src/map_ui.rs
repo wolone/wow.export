@@ -170,6 +170,9 @@ impl SourceView {
         if let Some(id) = asset.global_wmo_id {
             panel = panel
                 .child(div().text_sm().child(self.fmt("Global WMO: {0}", &[&id])))
+                .when(asset.wmo_doodads.is_some(), |panel| {
+                    panel.child(self.child_collision_button(cx))
+                })
                 .child(
                     div()
                         .id("map-global-export")

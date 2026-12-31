@@ -13,7 +13,7 @@ use wow_export_core::model::{
 
 use crate::{
     assets::write_atomic,
-    model_export::{ModelFormat, export_model},
+    model_export::{ModelFormat, export_model, export_optional_collision},
     model_preview::selected_mesh,
     sources::ActiveBuild,
 };
@@ -225,6 +225,7 @@ impl SourceView {
         let list = self.listfile.clone();
         let locale = self.locale;
         let overwrite = self.overwrite;
+        let include_collision = self.model_export_collision;
         let token = Arc::new(AtomicBool::new(false));
         self.cancel_token = Some(token.clone());
         let directory = directory.or_else(|| self.prefs.configured_export_directory());
@@ -247,7 +248,7 @@ impl SourceView {
             };
             let result=match picked{
                 Ok(Some(directory))=>cx.background_spawn(async move{
-                    export_scene(&directory,id,&base,&data,&selected,&build,list.as_deref(),locale,overwrite,&token)
+                    export_scene(&directory,id,&base,&data,&selected,&build,list.as_deref(),locale,overwrite,include_collision,&token)
                     .map(Some).map_err(|e|e.to_string())
                 }).await,
                 Ok(None)=>Ok(None),Err(e)=>Err(e),
@@ -255,12 +256,40 @@ impl SourceView {
             this.update(cx,|view,cx|{
                 view.loading=false;view.cancel_token=None;
                 match result{
-                    Ok(Some((path,models,rows,skipped,missing)))=>view.export_status=Some(crate::i18n::Notice::new("Exported {0} | Models: {1} | Placements: {2} | Skipped: {3} | Missing textures: {4}",&[&path.display(),&models,&rows,&skipped,&missing])),
+                    Ok(Some((path,models,rows,skipped,missing)))=>view.export_status=Some(crate::i18n::Notice::new("Exported {0} | Models: {1} | Placements: {2} | Skipped: {3} | Missing textures/collision: {4}",&[&path.display(),&models,&rows,&skipped,&missing])),
                     Ok(None)=>{},Err(e)=>view.error=Some(e),
                 }
                 cx.notify();
             }).ok();
         }));
+    }
+    pub(super) fn child_collision_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("wmo-child-collision")
+            .role(Role::Button)
+            .cursor_pointer()
+            .px_2()
+            .py_1()
+            .bg(rgb(if self.model_export_collision {
+                0x22b549
+            } else {
+                0x3c4147
+            }))
+            .child(format!(
+                "{} {}",
+                if self.model_export_collision {
+                    "[x]"
+                } else {
+                    "[ ]"
+                },
+                self.t("Export child M2 collision OBJ")
+            ))
+            .on_click(cx.listener(|view, _, _, cx| {
+                if !view.loading {
+                    view.model_export_collision = !view.model_export_collision;
+                    cx.notify();
+                }
+            }))
     }
     pub(super) fn wmo_controls(
         &self,
@@ -276,7 +305,7 @@ impl SourceView {
             .p_1()
             .bg(rgb(0x3c4147))
             .when(!wmo.selected.is_empty(), |panel| {
-                panel.child(
+                panel.child(self.child_collision_button(cx)).child(
                     div()
                         .id("wmo-export-scene")
                         .role(Role::Button)
@@ -364,6 +393,7 @@ pub(super) fn export_scene(
     list: Option<&Listfile>,
     locale: u32,
     overwrite: bool,
+    include_collision: bool,
     token: &AtomicBool,
 ) -> io::Result<(PathBuf, usize, usize, usize, usize)> {
     let csv = directory.join(format!("file_{id}_ModelPlacementInformation.csv"));
@@ -433,6 +463,17 @@ pub(super) fn export_scene(
                 }) {
                     Ok(report) => {
                         missing += report.missing_textures;
+                        if include_collision
+                            && read(file)
+                                .and_then(|bytes| {
+                                    export_optional_collision(
+                                        &child_dir, file, &bytes, overwrite, token,
+                                    )
+                                })
+                                .is_err()
+                        {
+                            missing += 1;
+                        }
                         Some(format!("models/file_{file}.obj"))
                     }
                     Err(_) => None,

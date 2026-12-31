@@ -245,8 +245,8 @@ impl Language {
             }
             "WMO minimap blocks: {0}/{1}" => "WMO 小地图分块：{0}/{1}",
             "Export WMO scene (OBJ + CSV)" => "导出 WMO 场景（OBJ + CSV）",
-            "Exported {0} | Models: {1} | Placements: {2} | Skipped: {3} | Missing textures: {4}" => {
-                "已导出 {0} | 模型：{1} | 实例：{2} | 跳过：{3} | 缺少纹理：{4}"
+            "Exported {0} | Models: {1} | Placements: {2} | Skipped: {3} | Missing textures/collision: {4}" => {
+                "已导出 {0} | 模型：{1} | 实例：{2} | 跳过：{3} | 缺少纹理/碰撞：{4}"
             }
             "{0} {1} ({2} instances)" => "{0} {1}（{2} 个实例）",
             "Select local WoWDBDefs directory" => "选择本地 WoWDBDefs 目录",

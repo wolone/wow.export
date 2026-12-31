@@ -391,12 +391,20 @@ impl SourceView {
                                         panel.child(self.wmo_minimap_button(cx))
                                     })
                                     .when(asset.global_wmo_id.is_some(), |panel| {
-                                        panel.child(
-                                            button("map-global-wmo", "Export Global WMO", true)
-                                                .on_click(cx.listener(|view, _, _, cx| {
-                                                    view.export_global_wmo(None, cx)
-                                                })),
-                                        )
+                                        panel
+                                            .when(
+                                                asset.wmo_doodads.is_some()
+                                                    && mode != MapExport::Scene,
+                                                |panel| {
+                                                    panel.child(self.child_collision_button(cx))
+                                                },
+                                            )
+                                            .child(
+                                                button("map-global-wmo", "Export Global WMO", true)
+                                                    .on_click(cx.listener(|view, _, _, cx| {
+                                                        view.export_global_wmo(None, cx)
+                                                    })),
+                                            )
                                     })
                                     .child(button("map-menu-raw", "Export RAW", false).on_click(
                                         cx.listener(|view, _, _, cx| {

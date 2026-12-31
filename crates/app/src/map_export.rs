@@ -809,8 +809,17 @@ pub fn export_tiles(
                                     .filter(|&i| i < data.sets.len())
                                     .collect::<BTreeSet<_>>();
                                 let (_, _, _, skipped, textures) = wmo_ui::export_scene(
-                                    &dir, p.id, &mesh, &data, &selected, build, list, locale,
-                                    overwrite, cancel,
+                                    &dir,
+                                    p.id,
+                                    &mesh,
+                                    &data,
+                                    &selected,
+                                    build,
+                                    list,
+                                    locale,
+                                    overwrite,
+                                    include_collision,
+                                    cancel,
                                 )?;
                                 missing += skipped + textures;
                             } else {
@@ -842,23 +851,16 @@ pub fn export_tiles(
                                 &mut read,
                             )?
                             .missing_textures;
-                            if include_collision {
-                                let collision = read(p.id).and_then(|bytes| {
-                                    wow_export_core::model::m2_collision_mesh(&bytes)
-                                });
-                                match collision {
-                                    Ok(Some(collision)) => {
-                                        if crate::model_export::export_collision(
-                                            &models, p.id, &collision, overwrite, cancel,
+                            if include_collision
+                                && read(p.id)
+                                    .and_then(|bytes| {
+                                        crate::model_export::export_optional_collision(
+                                            &models, p.id, &bytes, overwrite, cancel,
                                         )
-                                        .is_err()
-                                        {
-                                            missing += 1;
-                                        }
-                                    }
-                                    Ok(None) => {}
-                                    Err(_) => missing += 1,
-                                }
+                                    })
+                                    .is_err()
+                            {
+                                missing += 1;
                             }
                             Ok((format!("models/file_{}.obj", p.id), String::new()))
                         }
