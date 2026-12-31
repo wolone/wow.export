@@ -42,9 +42,14 @@ impl Catalog {
                 .collect(),
         })
     }
-    fn matches(&self, index: usize, tag: Option<usize>, query: &str) -> bool {
+    fn matches(
+        &self,
+        index: usize,
+        tag: Option<usize>,
+        query: &crate::search_filter::Matcher,
+    ) -> bool {
         tag.is_none_or(|t| self.tags[t].1[index / 8] & (1 << (7 - index % 8)) != 0)
-            && (query.is_empty() || self.files[index].name.to_lowercase().contains(query))
+            && query.matches(&self.files[index].name)
     }
 }
 impl SourceView {
@@ -266,7 +271,10 @@ impl SourceView {
                     .on_click(cx.listener(|view, _, _, cx| view.load_install(cx))),
             );
         if let Some(catalog) = &self.install_catalog {
-            let query = self.search_query.to_lowercase();
+            let query = crate::search_filter::Matcher::new(
+                self.search_query.trim(),
+                self.prefs.regex_filters,
+            );
             let matched =
                 (0..catalog.files.len()).filter(|&i| catalog.matches(i, self.install_tag, &query));
             let count = matched.clone().count();
@@ -396,8 +404,16 @@ mod tests {
             bytes.extend(3u32.to_be_bytes());
         }
         let catalog = Catalog::parse(&bytes).unwrap();
-        assert!(!catalog.matches(0, Some(0), ""));
-        assert!(catalog.matches(1, Some(0), "b.txt"));
-        assert!(!catalog.matches(1, Some(0), "a.txt"));
+        assert!(!catalog.matches(0, Some(0), &crate::search_filter::Matcher::new("", false)));
+        assert!(catalog.matches(
+            1,
+            Some(0),
+            &crate::search_filter::Matcher::new("b.txt", false)
+        ));
+        assert!(!catalog.matches(
+            1,
+            Some(0),
+            &crate::search_filter::Matcher::new("a.txt", false)
+        ));
     }
 }

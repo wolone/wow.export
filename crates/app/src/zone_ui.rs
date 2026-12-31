@@ -490,16 +490,17 @@ impl SourceView {
         cx.notify();
     }
     pub(super) fn filtered_zones(&self) -> Vec<&Zone> {
-        let query = self.search_query.trim().to_lowercase();
+        let matcher =
+            crate::search_filter::Matcher::new(self.search_query.trim(), self.prefs.regex_filters);
         self.zone_catalog
             .as_ref()
             .into_iter()
             .flat_map(|zones| zones.iter())
             .filter(|zone| {
                 (self.zone_expansion.is_none() || self.zone_expansion == Some(zone.expansion))
-                    && (query.is_empty()
-                        || query.parse::<u32>().is_ok_and(|id| id == zone.id)
-                        || zone.label.to_lowercase().contains(&query))
+                    && (matcher.empty()
+                        || matcher.matches_id(zone.id)
+                        || matcher.matches(&zone.label))
             })
             .collect()
     }

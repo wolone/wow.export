@@ -1,6 +1,6 @@
 # Rust 与原版功能等价清单
 
-**2026-12-31 复核**：M0–M7 可运行候选已完成；下表以 rust 分支 d9fc4461 及后续实际验收为基准。113 项 Rust 离线测试、1 项需公开网络的测试忽略、4 项 Blender Python 静态测试；合成 GPUI 验收按功能执行。不是按代码行估算的迁移百分比，也不等同于真实客户端像素级验收。
+**2026-12-31 复核**：M0–M7 可运行候选已完成；下表以 rust 分支 d9fc4461 及后续实际验收为基准。114 项 Rust 离线测试、1 项需公开网络的测试忽略、4 项 Blender Python 静态测试；合成 GPUI 验收按功能执行。不是按代码行估算的迁移百分比，也不等同于真实客户端像素级验收。
 
 | 优先级 | 原版入口/模块 | 已实现并有合成验收 | 仍待迁移/验收 |
 | --- | --- | --- | --- |
@@ -137,6 +137,8 @@
 
 - Settings：顶部恢复独立设置入口，默认导出目录（选中本地目录时批量直达、单文件对话框默认打开），独立界面和游戏语言、PNG/WebP/RAW 与 OBJ/glTF/GLB/STL/RAW 格式持久化，现有各资源菜单同步保存。覆盖文件、DROP/CREATE SQL 仍每次启动默认关闭，显式启用；无网络、密钥或游戏文件写入。111 项 Rust 测试（含本地设置回读）、Clippy、GPUI 设置与两个区域配置目录实际导出、Data 默认/显式 SQL 回归通过；原版其余高级设置与真实视觉仍待验收。
 
-- Data 字段筛选：支持原版 列名:值 语法、双引号包含空格、列名/文本不区分大小写、多列 AND 与普通搜索共同匹配；可选持久化正则，复用已锁定 regex 1.13.2，编译/缓存限制，非法或不支持的正则回退普通文本匹配。跨筛选选择仍按稳定记录 ID 保存。112 项 Rust 测试、Clippy、65 条 WDC 合成 GPUI 列筛选、正则、选择保留及 CSV/SQL 回归通过。Rust regex 不支持 JS 的回溯引用和环视，原版其他资源列表正则尚未迁移。
+- Data 字段筛选：支持原版 列名:值 语法、双引号包含空格、列名/文本不区分大小写、多列 AND 与普通搜索共同匹配；可选持久化正则，复用已锁定 regex 1.13.2，编译/缓存限制，非法或不支持的正则回退普通文本匹配。跨筛选选择仍按稳定记录 ID 保存。112 项 Rust 测试、Clippy、65 条 WDC 合成 GPUI 列筛选、正则、选择保留及 CSV/SQL 回归通过。Rust regex 不支持 JS 的回溯引用和环视，原版其他资源列表正则见后续完成记录。
 
 - Maps 数据库场景物件：独立 ADT M2/WMO 和 GameObjects 勾选，后者显式启用；真实 Map DB2 ID 对应 GameObjects.OwnerID，DisplayID 关联 GameObjectDisplayInfo.FileDataID，使用原版 MAP_OFFSET 与选定瓦片严格内部范围筛选，保留 Pos、Rot 四元数和 Scale、记录 ID、Type=gobj，复用已验证 M2 模型导出及 Blender CSV 契约。未知地图 ID/Listfile 明确提示，无法解析模型跳过并计数。113 项 Rust 测试、Clippy、12 资源合成两瓦片真实 GPUI 浮点/数组 DB2 及 GOBJ OBJ/CSV、Python Blender 文件契约和既有嵌套 WMO 场景回归通过；真实游戏物件和 Blender 渲染未验证。字段参考 [GameObjects](https://github.com/wowdev/WoWDBDefs/blob/master/definitions/GameObjects.dbd)、[GameObjectDisplayInfo](https://github.com/wowdev/WoWDBDefs/blob/master/definitions/GameObjectDisplayInfo.dbd) 与原版 tab_maps/ADTExporter。
+
+- 全局正则筛选：Settings/资源搜索/数据表共用持久化开关，抽取同一受限 matcher，应用于原始 FDID/路径、分类交集、Map ID/地图名、角色/物品/装饰目录与成员 ID、Zones、安装文件、角色装备选择和 Data 列搜索；无效正则回退普通匹配，普通 ID 保持准确数字匹配。114 项 Rust 测试、Clippy、GPUI 实际模型目录正则 ID 交集/普通筛选恢复以及 65 记录 Data 列筛选/导出回归通过。外部 JS 环视/回溯引用不支持。

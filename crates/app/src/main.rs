@@ -20,6 +20,7 @@ mod model_ui;
 mod pose;
 mod preferences;
 mod schema_source;
+mod search_filter;
 mod settings_ui;
 mod sources;
 mod support_ui;
@@ -2106,8 +2107,22 @@ impl SourceView {
         }));
     }
 
+    fn toggle_resource_regex(&mut self, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        self.prefs.remember_regex_filters(!self.prefs.regex_filters);
+        self.apply_filter(cx);
+        cx.notify();
+    }
     fn apply_filter(&mut self, cx: &mut Context<Self>) {
         if self.loading {
+            return;
+        }
+        if self.catalog.is_some() || self.install_catalog.is_some() {
+            self.catalog_page = 0;
+            self.install_page = 0;
+            cx.notify();
             return;
         }
         if self.zone_catalog.is_some() {
@@ -2128,6 +2143,7 @@ impl SourceView {
         let data_names = self.data_names.clone();
         let map_entries = self.map_entries.clone();
         let query = self.search_query.clone();
+        let regex = self.prefs.regex_filters;
         self.loading = true;
         self.error = None;
         cx.notify();
@@ -2135,12 +2151,26 @@ impl SourceView {
             let filtered = cx
                 .background_spawn(async move {
                     if let Some(entries) = map_entries.as_ref() {
-                        return map_catalog::filter(entries, &ids, &query);
+                        return map_catalog::filter(entries, &ids, &query, regex);
                     }
                     let mapped = data_names.as_ref().map(|names| {
                         Listfile::from_names(names.iter().map(|(&id, name)| (id, name.as_str())))
                     });
-                    filter_ids(&ids, mapped.as_ref().or(listfile.as_deref()), &query)
+                    let list = mapped.as_ref().or(listfile.as_deref());
+                    let matcher = search_filter::Matcher::new(query.trim(), regex);
+                    if matcher.is_regex() {
+                        ids.iter()
+                            .copied()
+                            .filter(|&id| {
+                                matcher.matches_id(id)
+                                    || list
+                                        .and_then(|l| l.name(id))
+                                        .is_some_and(|name| matcher.matches(name))
+                            })
+                            .collect()
+                    } else {
+                        filter_ids(&ids, list, &query)
+                    }
                 })
                 .await;
             this.update(cx, |view, cx| {
@@ -2707,7 +2737,14 @@ impl SourceView {
                     )
                     .child(
                         div()
-                            .id("search-apply")
+                            .id("resource-regex")
+                            .role(Role::Button).px_2().py_2().rounded_md()
+                            .bg(rgb(if self.prefs.regex_filters{0x22b549}else{0x3c4147}))
+                            .child(self.t(if self.prefs.regex_filters{"☑ Regex"}else{"☐ Regex"}))
+                            .on_click(cx.listener(|view,_,_,cx|view.toggle_resource_regex(cx))),
+                    )
+                    .child(
+                        div().id("search-apply")
                             .role(Role::Button)
                             .px_3()
                             .py_2()
@@ -3381,7 +3418,7 @@ fn verify_source(
                     if verify_font && view.category!=Some(ui_nav::Category::Fonts){view.select_category(ui_nav::Category::Fonts,_cx);return false;}
                     if verify_text && view.category!=Some(ui_nav::Category::Text){view.select_category(ui_nav::Category::Text,_cx);return false;}
                     if verify_texture && view.category!=Some(ui_nav::Category::Textures){view.select_category(ui_nav::Category::Textures,_cx);return false;}
-                    if model_output.is_some() && navigation_step < 4 && !matches!(view.active_build,Some(ActiveBuild::Mpq(_))) {
+                    if model_output.is_some() && navigation_step < 6 && !matches!(view.active_build,Some(ActiveBuild::Mpq(_))) {
                         match navigation_step {
                             0=>view.select_category(ui_nav::Category::Models,_cx),
                             1=>{
@@ -3391,13 +3428,21 @@ fn verify_source(
                             }
                             2=>{
                                 assert_eq!(view.display_ids(),[45]);
+                                view.search_query="^(42|45)$".into();view.toggle_resource_regex(_cx);
+                            }
+                            3=>{
+                                assert_eq!(view.display_ids(),[42,45]);assert!(view.prefs.regex_filters);
+                                view.search_query="world".into();view.toggle_resource_regex(_cx);
+                            }
+                            4=>{
+                                assert_eq!(view.display_ids(),[45]);assert!(!view.prefs.regex_filters);
                                 view.select_category(ui_nav::Category::Textures,_cx);
                             }
                             _=>{
                                 assert_eq!(view.display_ids(),[44]);
                                 view.select_raw_section(_cx);
                                 assert_eq!(view.display_ids().len(),6);
-                                println!("NAVIGATION SMOKE PASS: category filters, search intersection and raw restoration");
+                                println!("NAVIGATION SMOKE PASS: category filters, regex ID intersection, literal restoration and raw navigation");
                             }
                         }
                         navigation_step+=1;
@@ -3761,7 +3806,7 @@ fn verify_source(
                                 14=>{let page=view.inspected.as_ref().unwrap().data.as_ref().unwrap().table.as_ref().unwrap();assert!(page.is_selected(0));view.clear_data_selection(_cx);assert_eq!(view.inspected.as_ref().unwrap().data.as_ref().unwrap().table.as_ref().unwrap().selected_count(),0);view.data_query="Name_lang:\"Extra 32\" ModelFileDataID:0".into();view.apply_data_filter(_cx);}
                                 15=>{let page=view.inspected.as_ref().unwrap().data.as_ref().unwrap().table.as_ref().unwrap();assert_eq!(page.rows.len(),1);assert_eq!(page.rows[0],["39","Extra 32","0"]);view.toggle_data_row(0,_cx);view.data_query="Name_lang:\"^Extra 3[2-4]$\"".into();view.toggle_data_regex(_cx);}
                                 16=>{let page=view.inspected.as_ref().unwrap().data.as_ref().unwrap().table.as_ref().unwrap();assert_eq!(page.rows.len(),3);assert!(page.is_selected(0));assert_eq!(page.selected_count(),1);view.data_query.clear();view.toggle_data_regex(_cx);}
-                                _=>{assert_eq!(view.inspected.as_ref().unwrap().data.as_ref().unwrap().table.as_ref().unwrap().selected_count(),1);assert!(!view.prefs.data_regex);view.clear_data_selection(_cx);println!("DATA CROSS PAGE SMOKE PASS: 65 rows, stable WDC IDs, column filters and regex, CSV/SQL and clear");window.remove_window();return true;}
+                                _=>{assert_eq!(view.inspected.as_ref().unwrap().data.as_ref().unwrap().table.as_ref().unwrap().selected_count(),1);assert!(!view.prefs.regex_filters);view.clear_data_selection(_cx);println!("DATA CROSS PAGE SMOKE PASS: 65 rows, stable WDC IDs, column filters and regex, CSV/SQL and clear");window.remove_window();return true;}
                             }
                             catalog_step+=1;return false;
                         }

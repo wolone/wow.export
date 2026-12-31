@@ -290,13 +290,16 @@ impl SourceView {
                 );
         if let Some(catalog) = &self.catalog {
             let kind = catalog.kind;
-            let query = self.search_query.to_lowercase();
+            let matcher = crate::search_filter::Matcher::new(
+                self.search_query.trim(),
+                self.prefs.regex_filters,
+            );
             let matches = |entry: &&wow_export_core::catalog::Entry| {
-                query.is_empty()
-                    || entry.name.to_lowercase().contains(&query)
-                    || entry.id.to_string() == query
-                    || entry.models.iter().any(|id| id.to_string() == query)
-                    || entry.item_members.iter().any(|id| id.to_string() == query)
+                matcher.empty()
+                    || matcher.matches(&entry.name)
+                    || matcher.matches_id(entry.id)
+                    || entry.models.iter().any(|&id| matcher.matches_id(id))
+                    || entry.item_members.iter().any(|&id| matcher.matches_id(id))
             };
             let count = catalog.entries.iter().filter(matches).count();
             let pages = count.div_ceil(5).max(1);

@@ -1200,15 +1200,18 @@ impl SourceView {
                 )
             });
         if let Some(slot) = self.player_picker_slot {
-            let query = self.player_picker_query.to_lowercase();
+            let matcher = crate::search_filter::Matcher::new(
+                self.player_picker_query.trim(),
+                self.prefs.regex_filters,
+            );
             let items: Vec<_> = self.player_items.as_ref().map_or_else(Vec::new, |items| {
                 items
                     .iter()
                     .filter(|item| {
                         item.slots.contains(&slot)
-                            && (query.is_empty()
-                                || item.name.to_lowercase().contains(&query)
-                                || item.id.to_string() == query)
+                            && (matcher.empty()
+                                || matcher.matches(&item.name)
+                                || matcher.matches_id(item.id))
                     })
                     .collect()
             });

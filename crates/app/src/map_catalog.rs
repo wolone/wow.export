@@ -127,17 +127,17 @@ pub(super) fn expansion_ids(entries: &Directory, expansion: Option<u32>) -> Vec<
     ids.sort_by_cached_key(|id| entries[id].label.to_lowercase());
     ids
 }
-pub(super) fn filter(entries: &Directory, ids: &[u32], query: &str) -> Vec<u32> {
-    let query = query.trim().to_lowercase();
-    let number = query.parse::<u32>().ok();
+pub(super) fn filter(entries: &Directory, ids: &[u32], query: &str, regex: bool) -> Vec<u32> {
+    let matcher = crate::search_filter::Matcher::new(query.trim(), regex);
     ids.iter()
         .copied()
         .filter(|id| {
             entries.get(id).is_some_and(|entry| {
-                query.is_empty()
-                    || number.is_some_and(|n| n == *id || entry.map_id == Some(n))
-                    || entry.label.to_lowercase().contains(&query)
-                    || entry.path.to_lowercase().contains(&query)
+                matcher.empty()
+                    || matcher.matches_id(*id)
+                    || entry.map_id.is_some_and(|n| matcher.matches_id(n))
+                    || matcher.matches(&entry.label)
+                    || matcher.matches(&entry.path)
             })
         })
         .collect()
@@ -374,7 +374,12 @@ mod tests {
         assert_eq!(entries[&50].path, "world/maps/Direct/Direct.wdt");
         assert_eq!(entries[&51].map_id, None);
         assert_eq!(expansion_ids(&entries, Some(10)), [50]);
-        assert_eq!(filter(&entries, &[42, 50, 51], "100"), [42]);
-        assert_eq!(filter(&entries, &[42, 50, 51], "DIRECT NAME"), [50]);
+        assert_eq!(filter(&entries, &[42, 50, 51], "100", false), [42]);
+        assert_eq!(filter(&entries, &[42, 50, 51], "DIRECT NAME", false), [50]);
+        assert_eq!(filter(&entries, &[42, 50, 51], "^100$", true), [42]);
+        assert_eq!(
+            filter(&entries, &[42, 50, 51], r"direct/Direct\.wdt$", true),
+            [50]
+        );
     }
 }

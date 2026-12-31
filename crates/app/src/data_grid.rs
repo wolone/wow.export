@@ -1,5 +1,5 @@
 //! Bounded, real typed table rows for the original Data page.
-use crate::SourceView;
+use crate::{SourceView, search_filter::Matcher};
 use gpui::{
     AppContext, Context, IntoElement, KeyDownEvent, Role, Window, div, prelude::*, px, rgb,
 };
@@ -119,30 +119,6 @@ impl TablePage {
             text.push('\n');
         }
         Some(text)
-    }
-}
-enum Matcher {
-    Literal(String),
-    Regex(regex::Regex),
-}
-impl Matcher {
-    fn new(query: &str, regex: bool) -> Self {
-        if regex
-            && let Ok(pattern) = regex::RegexBuilder::new(query)
-                .case_insensitive(true)
-                .size_limit(1024 * 1024)
-                .dfa_size_limit(1024 * 1024)
-                .build()
-        {
-            return Self::Regex(pattern);
-        }
-        Self::Literal(query.to_lowercase())
-    }
-    fn matches(&self, value: &str) -> bool {
-        match self {
-            Self::Literal(needle) => value.to_lowercase().contains(needle),
-            Self::Regex(pattern) => pattern.is_match(value),
-        }
     }
 }
 struct RowFilter {
@@ -344,7 +320,7 @@ impl SourceView {
         if self.loading {
             return;
         }
-        self.prefs.remember_data_regex(!self.prefs.data_regex);
+        self.prefs.remember_regex_filters(!self.prefs.regex_filters);
         self.apply_data_filter(cx);
         cx.notify();
     }
@@ -364,7 +340,7 @@ impl SourceView {
         let Some(current) = asset.data.as_ref().and_then(|data| data.table.as_ref()) else {
             return;
         };
-        let regex = self.prefs.data_regex;
+        let regex = self.prefs.regex_filters;
         if query == current.query
             && regex == current.regex
             && (page == current.page || (page > current.page && !current.more))
@@ -739,12 +715,12 @@ impl SourceView {
                     .child(
                         btn(
                             "data-regex",
-                            if self.prefs.data_regex {
+                            if self.prefs.regex_filters {
                                 "☑ Regex"
                             } else {
                                 "☐ Regex"
                             },
-                            self.prefs.data_regex,
+                            self.prefs.regex_filters,
                         )
                         .on_click(cx.listener(|view, _, _, cx| view.toggle_data_regex(cx))),
                     )

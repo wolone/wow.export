@@ -445,7 +445,7 @@ impl Language {
             "Choose local DBD folder" => "选择本地 DBD 目录",
             "Page {0} · {1} rows" => "第 {0} 页 · {1} 行",
             "Copy selected rows" => "复制选中行",
-            "Data filters" => "数据筛选",
+            "Search filters" => "搜索筛选",
             "Filter rows with Column:value and optional regular expressions; invalid regex falls back to literal matching." => {
                 "使用 列名:值 筛选记录，可开启正则表达式；无效正则回退至普通文本匹配。"
             }
