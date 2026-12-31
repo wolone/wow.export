@@ -35,6 +35,15 @@ impl Language {
             return english;
         }
         match english {
+            "Help" => "帮助",
+            "View Recent Changes" => "查看最近更新",
+            "Changelog" => "更新日志",
+            "Search help articles" => "搜索帮助文章",
+            "Rust quick start" => "Rust 快速开始",
+            "Go Back" => "返回",
+            "Original JavaScript reference; some steps differ in the Rust version." => {
+                "原 JavaScript 参考资料，部分操作在 Rust 版本中有所不同。"
+            }
             "Language" => "界面语言",
             "Source" => "资源来源",
             "Choose a source" => "选择资源来源",

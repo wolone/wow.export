@@ -21,6 +21,7 @@ mod pose;
 mod preferences;
 mod schema_source;
 mod sources;
+mod support_ui;
 mod tact_source;
 mod text_ui;
 mod texture_atlas_ui;
@@ -85,6 +86,10 @@ struct SourceView {
     focus: FocusHandle,
     prefs: preferences::Preferences,
     brand_logo: Option<Arc<RenderImage>>,
+    support_page: Option<support_ui::SupportPage>,
+    help_query: String,
+    help_selected: usize,
+    support_scroll_page: usize,
     search_focus: FocusHandle,
     data_focus: FocusHandle,
     font_focus: FocusHandle,
@@ -190,6 +195,10 @@ impl SourceView {
             focus,
             prefs,
             brand_logo: ui_source::brand_logo(),
+            support_page: None,
+            help_query: String::new(),
+            help_selected: 0,
+            support_scroll_page: 0,
             search_focus: cx.focus_handle(),
             data_focus: cx.focus_handle(),
             font_focus: cx.focus_handle(),
@@ -1892,6 +1901,7 @@ impl SourceView {
     }
 
     fn return_to_installations(&mut self, cx: &mut Context<Self>) {
+        self.support_page = None;
         if self.loading {
             return;
         }
@@ -3054,11 +3064,13 @@ impl Render for SourceView {
                             .flex()
                             .items_center()
                             .gap_3()
-                            .child(self.original_brand(cx)),
+                            .child(self.original_brand(cx))
+                            .child(self.support_buttons(cx)),
                     )
-                    .when(self.active_build.is_some(), |p| {
-                        p.child(self.original_navigation(cx))
-                    })
+                    .when(
+                        self.active_build.is_some() && self.support_page.is_none(),
+                        |p| p.child(self.original_navigation(cx)),
+                    )
                     .child(
                         div()
                             .flex()
@@ -3155,12 +3167,17 @@ impl Render for SourceView {
                     .flex()
                     .flex_col()
                     .p_3()
-                    .when(self.active_build.is_none(), |panel| {
-                        panel.child(self.original_source_panel(cx))
+                    .when_some(self.support_page, |panel, page| {
+                        panel.child(self.support_panel(page, window, cx))
                     })
-                    .when(self.active_build.is_some(), |panel| {
-                        panel.child(self.resource_panel(window, cx))
-                    }),
+                    .when(
+                        self.support_page.is_none() && self.active_build.is_none(),
+                        |panel| panel.child(self.original_source_panel(cx)),
+                    )
+                    .when(
+                        self.support_page.is_none() && self.active_build.is_some(),
+                        |panel| panel.child(self.resource_panel(window, cx)),
+                    ),
             )
             .child(self.original_footer(cx))
     }
@@ -3195,6 +3212,7 @@ fn verify_source(
         let mut zone_step=0;
         let mut zone_overlay_step=0;
         let mut language_step=0;
+        let mut support_step=0;
         let mut source_restore=None;
         let mut source_roundtrip=false;
         let mut layout_step=0;
@@ -3258,6 +3276,14 @@ fn verify_source(
                     assert_eq!(view.locale, locale);
                     language_step += 1;
                     return false;
+                }
+                if verify_build && support_step<3 {
+                    match support_step {
+                        0=>{view.open_support(support_ui::SupportPage::Help,_cx);assert!(view.support_page.is_some());view.help_query="KB007".into();view.help_selected=7;_cx.notify();},
+                        1=>{assert_eq!(support_ui::matching_articles(&view.help_query),[7]);view.open_support(support_ui::SupportPage::Changes,_cx);},
+                        _=>{view.close_support(_cx);assert!(view.support_page.is_none());assert!(view.installation.is_some());println!("SUPPORT SMOKE PASS: original KB search, native quick start, changelog and return without source reset");}
+                    }
+                    support_step+=1;return false;
                 }
                 if !verify_build && !source_roundtrip {
                     source_restore=view.installation.clone();

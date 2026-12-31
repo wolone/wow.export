@@ -1,11 +1,11 @@
 # Rust 与原版功能等价清单
 
-**2026-12-31 复核**：M0–M7 可运行候选已完成；下表以 rust 分支 d9fc4461 及后续实际验收为基准。108 项 Rust 离线测试、1 项需公开网络的测试忽略、4 项 Blender Python 静态测试；合成 GPUI 验收按功能执行。不是按代码行估算的迁移百分比，也不等同于真实客户端像素级验收。
+**2026-12-31 复核**：M0–M7 可运行候选已完成；下表以 rust 分支 d9fc4461 及后续实际验收为基准。109 项 Rust 离线测试、1 项需公开网络的测试忽略、4 项 Blender Python 静态测试；合成 GPUI 验收按功能执行。不是按代码行估算的迁移百分比，也不等同于真实客户端像素级验收。
 
 | 优先级 | 原版入口/模块 | 已实现并有合成验收 | 仍待迁移/验收 |
 | --- | --- | --- | --- |
 | P0 | CASC 初始化、Listfile、DBD | 本地/CDN、MPQ，Listfile、TACT、DBD/FDID manifest 自动读取/缓存与手动覆盖 | 实际公开在线元数据及用户的真实版本、异常与加密资源 |
-| P0 | 资源浏览 | 原版布局的源选择、图标导航、Raw、Install、Data/Text/Fonts/Textures/Models/Maps/目录工作区，中英界面 | 原版帮助、变更日志、完整设置与真实视觉对照；未知文件识别 |
+| P0 | 资源浏览 | 原版布局的源选择、图标导航、Raw、Install、Data/Text/Fonts/Textures/Models/Maps/目录工作区，帮助/变更日志，中英界面 | 完整设置与真实视觉对照；未知文件识别 |
 | P0 | Characters/Creatures/ItemSets/Items/Decor | 真实目录关系、默认/条件身体模型、外部蒙皮集合、固定外观、皮肤合成、NPC/角色装备及原版槽位、套装成员、附着/复位和模型导出 | 真实复杂装备组合、未支持材质及视觉核对 |
 | P1 | Models M2/WMO | 静态纹理 CPU 预览、几何组、M2/SKEL/AFID 动画、WMO 附属组与布局 CSV、全局 WMO WDT、原版 WMO 小地图 | GPU 材质/透明混合、更多动画插值、真实 3D 交互性能和场景 |
 | P1 | Maps | WDT/ADT 分块 RAW、MPHD 附件、OBJ0/1、LOD、嵌套 M2/WMO、洞/高度图/液体、遭遇标记、512 小地图与选区 PNG/JSON、Alpha Maps 分块及整图、CPU 1K/4K 和分块8K/16K | 原版完整 GPU 地形烘焙、完整超高分辨率真实性能、更多地图渲染与真实场景 |
@@ -16,7 +16,7 @@
 | P2 | Audio/Video/Fonts/Text | 资源签名、授权本地系统查看器、RAW；Text 分页复制、Fonts 实际字形及进程内预览 | 应用内音视频、VP9 AVI 解码、完整输入法和字体覆盖（不下载受保护音乐） |
 | P2 | 发行 | Windows 本地便携 ZIP、CI、第三方依赖清单、双语持久偏好、自适应布局 | 最新候选打包验收、签名、更新机制、真实高清/窄窗视觉验收 |
 
-**后续优先级**：补原版帮助/变更记录及可用设置入口，其次 Data 跨页选择/DDL 和 Zones 批量导出；持续按 AGENTS.md/Ponytail 逐片测试并本地提交。CPU 渲染不是原版 WebGL 像素级替代；真实验收须使用用户合法提供的客户端与 Blender/UE，检查坐标、纹理、几何、动画、连续性与性能，不把游戏资产提交到仓库。
+**后续优先级**：补齐可用设置入口，其次 Data 跨页选择/DDL 和 Zones 批量导出；持续按 AGENTS.md/Ponytail 逐片测试并本地提交。CPU 渲染不是原版 WebGL 像素级替代；真实验收须使用用户合法提供的客户端与 Blender/UE，检查坐标、纹理、几何、动画、连续性与性能，不把游戏资产提交到仓库。
 ### 自动 DBD（目录与角色/NPC）
 
 - 目录、角色自定义和 NPC 装备使用与游戏版本或 DB2 layout 匹配的 WoWDBDefs。先读取用户选择的目录（或安装目录 definitions），再读取独立缓存，缺失时后台请求原版项目配置的公开元数据源；最大 4 MiB，安全表名、取消请求、验证后原子写入缓存。
@@ -126,3 +126,5 @@
 - Blender 0.3.19：兼容原版与 Rust 整图 Alpha Maps，按 OBJ 的 chunk_row_col 或数字块索引分组图层，基于 OBJ 路径分配独立材质，保持权重图全局 UV，漫反射/高度映射还原每块局部重复及偏移，RGBA 权重使用 CHANNEL_PACKED。4 个 Python 测试、合成分块及整图的 2 OBJ/1 placement 文件契约、6 文件插件 ZIP 验证通过。真实 Blender 节点渲染仍需安装 Blender 后验收；未宣称渲染像素等价。
 
 - WDC2/1SLC 稀疏 DB2：按绝对偏移表位置与 header min/max ID 的密集索引，跳过空槽、有效记录位置/长度校验、外部 ID 顺序或索引派生 ID，保留关系、复制记录和 DBD 内联字符串/数值；范围/重复 ID/截断拒绝，维持 WDC3–5 原路径。参考原版 WDCReader 与 [Erorus DB2 reader](https://github.com/erorus/db2/blob/master/src/Erorus/DB2/Reader.php)。108 项 Rust 测试、Clippy、10 资源 WDC2 稀疏 Map.db2 实际合成 GPUI 地图目录、扩展筛选、小地图与拼接回归通过；未验证实际历史客户端及非一致记录计数/压缩稀疏布局。
+
+- Help/Changelog：顶部恢复原版入口，离线内嵌 11 篇原版 KB（按 KB ID/标题/标签搜索）及原版更新日志，提供独立 Rust 双语快速开始和明确原版 JavaScript 参考提示，分页及窄窗自适应，返回原资源状态。109 项 Rust 测试、Clippy、GPUI 支持页面切换和 WDC2 地图目录/导出回归通过；原文 Markdown 图片/网页交互未复刻。
